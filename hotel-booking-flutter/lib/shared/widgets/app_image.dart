@@ -1,8 +1,11 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../app/theme/app_colors.dart';
 import '../../core/config/app_config.dart';
 import '../../core/security/url_security_validator.dart';
+import 'app_image_web_fallback_stub.dart'
+    if (dart.library.html) 'app_image_web_fallback_web.dart' as web_fallback;
 
 /// Unified image loader supporting:
 /// - Full HTTP/HTTPS URLs
@@ -16,6 +19,7 @@ class AppImage extends StatelessWidget {
   final double? height;
   final Alignment alignment;
   final BorderRadius? borderRadius;
+  final Widget? errorWidget;
 
   const AppImage({
     super.key,
@@ -26,6 +30,7 @@ class AppImage extends StatelessWidget {
     this.height,
     this.alignment = Alignment.center,
     this.borderRadius,
+    this.errorWidget,
   });
 
   static const List<String> _bundledAssetFiles = [
@@ -78,7 +83,7 @@ class AppImage extends StatelessWidget {
       }
     }
 
-    if (lowerBase == 'villa_bien.jpg') {
+    if (lowerBase == 'villa_bien.jpg' || lowerBase == 'sample_villa.jpg') {
       return 'assets/images/NDT05929-HDR1.jpg';
     }
 
@@ -114,12 +119,13 @@ class AppImage extends StatelessWidget {
     final raw = (imageUrl ?? url)?.trim() ?? '';
     Widget content;
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final int? targetCacheWidth = (width != null && width!.isFinite && width! > 0)
-        ? (width! * dpr).round().clamp(1, 2048)
-        : null;
+    final int? targetCacheWidth =
+        (width != null && width!.isFinite && width! > 0)
+            ? (width! * dpr).round().clamp(1, 2048)
+            : null;
 
     if (raw.isEmpty) {
-      content = _buildPlaceholder();
+      content = errorWidget ?? _buildPlaceholder();
     } else {
       final assetPath = resolveLocalAsset(raw);
       if (assetPath != null) {
@@ -130,12 +136,12 @@ class AppImage extends StatelessWidget {
           cacheWidth: targetCacheWidth,
           fit: fit,
           alignment: alignment,
-          errorBuilder: (_, __, ___) => _buildPlaceholder(),
+          errorBuilder: (_, __, ___) => errorWidget ?? _buildPlaceholder(),
         );
       } else {
         final resolvedUrl = resolveNetworkUrl(raw);
         if (!UrlSecurityValidator.isSafeUploadOrMediaUrl(resolvedUrl)) {
-          content = _buildPlaceholder();
+          content = errorWidget ?? _buildPlaceholder();
         } else {
           content = Image.network(
             resolvedUrl,
@@ -152,7 +158,19 @@ class AppImage extends StatelessWidget {
                 color: AppColors.surfaceMuted,
               );
             },
-            errorBuilder: (_, __, ___) => _buildPlaceholder(),
+            errorBuilder: (_, __, ___) {
+              final fallback = errorWidget ?? _buildPlaceholder();
+              if (kIsWeb) {
+                return web_fallback.buildWebHtmlImageFallback(
+                  url: resolvedUrl,
+                  fit: fit,
+                  width: width,
+                  height: height,
+                  errorWidget: fallback,
+                );
+              }
+              return fallback;
+            },
           );
         }
       }

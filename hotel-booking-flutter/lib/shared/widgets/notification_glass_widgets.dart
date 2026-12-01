@@ -3,19 +3,31 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../app/di/providers.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_typography.dart';
-import 'app_header_footer.dart';
+import '../../features/host/domain/host_models.dart';
+import '../../features/host/presentation/view_models/host_sheet_sync_notifier.dart';
+import 'app_notification_bell.dart';
 
+/// Phân loại biểu tượng hình học nét mảnh và sắc thái kính mờ pastel cho từng nhóm thông báo nghiệp vụ.
+///
 /// Visual palette and slender vector glyph for each notification category,
 /// modeled after the frosted-glass capsule notification template while
 /// preserving 100% of existing notification text and business logic.
 enum NotificationVisualKind {
+  /// Bong bóng hội thoại tròn dành cho tin nhắn mới, bình luận và đánh giá.
   chatBubble,
+
+  /// Đồng hồ báo thức đôi chuông dành cho đơn đặt phòng chờ thanh toán, nhắc lịch hoặc hoàn hủy.
   alarmClock,
+
+  /// Bánh răng 8 răng bo tròn dành cho sự kiện hệ thống, duyệt hồ sơ chủ nhà và tin đăng quản trị.
   settingsCog,
+
+  /// Chuông thông báo nghiêng 33 độ dành cho các cập nhật chung khác.
   tiltedBell,
 }
 
@@ -66,6 +78,7 @@ class _NotificationVisualStyle {
     iconColor: Color(0xFFA96E08),
   );
 
+  /// Phân giải bảng màu kính mờ và kiểu biểu tượng `NotificationVisualKind` tương ứng với loại sự kiện của `item`.
   static _NotificationVisualStyle resolveFor(AppNotificationItem item) {
     final eType = item.eventType.trim().toLowerCase();
     final tType = (item.targetType ?? '').trim().toLowerCase();
@@ -103,17 +116,36 @@ class _NotificationVisualStyle {
   }
 }
 
+/// Nút chuông thông báo dạng đĩa kính mờ ngọc trai (`BackdropFilter` khi nổi trên ảnh bìa) kèm huy hiệu đếm tin chưa đọc.
+///
+/// Bao bọc bộ vẽ `_SlenderHeaderBellPainter` nét mảnh và tự động cắt tròn hiệu ứng làm mờ hậu cảnh qua `ClipOval`
+/// khi đặt ở chế độ nổi `isOverlayTop`.
+///
 /// Circular frosted pearl-glass trigger button with slender bell outline
 /// and glossy crimson-rose unread counter badge.
 class GlassNotificationBellButton extends StatefulWidget {
+  /// Số lượng thông báo chưa đọc (hiển thị `'99+'` nếu vượt quá `99`).
   final int unreadCount;
+
+  /// Cho biết nút chuông đang đặt nổi trên nền ảnh tối ở đỉnh Trang chủ để bật kính mờ xuyên thấu.
   final bool isOverlayTop;
+
+  /// Hàm gọi lại khi người dùng bấm mở hoặc đóng ngăn thông báo.
   final VoidCallback onTap;
+
+  /// Đường kính đĩa tròn kính mờ chứa biểu tượng chuông.
   final double discDiameter;
+
+  /// Chiều rộng vùng chạm tương tác bao ngoài.
   final double boxWidth;
+
+  /// Chiều cao vùng chạm tương tác bao ngoài (mặc định `48px` chuẩn trợ năng).
   final double boxHeight;
+
+  /// Nhãn đọc màn hình trợ năng `Semantics` cho nút chuông.
   final String semanticsLabel;
 
+  /// Khởi tạo nút chuông kính mờ `GlassNotificationBellButton`.
   const GlassNotificationBellButton({
     super.key,
     required this.unreadCount,
@@ -193,9 +225,7 @@ class _GlassNotificationBellButtonState
         child: CustomPaint(
           size: Size(iconSize, iconSize),
           painter: _SlenderHeaderBellPainter(
-            color: widget.isOverlayTop
-                ? Colors.white
-                : const Color(0xFF3A3E47),
+            color: widget.isOverlayTop ? Colors.white : const Color(0xFF3A3E47),
           ),
         ),
       ),
@@ -287,12 +317,15 @@ class _GlassNotificationBellButtonState
   }
 }
 
+/// Hiển thị lớp phủ thông báo dạng viên nang kính mờ nổi trên nền làm mờ toàn màn hình, tôn trọng cài đặt giảm chuyển động.
+///
 /// Opens the frosted-glass floating capsule notification overlay while keeping
 /// all existing notification text, mark-as-read actions, and navigation intact.
 Future<void> showGlassNotificationsOverlay({
   required BuildContext context,
   required String Function(String raw) formatTime,
   required void Function(AppNotificationItem item) onSelectNotification,
+  bool includeHostSheetWarnings = false,
 }) {
   final disableAnimations = MediaQuery.disableAnimationsOf(context);
 
@@ -306,6 +339,7 @@ Future<void> showGlassNotificationsOverlay({
     pageBuilder: (dialogContext, _, __) {
       return _GlassNotificationsModal(
         formatTime: formatTime,
+        includeHostSheetWarnings: includeHostSheetWarnings,
         onClose: () => Navigator.of(dialogContext).pop(),
         onSelectItem: (item) {
           Navigator.of(dialogContext).pop();
@@ -332,16 +366,25 @@ class _GlassNotificationsModal extends ConsumerWidget {
   final String Function(String raw) formatTime;
   final VoidCallback onClose;
   final ValueChanged<AppNotificationItem> onSelectItem;
+  final bool includeHostSheetWarnings;
 
   const _GlassNotificationsModal({
     required this.formatTime,
     required this.onClose,
     required this.onSelectItem,
+    this.includeHostSheetWarnings = false,
   });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final notifState = ref.watch(notificationsProvider);
+    final sheetSyncState = includeHostSheetWarnings
+        ? ref.watch(hostSheetSyncNotifierProvider)
+        : null;
+    final openWarnings =
+        sheetSyncState?.statusPayload.openWarnings ?? const <HostSheetWarningItem>[];
+    final isSheetBusy = sheetSyncState?.isBusy ?? false;
+    final totalUnreadCount = notifState.unreadCount + openWarnings.length;
     final locale = ref.watch(localeProvider);
     final formatter = ref.watch(moneyFormatterProvider);
     final isEn = locale.startsWith('en');
@@ -422,10 +465,10 @@ class _GlassNotificationsModal extends ConsumerWidget {
                               children: [
                                 Text(
                                   isEn
-                                      ? 'Notifications (${notifState.unreadCount} unread)'
+                                      ? 'Notifications ($totalUnreadCount unread)'
                                       : (isKo
-                                          ? '알림 (${notifState.unreadCount}개 안 읽음)'
-                                          : 'Thông báo (${notifState.unreadCount} chưa đọc)'),
+                                          ? '알림 ($totalUnreadCount개 안 읽음)'
+                                          : 'Thông báo ($totalUnreadCount chưa đọc)'),
                                   style: const TextStyle(
                                     fontFamily: AppTypography.primaryFontFamily,
                                     fontFamilyFallback:
@@ -453,9 +496,11 @@ class _GlassNotificationsModal extends ConsumerWidget {
 
                           // Floating frosted-glass capsule list (or empty capsule)
                           Flexible(
-                            child: notifState.items.isEmpty
+                            child: (notifState.items.isEmpty &&
+                                    openWarnings.isEmpty)
                                 ? Padding(
-                                    padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
+                                    padding: const EdgeInsets.fromLTRB(
+                                        14, 8, 14, 14),
                                     child: _EmptyNotificationGlassCard(
                                       label: isEn
                                           ? 'No new notifications.'
@@ -474,11 +519,32 @@ class _GlassNotificationsModal extends ConsumerWidget {
                                       18,
                                     ),
                                     physics: const BouncingScrollPhysics(),
-                                    itemCount: notifState.items.length,
+                                    itemCount: openWarnings.length +
+                                        notifState.items.length,
                                     separatorBuilder: (_, __) =>
                                         const SizedBox(height: 12),
                                     itemBuilder: (context, index) {
-                                      final item = notifState.items[index];
+                                      if (index < openWarnings.length) {
+                                        final warning = openWarnings[index];
+                                        return _SheetSyncWarningGlassCard(
+                                          warning: warning,
+                                          isBusy: isSheetBusy,
+                                          onResolve: (action) async {
+                                            await ref
+                                                .read(
+                                                  hostSheetSyncNotifierProvider
+                                                      .notifier,
+                                                )
+                                                .resolveConflict(
+                                                  conflictId:
+                                                      warning.conflictId,
+                                                  action: action,
+                                                );
+                                          },
+                                        );
+                                      }
+                                      final item = notifState
+                                          .items[index - openWarnings.length];
                                       return _NotificationGlassCapsuleCard(
                                         item: item,
                                         timeText: formatTime(item.createdAt),
@@ -509,7 +575,7 @@ class _GlassNotificationsModal extends ConsumerWidget {
                                   key: const Key(
                                     'notification_overlay_bell_close_btn',
                                   ),
-                                  unreadCount: notifState.unreadCount,
+                                  unreadCount: totalUnreadCount,
                                   isOverlayTop: false,
                                   discDiameter: 50,
                                   boxWidth: 54,
@@ -528,6 +594,167 @@ class _GlassNotificationsModal extends ConsumerWidget {
                 );
               },
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SheetSyncWarningGlassCard extends StatelessWidget {
+  final HostSheetWarningItem warning;
+  final bool isBusy;
+  final Future<void> Function(String action) onResolve;
+
+  const _SheetSyncWarningGlassCard({
+    required this.warning,
+    required this.isBusy,
+    required this.onResolve,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isHigh = warning.severity == 'critical' || warning.severity == 'high';
+    final accentColor = isHigh ? AppColors.warning : AppColors.textPrimary;
+    final titleText = warning.listingTitle != null
+        ? (warning.listingId != null
+            ? '${warning.listingTitle} (#${warning.listingId})'
+            : warning.listingTitle!)
+        : 'Cảnh báo đồng bộ Google Sheets';
+
+    return Container(
+      key: Key('notif_sheet_sync_warning_${warning.conflictId}'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: isHigh
+              ? const Color(0xFFFDE68A)
+              : Colors.white.withValues(alpha: 0.8),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.05),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: isHigh
+                      ? const Color(0xFFFFFBEB)
+                      : const Color(0xFFF3F4F6),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  LucideIcons.triangleAlert,
+                  size: 17,
+                  color: accentColor,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      titleText,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF111827),
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      warning.description,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        height: 1.4,
+                        color: Color(0xFF374151),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (warning.canUndoBulkChange)
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size(96, 36),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    shape: const StadiumBorder(),
+                  ),
+                  onPressed:
+                      isBusy ? null : () => onResolve('undo_bulk_change'),
+                  child: const Text('Hoàn tác',
+                      style:
+                          TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                ),
+              if (warning.isStructuralConflict)
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size(110, 36),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    shape: const StadiumBorder(),
+                  ),
+                  onPressed:
+                      isBusy ? null : () => onResolve('repair_structure'),
+                  child: const Text('Phục hồi cấu trúc',
+                      style:
+                          TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                ),
+              OutlinedButton(
+                key: Key('notif_sheet_keep_locked_${warning.conflictId}'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF111827),
+                  backgroundColor: Colors.white,
+                  side: const BorderSide(color: Color(0xFFD1D5DB)),
+                  minimumSize: const Size(88, 36),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  shape: const StadiumBorder(),
+                ),
+                onPressed: isBusy ? null : () => onResolve('keep_locked'),
+                child: const Text('Giữ khóa',
+                    style:
+                        TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+              ),
+              if (warning.canUnlockSingleDay)
+                OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF111827),
+                    backgroundColor: Colors.white,
+                    side: const BorderSide(color: Color(0xFFD1D5DB)),
+                    minimumSize: const Size(110, 36),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    shape: const StadiumBorder(),
+                  ),
+                  onPressed: isBusy ? null : () => onResolve('unlock_if_safe'),
+                  child: const Text('Mở khóa nếu trống',
+                      style:
+                          TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                ),
+            ],
           ),
         ],
       ),
@@ -778,9 +1005,8 @@ class _NotificationGlassCapsuleCardState
                           fontFamily: AppTypography.primaryFontFamily,
                           fontFamilyFallback: AppTypography.fontFallbacks,
                           fontSize: 15,
-                          fontWeight: item.isRead
-                              ? FontWeight.w500
-                              : FontWeight.w600,
+                          fontWeight:
+                              item.isRead ? FontWeight.w500 : FontWeight.w600,
                           letterSpacing: -0.22,
                           height: 1.24,
                           color: item.isRead
@@ -876,6 +1102,8 @@ class _NotificationGlassCapsuleCardState
   }
 }
 
+/// Huy hiệu kính tròn hai lớp viền sáng phản quang đồng tâm bao quanh bộ vẽ biểu tượng vector `_SlenderNotificationGlyphPainter`.
+///
 /// Jewel-like pastel circular glass badge with concentric outer frost rim
 /// and slender 1.55px custom-drawn vector icon.
 class _PastelGlassIconBadge extends StatelessWidget {
@@ -935,6 +1163,9 @@ class _PastelGlassIconBadge extends StatelessWidget {
   }
 }
 
+/// Bộ vẽ 4 biểu tượng vector nét mảnh (`1.55px` trên lưới `24x24`) cho từng nhóm thông báo:
+/// bong bóng hội thoại, đồng hồ báo thức, bánh răng 8 răng và chuông nghiêng.
+///
 /// Ultra-clean slender stroke painter (1.55px on 24x24 grid) matching the
 /// 4 template icons: rounded speech bubble, alarm clock, 8-tooth cog, tilted bell.
 class _SlenderNotificationGlyphPainter extends CustomPainter {
@@ -948,6 +1179,9 @@ class _SlenderNotificationGlyphPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    // Giải thuật vẽ biểu tượng thông báo đa hình học chuẩn hóa trên không gian 24x24:
+    // Tính hệ số tỷ lệ s = size.width / 24.0, khởi tạo bút stroke đầu tròn (StrokeCap.round / StrokeJoin.round)
+    // với độ dày tối thiểu 1.35px để giữ nét mảnh thanh thoát, sau đó điều phối sang hàm dựng hình tương ứng với kind.
     final s = size.width / 24.0;
     final paint = Paint()
       ..color = color
@@ -968,7 +1202,11 @@ class _SlenderNotificationGlyphPainter extends CustomPainter {
     }
   }
 
+  /// Vẽ bong bóng hội thoại elip nối liền đuôi nhọn góc dưới trái bằng cung lượng giác và đường cong Bezier bậc hai.
   void _paintChatBubble(Canvas canvas, double s, Paint paint) {
+    // Giải thuật dựng đường bao elip hở và đuôi nhọn Bezier bậc hai:
+    // Quét cung elip từ góc 2.62 rad (~150 độ) một góc 5.66 rad (~324 độ), sau đó nối hai nhánh quadraticBezierTo
+    // hội tụ về đỉnh đuôi (4.9s, 18.3s) và khép kín mượt về điểm xuất phát (startX, startY).
     final rect = Rect.fromCenter(
       center: Offset(12.2 * s, 11.6 * s),
       width: 15.8 * s,
@@ -991,7 +1229,11 @@ class _SlenderNotificationGlyphPainter extends CustomPainter {
     canvas.drawPath(fullBubble, paint);
   }
 
+  /// Vẽ đồng hồ báo thức gồm mặt tròn trung tâm, cặp tai chuông cong đối xứng và kim chỉ giờ phút.
   void _paintAlarmClock(Canvas canvas, double s, Paint paint) {
+    // Giải thuật dựng hình đồng hồ báo thức:
+    // Vẽ đường tròn thân đồng hồ bán kính 6.9s tại tâm (12s, 13s), dựng hai cung tai chuông đối xứng qua trục x = 12s
+    // bằng quadraticBezierTo, và kẻ hai đoạn thẳng vuông góc mềm từ tâm biểu diễn kim giờ - kim phút.
     // Clock body circle
     canvas.drawCircle(Offset(12.0 * s, 13.0 * s), 6.9 * s, paint);
 
@@ -1013,7 +1255,11 @@ class _SlenderNotificationGlyphPainter extends CustomPainter {
     canvas.drawPath(hands, paint);
   }
 
+  /// Vẽ bánh răng cài đặt 8 răng bo tròn trong hệ tọa độ cực quanh tâm `(12s, 12s)`.
   void _paintSettingsCog(Canvas canvas, double s, Paint paint) {
+    // Giải thuật tọa độ cực dựng biên dạng bánh răng 8 răng đều (Polar Gear Contour):
+    // Chia vòng tròn thành 8 bước góc step = 2*pi/8; tại mỗi bước tính 4 góc lệch đối xứng a1, a2, a3, a4 quanh trục răng
+    // để nối luân phiên từ bán kính chân răng innerR (6.35s) lên đỉnh răng outerR (8.4s) bằng các cung tròn arcToPoint.
     final cx = 12.0 * s;
     final cy = 12.0 * s;
 
@@ -1056,7 +1302,11 @@ class _SlenderNotificationGlyphPainter extends CustomPainter {
     canvas.drawPath(gear, paint);
   }
 
+  /// Vẽ chuông thông báo xoay nghiêng cùng chiều kim đồng hồ quanh tâm bằng phép biến đổi ma trận `canvas.rotate`.
   void _paintTiltedBell(Canvas canvas, double s, Paint paint) {
+    // Giải thuật biến đổi hệ trục xoay tâm và dựng đường cong loe thân chuông:
+    // Tịnh tiến gốc tọa độ về tâm (12s, 12s), xoay khung vẽ một góc pi / 5.4 rad (~33 độ),
+    // sau đó vẽ núm treo trên đỉnh, vòm chuông nửa tròn nối hai sườn uốn loe cubicTo và quả lắc cung tròn bên dưới.
     canvas.save();
     canvas.translate(12.0 * s, 12.0 * s);
     canvas.rotate(math.pi / 5.4); // ~33 deg clockwise tilt matching template
@@ -1100,6 +1350,8 @@ class _SlenderNotificationGlyphPainter extends CustomPainter {
       oldDelegate.kind != kind || oldDelegate.color != color;
 }
 
+/// Bộ vẽ đường viền chuông thẳng đứng nét mảnh đặt trong nút kích hoạt kính mờ trên thanh điều hướng đỉnh.
+///
 /// Slender upright bell outline for the circular header trigger button.
 class _SlenderHeaderBellPainter extends CustomPainter {
   final Color color;
@@ -1108,6 +1360,9 @@ class _SlenderHeaderBellPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    // Giải thuật vẽ chuông đứng đối xứng trục dọc trên hệ lưới 24x24:
+    // Dựng vòm đỉnh chuông bằng cung nửa tròn bán kính 5.2s nối từ x = 6.8s sang x = 17.2s, kéo hai đường cong
+    // bậc ba cubicTo loe nhẹ ra vành đáy rộng (4.8s -> 19.2s) và điểm thêm cung tròn quả lắc phía dưới đáy chuông.
     final s = size.width / 24.0;
     final paint = Paint()
       ..color = color

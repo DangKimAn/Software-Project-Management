@@ -1,3 +1,4 @@
+import { Readable } from "node:stream";
 import type { RequestHandler } from "express";
 
 import { ApiError } from "../../common/api-error";
@@ -6,11 +7,15 @@ import { sendSuccess } from "../../common/http";
 import { assertValidRequest, getValidatedBody } from "../../common/validation";
 import {
     createPresignedUploadUrl as createUploadUrl,
+    getPublicR2Object,
     type PresignUploadInput,
     uploadBufferToR2,
     type UploadFolder,
 } from "./uploads.service";
 
+/**
+ * Điểm cuối điều khiển cấp chữ ký tải tệp Presigned URL lên kho công khai Cloudflare R2 sau khi xác thực kích thước và định dạng ảnh.
+ */
 export const createPresignedUploadUrl: RequestHandler = asyncHandler(async (req, res) => {
     assertValidRequest(req);
 
@@ -48,4 +53,41 @@ export const uploadDirectFile: RequestHandler = asyncHandler(async (req, res) =>
         message: "File uploaded successfully to R2",
         data: result,
     });
+});
+
+export const proxyPublicR2Object: RequestHandler = asyncHandler(async (req, res) => {
+    const rawParam = (req.params as Record<string, unknown>).key;
+    const objectKey = Array.isArray(rawParam) ? rawParam.join("/") : String(rawParam ?? "");
+    const rangeHeader = typeof req.headers.range === "string" ? req.headers.range : undefined;
+
+    const obj = await getPublicR2Object(objectKey, rangeHeader);
+
+    res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    res.setHeader("Accept-Ranges", obj.acceptRanges);
+    res.setHeader("Content-Type", obj.contentType);
+    if (obj.contentLength !== undefined) {
+        res.setHeader("Content-Length", String(obj.contentLength));
+    }
+    if (obj.contentRange) {
+        res.setHeader("Content-Range", obj.contentRange);
+    }
+    if (obj.etag) {
+        res.setHeader("ETag", obj.etag);
+    }
+
+    res.status(obj.statusCode);
+
+    if (obj.body instanceof Readable) {
+        obj.body.pipe(res);
+        return;
+    }
+
+    if (obj.body && typeof (obj.body as { transformToByteArray?: () => Promise<Uint8Array> }).transformToByteArray === "function") {
+        const bytes = await (obj.body as { transformToByteArray: () => Promise<Uint8Array> }).transformToByteArray();
+        res.send(Buffer.from(bytes));
+        return;
+    }
+
+    res.end();
 });

@@ -4,12 +4,11 @@ import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_typography.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-/// Scoped Studio Minimalist tokens for the Host Portal shell & Overview
-/// (soft porcelain canvas, frosted header/dock, borderless Bento cards,
-/// and sleek SF Pro Display / SF Pro Text weights).
+/// Bộ token thiết kế phong cách Studio Minimalist dành riêng cho khung giao diện và màn hình Tổng quan của Host Portal (nền sứ dịu, thanh điều hướng kính mờ, thẻ Bento không viền và thang chữ thanh thoát).
 abstract final class HostStudioTokens {
   // ── Surfaces & Frosted Layers ──
-  static const Color canvas = Color(0xFFF2F4F7);
+  static const Color canvas = Color(0xFFF7F5F0);
+  static const Color deepEmerald = Color(0xFF0F3E36);
   static const Color groupSurface = Color(0xFFF7F8FA);
   static const Color groupBorder = Color(0xFFFFFFFF);
   static const Color hairline = Color(0xFFECEEF2);
@@ -166,8 +165,9 @@ abstract final class HostStudioTokens {
   );
 }
 
-/// Real [BackdropFilter] frosted glass surface for Host header & bottom dock.
+/// Lớp nền kính mờ thực sự dùng `BackdropFilter` cho thanh tiêu đề và thanh điều hướng đáy của Host Portal.
 class HostFrostedSurface extends StatelessWidget {
+  /// Khởi tạo bề mặt kính mờ với độ nhòe `sigma` và màu phủ `fillColor`.
   const HostFrostedSurface({
     super.key,
     required this.child,
@@ -187,6 +187,7 @@ class HostFrostedSurface extends StatelessWidget {
   final List<BoxShadow>? boxShadow;
   final EdgeInsetsGeometry? padding;
 
+  /// Dựng khung kính mờ với bóng đổ ngoài và góc bo tròn đồng nhất.
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -213,8 +214,9 @@ class HostFrostedSurface extends StatelessWidget {
   }
 }
 
-/// Soft grouped Bento container with specular white rim and whisper shadow.
+/// Khung nhóm thẻ Bento bo góc mềm kèm viền sáng trắng và bóng đổ nhẹ cho từng phân khu trên Host Portal.
 class HostStudioGroupCard extends StatelessWidget {
+  /// Khởi tạo khung nhóm thẻ Bento với tiêu đề `title` và thành phần phụ `trailing` tùy chọn.
   const HostStudioGroupCard({
     super.key,
     required this.child,
@@ -228,6 +230,7 @@ class HostStudioGroupCard extends StatelessWidget {
   final EdgeInsetsGeometry padding;
   final Widget child;
 
+  /// Dựng bố cục nhóm thẻ Bento tự động xuống dòng thanh tiêu đề khi màn hình hẹp.
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -275,25 +278,32 @@ class HostStudioGroupCard extends StatelessWidget {
   }
 }
 
-/// Borderless pure-white Bento KPI card with thin metric icon, soft circular
-/// `↗` affordance badge, Medium-weight figure, and Regular muted label.
+/// Thẻ chỉ số KPI Bento nền trắng không viền đi kèm biểu tượng mảnh, nút điều hướng tròn góc phải và giá trị tự động thu phóng chống tràn.
 class HostStudioKpiCard extends StatelessWidget {
+  /// Khởi tạo thẻ KPI dành cho bảng điều khiển Host.
   const HostStudioKpiCard({
     super.key,
     required this.label,
     required this.value,
-    required this.icon,
+    this.icon,
+    this.showIcon = true,
+    this.iconBgColor,
+    this.iconColor,
     this.onTap,
   });
 
   final String label;
   final String value;
-  final IconData icon;
+  final IconData? icon;
+  final bool showIcon;
+  final Color? iconBgColor;
+  final Color? iconColor;
   final VoidCallback? onTap;
 
+  /// Dựng thẻ KPI có hỗ trợ trợ năng `Semantics` và co chữ `FittedBox`.
   @override
   Widget build(BuildContext context) {
-    final radius = BorderRadius.circular(HostStudioTokens.cardRadius);
+    final radius = BorderRadius.circular(18);
     return Semantics(
       button: onTap != null,
       container: true,
@@ -304,28 +314,49 @@ class HostStudioKpiCard extends StatelessWidget {
           onTap: onTap,
           borderRadius: radius,
           child: Ink(
-            padding: const EdgeInsets.fromLTRB(16, 14, 14, 15),
+            padding: const EdgeInsets.fromLTRB(16, 16, 14, 16),
             decoration: BoxDecoration(
               color: HostStudioTokens.cardSurface,
               borderRadius: radius,
-              boxShadow: HostStudioTokens.cardShadow,
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.04),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ],
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(
-                      icon,
-                      size: 16,
-                      color: HostStudioTokens.iconMuted,
-                    ),
+                    if (showIcon && icon != null)
+                      Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(
+                          color: iconBgColor ?? HostStudioTokens.softCircle,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Center(
+                          child: Icon(
+                            icon,
+                            size: 19,
+                            color: iconColor ?? HostStudioTokens.iconInk,
+                          ),
+                        ),
+                      )
+                    else
+                      const SizedBox(height: 38),
                     Container(
-                      width: 30,
-                      height: 30,
+                      width: 24,
+                      height: 24,
                       decoration: const BoxDecoration(
-                        color: HostStudioTokens.softCircle,
+                        color: Colors.transparent,
                         shape: BoxShape.circle,
                       ),
                       child: Center(
@@ -333,29 +364,37 @@ class HostStudioKpiCard extends StatelessWidget {
                           LucideIcons.arrowUpRight,
                           size: 13.5,
                           color: onTap != null
-                              ? HostStudioTokens.iconInk
-                              : HostStudioTokens.iconMuted,
+                              ? HostStudioTokens.iconInk.withValues(alpha: 0.25)
+                              : Colors.transparent,
                         ),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 14),
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerLeft,
                   child: Text(
                     value,
-                    maxLines: 1,
-                    style: HostStudioTokens.kpiValue,
+                    maxLines: 2,
+                    style: HostStudioTokens.kpiValue.copyWith(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w800,
+                      height: 1.15,
+                    ),
                   ),
                 ),
-                const SizedBox(height: 5),
+                const SizedBox(height: 6),
                 Text(
                   label,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: HostStudioTokens.kpiLabel,
+                  style: HostStudioTokens.kpiLabel.copyWith(
+                    fontSize: 12.5,
+                    color: const Color(0xFF525866),
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ],
             ),
@@ -366,8 +405,9 @@ class HostStudioKpiCard extends StatelessWidget {
   }
 }
 
-/// Accessible 48x48 hit-target wrapping a crisp borderless circular icon button.
+/// Nút bấm biểu tượng tròn không viền đảm bảo vùng chạm trợ năng tối thiểu 48x48dp.
 class HostStudioCircleButton extends StatelessWidget {
+  /// Khởi tạo nút biểu tượng tròn kèm chú thích `tooltip` cho trình đọc màn hình.
   const HostStudioCircleButton({
     super.key,
     required this.icon,
@@ -387,6 +427,7 @@ class HostStudioCircleButton extends StatelessWidget {
   final double iconSize;
   final Color? circleColor;
 
+  /// Dựng nút biểu tượng tròn tách biệt kích thước hiển thị và vùng nhận chạm 48x48dp.
   @override
   Widget build(BuildContext context) {
     final disabled = onTap == null;
@@ -435,9 +476,9 @@ class HostStudioCircleButton extends StatelessWidget {
   }
 }
 
-/// Clean circular initials badge for guest rows (uses Container + BoxShape.circle,
-/// never CircleAvatar).
+/// Huy hiệu tròn hiển thị chữ cái viết tắt tên khách hàng (dùng `Container` + `BoxShape.circle`, không dùng `CircleAvatar`).
 class HostStudioInitialsBadge extends StatelessWidget {
+  /// Khởi tạo huy hiệu chữ cái viết tắt từ họ tên `name`.
   const HostStudioInitialsBadge({
     super.key,
     required this.name,
@@ -447,6 +488,7 @@ class HostStudioInitialsBadge extends StatelessWidget {
   final String name;
   final double size;
 
+  // Giải thuật trích xuất tối đa 2 chữ cái đầu (từ đầu tiên và từ cuối cùng) hỗ trợ an toàn cụm ký tự Unicode tiếng Việt:
   static String _computeInitials(String raw) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return 'KH';
@@ -462,23 +504,29 @@ class HostStudioInitialsBadge extends StatelessWidget {
     return '$first$last'.toUpperCase();
   }
 
+  /// Dựng huy hiệu tròn với chữ viết tắt tự thu nhỏ trong khung cố định.
   @override
   Widget build(BuildContext context) {
+    // Giải thuật co giãn chữ tự động trong huy hiệu tròn cố định khi phóng chữ 1.3x–2.0x:
     return Container(
       width: size,
       height: size,
+      padding: const EdgeInsets.all(3),
       decoration: const BoxDecoration(
         color: HostStudioTokens.softCircle,
         shape: BoxShape.circle,
       ),
       alignment: Alignment.center,
-      child: Text(
-        _computeInitials(name),
-        maxLines: 1,
-        style: HostStudioTokens.pillText.copyWith(
-          fontSize: size * 0.34,
-          fontWeight: FontWeight.w500,
-          color: HostStudioTokens.inkPrimary,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          _computeInitials(name),
+          maxLines: 1,
+          style: HostStudioTokens.pillText.copyWith(
+            fontSize: size * 0.34,
+            fontWeight: FontWeight.w500,
+            color: HostStudioTokens.inkPrimary,
+          ),
         ),
       ),
     );
