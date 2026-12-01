@@ -1,6 +1,7 @@
 import "dotenv/config";
 
 import sequelize from "../config/database";
+import "../models";
 
 const defaultRoles = [
     { code: "guest", name: "Guest" },
@@ -922,7 +923,8 @@ export const ensureRuntimeSchema = async () => {
 
 if (require.main === module) {
     ensureRuntimeSchema()
-        .then(() => {
+        .then(async () => {
+            await sequelize.sync();
             console.info("Runtime schema OK");
         })
         .catch((error: unknown) => {
