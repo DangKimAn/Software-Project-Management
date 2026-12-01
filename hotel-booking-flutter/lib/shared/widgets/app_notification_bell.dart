@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../app/di/notifications_view_model.dart';
+import '../../features/host/presentation/view_models/host_sheet_sync_notifier.dart';
 import 'notification_glass_widgets.dart';
 
 export '../../app/di/notifications_view_model.dart';
@@ -12,10 +13,12 @@ export '../../app/di/notifications_view_model.dart';
 /// and slender SF Pro typography while preserving 100% of existing notification content.
 class NotificationBell extends ConsumerWidget {
   final bool isOverlayTop;
+  final bool includeHostSheetWarnings;
 
   const NotificationBell({
     super.key,
     this.isOverlayTop = false,
+    this.includeHostSheetWarnings = false,
   });
 
   String _formatNotificationTime(String raw) {
@@ -28,9 +31,13 @@ class NotificationBell extends ConsumerWidget {
 
   void _openNotificationsSheet(BuildContext context, WidgetRef ref) {
     ref.read(notificationsProvider.notifier).fetchNotifications();
+    if (includeHostSheetWarnings) {
+      ref.read(hostSheetSyncNotifierProvider.notifier).loadStatus(silent: true);
+    }
     showGlassNotificationsOverlay(
       context: context,
       formatTime: _formatNotificationTime,
+      includeHostSheetWarnings: includeHostSheetWarnings,
       onSelectNotification: (item) {
         if (context.mounted) {
           _navigateForNotification(context, item);
@@ -64,9 +71,16 @@ class NotificationBell extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final notifState = ref.watch(notificationsProvider);
+    final sheetWarningsCount = includeHostSheetWarnings
+        ? ref.watch(
+            hostSheetSyncNotifierProvider.select(
+              (s) => s.statusPayload.openWarnings.length,
+            ),
+          )
+        : 0;
 
     return GlassNotificationBellButton(
-      unreadCount: notifState.unreadCount,
+      unreadCount: notifState.unreadCount + sheetWarningsCount,
       isOverlayTop: isOverlayTop,
       onTap: () => _openNotificationsSheet(context, ref),
     );

@@ -10,6 +10,7 @@ export const securityHeaders = () => {
     const env = getEnv();
 
     return helmet({
+        crossOriginResourcePolicy: { policy: "cross-origin" },
         strictTransportSecurity:
             env.nodeEnv === "production"
                 ? {

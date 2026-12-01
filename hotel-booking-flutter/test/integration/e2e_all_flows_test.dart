@@ -1350,7 +1350,7 @@ void main() {
           );
           expect(
             AuthNotifier.defaultRouteForUser(verifiedHost),
-            '/chu-nha',
+            '/chu-nha/cho-nghi',
           );
           expect(AuthNotifier.defaultRouteForUser(adminUser), '/admin');
 

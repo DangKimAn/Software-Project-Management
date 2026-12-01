@@ -25,6 +25,7 @@ import '../../../messages/presentation/widgets/chat_time_divider.dart';
 import '../../../messages/services/chat_voice_recorder_service.dart';
 import '../../../../core/constants/vietnam_banks.dart';
 import '../../domain/host_models.dart';
+import '../utils/excel_export_helper.dart';
 import '../view_models/host_portal_view_model.dart';
 import '../widgets/host_chat_composer_bar.dart';
 import '../widgets/host_sheet_sync_card.dart';
@@ -231,6 +232,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
   String _calendarListingFilter = 'all';
   bool _showCalendarPriceEditor = true;
   bool _showCalendarCustomSettings = false;
+  bool _bentoCalendarDropdownOpen = false;
+  final ScrollController _bentoCalendarDropdownScrollCtrl = ScrollController();
+  final ScrollController _bentoBookingsTableScrollCtrl = ScrollController();
 
   // Guests state
   String _guestTab = 'today';
@@ -240,6 +244,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
 
   // Messages state
   bool _loadingConversations = false;
+  final TextEditingController _desktopSearchCtrl = TextEditingController();
   final TextEditingController _messagesSearchCtrl = TextEditingController();
   String _messagesSearchQuery = '';
   bool _inChatDetailView = false;
@@ -268,6 +273,62 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
   Timer? _voiceTimer;
   final ChatVoiceRecorderService _voiceRecorder = ChatVoiceRecorderService();
 
+  // Desktop bento fallback demo conversations (used when backend list is empty)
+  String _bentoDemoSelectedConvId = 'demo_long';
+  final List<Map<String, dynamic>> _bentoDemoConversations = [
+    {
+      'id': 'demo_long',
+      'name': 'Lê Hoàng Long',
+      'initials': 'HL',
+      'time': '14:32',
+      'snippet': 'Tôi muốn nhận phòng sớm lúc 12h...',
+      'unread': 1,
+      'bookingCode': '#PLM-089',
+      'listingTitle': 'Palm Riverside Villa cao cấp',
+      'checkInDate': '2026-11-27',
+      'checkOutDate': '2026-11-29',
+      'guestCount': 8,
+      'totalPrice': 12500000,
+      'status': 'confirmed',
+    },
+    {
+      'id': 'demo_ha',
+      'name': 'Nguyễn Thu Hà',
+      'initials': 'TH',
+      'time': '11:15',
+      'snippet': 'Cho mình xin vị trí đỗ xe 16 chỗ nhé',
+      'unread': 2,
+      'bookingCode': '#PLM-092',
+      'listingTitle': 'The Palm Villa Vũng Tàu',
+      'checkInDate': '2026-11-28',
+      'checkOutDate': '2026-11-30',
+      'guestCount': 14,
+      'totalPrice': 18900000,
+      'status': 'paid',
+    },
+  ];
+  final Map<String, List<Map<String, dynamic>>> _bentoDemoMessages = {
+    'demo_long': [
+      {
+        'isMe': false,
+        'text':
+            'Chào chị Lan, đoàn mình gồm 8 người đang trên đường từ Sài Gòn xuống. Dự kiến đến sớm hơn giờ check-in khoảng 1 tiếng (12h trưa) thì có vào nhận phòng trước được không ạ?',
+      },
+      {
+        'isMe': true,
+        'text':
+            'Dạ chào anh Long! Biệt thự đã được dọn dẹp và bật sẵn máy lạnh đón đoàn rồi ạ. Anh và gia đình cứ đến thẳng cổng số 1, quản gia bên em sẽ đón hỗ trợ gia đình nhé!',
+      },
+    ],
+    'demo_ha': [
+      {
+        'isMe': false,
+        'text':
+            'Chào bạn, đoàn mình đi xe 16 chỗ từ TP.HCM xuống, cho mình xin vị trí đỗ xe 16 chỗ gần cổng biệt thự nhé.',
+      },
+    ],
+  };
+
   // Payouts state
   bool _loadingPayouts = false;
   String? _payoutsError;
@@ -289,15 +350,28 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
   String _reportGroup = 'auto';
   String _reportListingId = 'all';
   String _reportMode = 'month'; // 'week' | 'month' | 'quarter' | 'year'
-  int _reportSelectedYear = 2026;
-  int _reportSelectedMonth = 11;
-  int _reportSelectedQuarter = 4;
+  DateTime _reportSelectedWeekDate =
+      DateTime.now().toUtc().add(const Duration(hours: 7));
+  int _reportSelectedYear =
+      DateTime.now().toUtc().add(const Duration(hours: 7)).year;
+  int _reportSelectedMonth =
+      DateTime.now().toUtc().add(const Duration(hours: 7)).month;
+  int _reportSelectedQuarter =
+      ((DateTime.now().toUtc().add(const Duration(hours: 7)).month - 1) ~/ 3) +
+          1;
   bool _loadingReport = false;
   String? _reportError;
   HostRevenueReport _revenueReport = const HostRevenueReport();
 
   // Settings state (Profile & Bank)
   String _settingsTab = 'profile'; // 'profile' | 'bank'
+  int _bentoSettingsTabIndex = 0;
+  String _bentoCancelPolicy = 'flexible';
+  bool _notifyNewBooking = true;
+  bool _notifyGuestMessage = true;
+  bool _notifyNewReview = true;
+  bool _notifyWeeklyReport = false;
+  bool _twoFactorEnabled = true;
   bool _loadingSettings = false;
   bool _savingProfile = false;
   bool _uploadingAvatar = false;
@@ -333,6 +407,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       duration: const Duration(milliseconds: 220),
     );
     _messageInputCtrl.addListener(() {
+      if (mounted) setState(() {});
+    });
+    _desktopSearchCtrl.addListener(() {
       if (mounted) setState(() {});
     });
 
@@ -445,6 +522,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     _messageInputCtrl.dispose();
     _messageInputFocusNode.dispose();
     _messagesSearchCtrl.dispose();
+    _desktopSearchCtrl.dispose();
     for (final ctrl in _reviewReplyControllers.values) {
       ctrl.dispose();
     }
@@ -455,6 +533,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     _bankAccountNumberCtrl.dispose();
     _bankAccountHolderCtrl.dispose();
     _bankBranchCtrl.dispose();
+    _bentoCalendarDropdownScrollCtrl.dispose();
+    _bentoBookingsTableScrollCtrl.dispose();
     super.dispose();
   }
 
@@ -1298,17 +1378,78 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     }
   }
 
+  ({String from, String to, String group, String rangeKey})
+      _resolveReportQueryBounds() {
+    String fmt(DateTime d) =>
+        '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+    switch (_reportMode) {
+      case 'week':
+        final weekStart = _reportSelectedWeekDate
+            .subtract(Duration(days: _reportSelectedWeekDate.weekday - 1));
+        final weekEnd = weekStart.add(const Duration(days: 6));
+        return (
+          from: fmt(weekStart),
+          to: fmt(weekEnd),
+          group: 'day',
+          rangeKey: '30d',
+        );
+      case 'quarter':
+        final startMonth = (_reportSelectedQuarter - 1) * 3 + 1;
+        final qStart = DateTime(_reportSelectedYear, startMonth, 1);
+        final qEnd = DateTime(_reportSelectedYear, startMonth + 3, 0);
+        return (
+          from: fmt(qStart),
+          to: fmt(qEnd),
+          group: 'month',
+          rangeKey: '90d',
+        );
+      case 'year':
+        final yStart = DateTime(_reportSelectedYear, 1, 1);
+        final yEnd = DateTime(_reportSelectedYear, 12, 31);
+        return (
+          from: fmt(yStart),
+          to: fmt(yEnd),
+          group: 'month',
+          rangeKey: 'year',
+        );
+      case 'month':
+      default:
+        final mStart = DateTime(_reportSelectedYear, _reportSelectedMonth, 1);
+        final mEnd =
+            DateTime(_reportSelectedYear, _reportSelectedMonth + 1, 0);
+        return (
+          from: fmt(mStart),
+          to: fmt(mEnd),
+          group: 'day',
+          rangeKey: '30d',
+        );
+    }
+  }
+
   Future<void> _fetchRevenueReport() async {
     setState(() {
       _loadingReport = true;
       _reportError = null;
     });
     final repo = ref.read(hostPortalViewModelProvider);
+    if (_hostProfile == null) {
+      unawaited(
+        repo.getHostProfile().then((profile) {
+          if (mounted && profile.isNotEmpty) {
+            setState(() => _hostProfile = profile);
+          }
+        }).catchError((_) {}),
+      );
+    }
+    final bounds = _resolveReportQueryBounds();
     try {
       final report = await repo.getTypedRevenueReport(
-        rangeKey: _reportRange,
-        groupOverride: _reportGroup == 'auto' ? null : _reportGroup,
+        rangeKey: bounds.rangeKey,
+        groupOverride: _reportGroup == 'auto' ? bounds.group : _reportGroup,
         listingId: _reportListingId == 'all' ? null : _reportListingId,
+        from: bounds.from,
+        to: bounds.to,
       );
       if (!mounted) return;
       setState(() {
@@ -1664,14 +1805,17 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                     builder: (context) {
                                       final id = '${l['listingId'] ?? l['id']}';
                                       final itemTitle =
-                                          (l['title'] ?? 'Listing #$id').toString();
-                                      final isSelected = id == selectedListingId;
+                                          (l['title'] ?? 'Listing #$id')
+                                              .toString();
+                                      final isSelected =
+                                          id == selectedListingId;
                                       final subtitle = (l['city'] ??
                                               l['address'] ??
                                               l['propertyType'])
                                           ?.toString();
                                       return Padding(
-                                        padding: const EdgeInsets.only(bottom: 6),
+                                        padding:
+                                            const EdgeInsets.only(bottom: 6),
                                         child: _buildListingModalOption(
                                           ctx: ctx,
                                           id: id,
@@ -1727,9 +1871,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
           color: Colors.transparent,
           borderRadius: BorderRadius.circular(HostStudioTokens.pillRadius),
           border: Border.all(
-            color: isSelected
-                ? HostStudioTokens.obsidian
-                : Colors.transparent,
+            color: isSelected ? HostStudioTokens.obsidian : Colors.transparent,
             width: 1.2,
           ),
         ),
@@ -1845,8 +1987,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
             vertical: 11,
           ),
           decoration: BoxDecoration(
-            borderRadius:
-                BorderRadius.circular(HostStudioTokens.pillRadius),
+            borderRadius: BorderRadius.circular(HostStudioTokens.pillRadius),
             border: Border.all(
               color: hasSelection
                   ? HostStudioTokens.obsidian
@@ -2041,94 +2182,113 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       },
       child: LayoutBuilder(
         builder: (context, constraints) {
-        final isDesktop = constraints.maxWidth >= 960;
-        final isOverview = _activeSection == HostPortalSection.overview;
-        final isStudioSection = isOverview ||
-            _activeSection == HostPortalSection.properties ||
-            _activeSection == HostPortalSection.guests ||
-            _activeSection == HostPortalSection.reports ||
-            _activeSection == HostPortalSection.settings ||
-            _activeSection == HostPortalSection.support;
-        final authUser = ref.watch(authNotifierProvider).valueOrNull;
-        final profileName = (_hostProfile?['fullName'] ??
-                _hostProfile?['name'] ??
-                authUser?.fullName ??
-                '')
-            .toString()
-            .trim();
-        final headerEyebrow = isOverview
-            ? (profileName.isNotEmpty
-                ? 'Host Studio · $profileName'
-                : 'Host Studio · Quản lý lưu trú')
-            : 'Host Studio';
+          final isDesktop = constraints.maxWidth >= 960;
+          final isOverview = _activeSection == HostPortalSection.overview;
+          final isStudioSection = isOverview ||
+              _activeSection == HostPortalSection.properties ||
+              _activeSection == HostPortalSection.guests ||
+              _activeSection == HostPortalSection.reports ||
+              _activeSection == HostPortalSection.settings ||
+              _activeSection == HostPortalSection.support;
+          final authUser = ref.watch(authNotifierProvider).valueOrNull;
+          final profileName = (_hostProfile?['fullName'] ??
+                  _hostProfile?['name'] ??
+                  authUser?.fullName ??
+                  '')
+              .toString()
+              .trim();
+          final profileEmail = (authUser?.email ??
+                  _hostProfile?['email'] ??
+                  '')
+              .toString()
+              .trim();
+          final headerEyebrow = isOverview
+              ? (profileName.isNotEmpty
+                  ? 'Host Studio · $profileName'
+                  : 'Host Studio · Quản lý lưu trú')
+              : 'Host Studio';
 
-        return Scaffold(
-          backgroundColor:
-              isStudioSection ? HostStudioTokens.canvas : AppColors.background,
-          extendBody: !isDesktop && isStudioSection,
-          drawer: isDesktop
-              ? null
-              : Drawer(
-                  width: constraints.maxWidth < 360
-                      ? constraints.maxWidth * 0.88
-                      : 288,
-                  backgroundColor: HostStudioTokens.groupSurface,
-                  shape: const RoundedRectangleBorder(
-                    borderRadius: BorderRadius.horizontal(
-                      right: Radius.circular(28),
+          if (constraints.maxWidth >= 1024) {
+            return Scaffold(
+              backgroundColor: const Color(0xFFECF5F4),
+              body: _buildBentoDesktopOverview(
+                context,
+                constraints: constraints,
+                profileName: profileName,
+                profileEmail: profileEmail,
+              ),
+            );
+          }
+
+          return Scaffold(
+            backgroundColor: isStudioSection
+                ? HostStudioTokens.canvas
+                : AppColors.background,
+            extendBody: !isDesktop && isStudioSection,
+            drawer: isDesktop
+                ? null
+                : Drawer(
+                    width: constraints.maxWidth < 360
+                        ? constraints.maxWidth * 0.88
+                        : 288,
+                    backgroundColor: HostStudioTokens.groupSurface,
+                    shape: const RoundedRectangleBorder(
+                      borderRadius: BorderRadius.horizontal(
+                        right: Radius.circular(28),
+                      ),
                     ),
+                    child: SafeArea(
+                        child: _buildSidebarNavigation(inDrawer: true)),
                   ),
-                  child:
-                      SafeArea(child: _buildSidebarNavigation(inDrawer: true)),
-                ),
-          bottomNavigationBar:
-              isDesktop ? null : Builder(builder: _buildMobileBottomNavigation),
-          body: SafeArea(
-            bottom: isDesktop || !isStudioSection,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (isDesktop)
-                  SizedBox(
-                    width: 256,
-                    child: Container(
-                      decoration: const BoxDecoration(
-                        color: HostStudioTokens.groupSurface,
-                        border: Border(
-                          right: BorderSide(
-                            color: HostStudioTokens.groupBorder,
-                            width: 1.2,
+            bottomNavigationBar: isDesktop
+                ? null
+                : Builder(builder: _buildMobileBottomNavigation),
+            body: SafeArea(
+              bottom: isDesktop || !isStudioSection,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (isDesktop)
+                    SizedBox(
+                      width: 256,
+                      child: Container(
+                        decoration: const BoxDecoration(
+                          color: HostStudioTokens.groupSurface,
+                          border: Border(
+                            right: BorderSide(
+                              color: HostStudioTokens.groupBorder,
+                              width: 1.2,
+                            ),
                           ),
                         ),
+                        child: _buildSidebarNavigation(inDrawer: false),
                       ),
-                      child: _buildSidebarNavigation(inDrawer: false),
+                    ),
+                  Expanded(
+                    child: Column(
+                      children: [
+                        if (isDesktop ||
+                            !(_activeSection == HostPortalSection.messages &&
+                                _inChatDetailView))
+                          _buildStudioTopBar(
+                            context,
+                            width: constraints.maxWidth,
+                            isDesktop: isDesktop,
+                            isOverview: isOverview,
+                            eyebrow: headerEyebrow,
+                          ),
+                        Expanded(child: _buildActiveSectionBody()),
+                      ],
                     ),
                   ),
-                Expanded(
-                  child: Column(
-                    children: [
-                      if (isDesktop ||
-                          !(_activeSection == HostPortalSection.messages &&
-                              _inChatDetailView))
-                        _buildStudioTopBar(
-                          context,
-                          width: constraints.maxWidth,
-                          isDesktop: isDesktop,
-                          isOverview: isOverview,
-                          eyebrow: headerEyebrow,
-                        ),
-                      Expanded(child: _buildActiveSectionBody()),
-                    ],
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-        );
-      },
-    ),
-  );
-}
+          );
+        },
+      ),
+    );
+  }
 
   Widget _buildStudioTopBar(
     BuildContext context, {
@@ -2231,7 +2391,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
             iconSize: 16.5,
             onTap: () => _switchSection(HostPortalSection.newProperty),
           ),
-          const NotificationBell(),
+          const NotificationBell(includeHostSheetWarnings: true),
         ],
       ),
     );
@@ -2856,7 +3016,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                 borderRadius: BorderRadius.circular(999),
                 onTap: () => _switchSection(HostPortalSection.guests),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -3115,25 +3276,28 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
               final dateStr = DateFormat('yyyy-MM-dd').format(dayDate);
               final isToday = dateStr == DateFormat('yyyy-MM-dd').format(now);
               final isBooked = _bookings.any((b) {
-                final status = (b['status'] ?? '').toString().toLowerCase();
-                if (status == 'cancelled' || status == 'rejected') return false;
-                final bListingId =
-                    (b['listingId'] ?? b['listing']?['id'] ?? '').toString();
-                if (selectedListingId != null &&
-                    selectedListingId.isNotEmpty &&
-                    bListingId.isNotEmpty &&
-                    bListingId != selectedListingId) {
-                  return false;
-                }
-                final inDate =
-                    (b['checkInDate'] ?? '').toString().split('T').first;
-                final outDate =
-                    (b['checkOutDate'] ?? '').toString().split('T').first;
-                return inDate.isNotEmpty &&
-                    outDate.isNotEmpty &&
-                    dateStr.compareTo(inDate) >= 0 &&
-                    dateStr.compareTo(outDate) <= 0;
-              }) ||
+                    final status = (b['status'] ?? '').toString().toLowerCase();
+                    if (status == 'cancelled' || status == 'rejected') {
+                      return false;
+                    }
+                    final bListingId =
+                        (b['listingId'] ?? b['listing']?['id'] ?? '')
+                            .toString();
+                    if (selectedListingId != null &&
+                        selectedListingId.isNotEmpty &&
+                        bListingId.isNotEmpty &&
+                        bListingId != selectedListingId) {
+                      return false;
+                    }
+                    final inDate =
+                        (b['checkInDate'] ?? '').toString().split('T').first;
+                    final outDate =
+                        (b['checkOutDate'] ?? '').toString().split('T').first;
+                    return inDate.isNotEmpty &&
+                        outDate.isNotEmpty &&
+                        dateStr.compareTo(inDate) >= 0 &&
+                        dateStr.compareTo(outDate) <= 0;
+                  }) ||
                   _calendarDays.any((d) =>
                       d.date == dateStr &&
                       (d.isBooked || d.isBlockedByHost || !d.isAvailable));
@@ -3271,7 +3435,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                   children: [
                     Text(
                       'Số dư khả dụng',
-                      style: HostStudioTokens.metaCaption.copyWith(fontSize: 12),
+                      style:
+                          HostStudioTokens.metaCaption.copyWith(fontSize: 12),
                     ),
                     const SizedBox(height: 3),
                     FittedBox(
@@ -3400,7 +3565,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
               decoration: BoxDecoration(
                 color: HostStudioTokens.cardSurface,
-                borderRadius: BorderRadius.circular(HostStudioTokens.pillRadius),
+                borderRadius:
+                    BorderRadius.circular(HostStudioTokens.pillRadius),
                 boxShadow: HostStudioTokens.cardShadow,
               ),
               child: FittedBox(
@@ -3656,7 +3822,165 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     );
   }
 
+  DateTime _resolveHostSinceDate() {
+    final rawProfileDate = (_hostProfile?['hostApprovedAt'] ??
+            _hostProfile?['createdAt'] ??
+            '')
+        .toString()
+        .trim();
+    final parsedProfile = DateTime.tryParse(rawProfileDate)?.toLocal();
+    if (parsedProfile != null) {
+      return DateTime(parsedProfile.year, parsedProfile.month, parsedProfile.day);
+    }
+
+    DateTime? earliest;
+    for (final item in [..._unfilteredListings, ..._bookings]) {
+      final raw = (item['createdAt'] ?? '').toString().trim();
+      final dt = DateTime.tryParse(raw)?.toLocal();
+      if (dt != null && (earliest == null || dt.isBefore(earliest))) {
+        earliest = dt;
+      }
+    }
+    if (earliest != null) {
+      return DateTime(earliest.year, earliest.month, earliest.day);
+    }
+    final now = DateTime.now().toUtc().add(const Duration(hours: 7));
+    return DateTime(now.year, now.month, 1);
+  }
+
+  DateTime _resolveHostSinceMonth() {
+    final d = _resolveHostSinceDate();
+    return DateTime(d.year, d.month, 1);
+  }
+
+  DateTime _resolveCurrentMonth() {
+    final now = DateTime.now().toUtc().add(const Duration(hours: 7));
+    return DateTime(now.year, now.month, 1);
+  }
+
+  bool _isReportMonthDisabled(int year, int month) {
+    final target = DateTime(year, month, 1);
+    return target.isBefore(_resolveHostSinceMonth()) ||
+        target.isAfter(_resolveCurrentMonth());
+  }
+
+  bool _isReportQuarterDisabled(int year, int quarter) {
+    final qStart = DateTime(year, (quarter - 1) * 3 + 1, 1);
+    final qEnd = DateTime(year, quarter * 3, 1);
+    return qEnd.isBefore(_resolveHostSinceMonth()) ||
+        qStart.isAfter(_resolveCurrentMonth());
+  }
+
+  bool _isReportYearDisabled(int year) {
+    return year < _resolveHostSinceMonth().year ||
+        year > _resolveCurrentMonth().year;
+  }
+
+  bool _isReportWeekDisabled(DateTime weekStart) {
+    final weekEnd = weekStart.add(const Duration(days: 6));
+    final now = DateTime.now().toUtc().add(const Duration(hours: 7));
+    final today = DateTime(now.year, now.month, now.day);
+    return weekEnd.isBefore(_resolveHostSinceMonth()) ||
+        weekStart.isAfter(today);
+  }
+
+  bool _canShiftBentoReportPeriod(int delta) {
+    switch (_reportMode) {
+      case 'week':
+        final shifted =
+            _reportSelectedWeekDate.add(Duration(days: 7 * delta));
+        final weekStart =
+            shifted.subtract(Duration(days: shifted.weekday - 1));
+        return !_isReportWeekDisabled(
+          DateTime(weekStart.year, weekStart.month, weekStart.day),
+        );
+      case 'quarter':
+        var q = _reportSelectedQuarter + delta;
+        var y = _reportSelectedYear;
+        while (q < 1) {
+          q += 4;
+          y--;
+        }
+        while (q > 4) {
+          q -= 4;
+          y++;
+        }
+        return !_isReportQuarterDisabled(y, q);
+      case 'year':
+        return !_isReportYearDisabled(_reportSelectedYear + delta);
+      case 'month':
+      default:
+        var m = _reportSelectedMonth + delta;
+        var y = _reportSelectedYear;
+        while (m < 1) {
+          m += 12;
+          y--;
+        }
+        while (m > 12) {
+          m -= 12;
+          y++;
+        }
+        return !_isReportMonthDisabled(y, m);
+    }
+  }
+
   void _showReportPeriodPickerSheet() {
+    final isDesktop = MediaQuery.sizeOf(context).width >= 720;
+    String pickerMode = _reportMode;
+    String? drillReturnMode;
+    int yearGridStart = (_reportSelectedYear >= 2021 && _reportSelectedYear <= 2032)
+        ? 2021
+        : (_reportSelectedYear - 5);
+
+    Widget buildContent(BuildContext ctx, StateSetter setSheetState) {
+      return _buildReportPeriodPickerBody(
+        ctx,
+        setSheetState,
+        isDesktop: isDesktop,
+        pickerMode: pickerMode,
+        drillReturnMode: drillReturnMode,
+        yearGridStart: yearGridStart,
+        onChangeMode: (nextMode, {String? returnTo}) {
+          setSheetState(() {
+            pickerMode = nextMode;
+            drillReturnMode = returnTo;
+          });
+        },
+        onShiftYearGrid: (delta) {
+          setSheetState(() {
+            yearGridStart += delta;
+          });
+        },
+      );
+    }
+
+    if (isDesktop) {
+      showDialog<void>(
+        context: context,
+        builder: (ctx) {
+          return StatefulBuilder(
+            builder: (context, setSheetState) {
+              return Dialog(
+                backgroundColor: HostStudioTokens.cardSurface,
+                surfaceTintColor: Colors.transparent,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 460),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
+                    child: buildContent(ctx, setSheetState),
+                  ),
+                ),
+              );
+            },
+          );
+        },
+      );
+      return;
+    }
+
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -3664,231 +3988,14 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       builder: (ctx) {
         return StatefulBuilder(
           builder: (context, setSheetState) {
-            final screenWidth = MediaQuery.sizeOf(context).width;
-            final itemWidth = (screenWidth - 40 - 24) / 4;
             return Container(
               decoration: const BoxDecoration(
                 color: HostStudioTokens.cardSurface,
                 borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
               ),
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 38,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: HostStudioTokens.hairline,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'Chọn nhanh thời gian',
-                        style: HostStudioTokens.cardTitle.copyWith(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      IconButton(
-                        icon: const Icon(LucideIcons.x, size: 18),
-                        onPressed: () => Navigator.pop(ctx),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  // Year stepper
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: HostStudioTokens.groupSurface,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: HostStudioTokens.hairline),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        InkWell(
-                          onTap: () {
-                            setSheetState(() => _reportSelectedYear--);
-                          },
-                          child: const Padding(
-                            padding: EdgeInsets.all(4),
-                            child: Icon(LucideIcons.chevronLeft, size: 18),
-                          ),
-                        ),
-                        Text(
-                          'Năm $_reportSelectedYear',
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            color: HostStudioTokens.inkPrimary,
-                          ),
-                        ),
-                        InkWell(
-                          onTap: () {
-                            setSheetState(() => _reportSelectedYear++);
-                          },
-                          child: const Padding(
-                            padding: EdgeInsets.all(4),
-                            child: Icon(LucideIcons.chevronRight, size: 18),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  const Text(
-                    'Tháng',
-                    style: HostStudioTokens.metaCaption,
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: List.generate(12, (mIdx) {
-                      final monthNum = mIdx + 1;
-                      final isSelected = _reportSelectedMonth == monthNum;
-                      return SizedBox(
-                        width: itemWidth,
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(10),
-                          onTap: () {
-                            setState(() {
-                              _reportSelectedMonth = monthNum;
-                              _reportMode = 'month';
-                            });
-                            Navigator.pop(ctx);
-                            _fetchRevenueReport();
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            decoration: BoxDecoration(
-                              color: isSelected
-                                  ? HostStudioTokens.obsidian
-                                  : HostStudioTokens.groupSurface,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: isSelected
-                                    ? HostStudioTokens.obsidian
-                                    : HostStudioTokens.hairline,
-                              ),
-                            ),
-                            child: Center(
-                              child: Text(
-                                'Tháng $monthNum',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: isSelected
-                                      ? FontWeight.w700
-                                      : FontWeight.w500,
-                                  color: isSelected
-                                      ? Colors.white
-                                      : HostStudioTokens.inkPrimary,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    }),
-                  ),
-                  const SizedBox(height: 14),
-                  const Text(
-                    'Quý',
-                    style: HostStudioTokens.metaCaption,
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: List.generate(4, (qIdx) {
-                      final qNum = qIdx + 1;
-                      final isSelected = _reportMode == 'quarter' &&
-                          _reportSelectedQuarter == qNum;
-                      return Expanded(
-                        child: Container(
-                          margin: EdgeInsets.only(right: qIdx == 3 ? 0 : 8),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(10),
-                            onTap: () {
-                              setState(() {
-                                _reportSelectedQuarter = qNum;
-                                _reportMode = 'quarter';
-                                _reportRange = '90d';
-                              });
-                              Navigator.pop(ctx);
-                              _fetchRevenueReport();
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(vertical: 10),
-                              decoration: BoxDecoration(
-                                color: isSelected
-                                    ? HostStudioTokens.obsidian
-                                    : HostStudioTokens.groupSurface,
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                  color: isSelected
-                                    ? HostStudioTokens.obsidian
-                                    : HostStudioTokens.hairline,
-                                ),
-                              ),
-                              child: Center(
-                                child: Text(
-                                  'Quý $qNum',
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: isSelected
-                                        ? FontWeight.w700
-                                        : FontWeight.w500,
-                                    color: isSelected
-                                        ? Colors.white
-                                        : HostStudioTokens.inkPrimary,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    }),
-                  ),
-                  const SizedBox(height: 16),
-                  OutlinedButton(
-                    onPressed: () {
-                      final now = DateTime.now();
-                      setState(() {
-                        _reportSelectedYear = now.year;
-                        _reportSelectedMonth = now.month;
-                        _reportMode = 'month';
-                        _reportRange = '30d';
-                      });
-                      Navigator.pop(ctx);
-                      _fetchRevenueReport();
-                    },
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      side: const BorderSide(color: HostStudioTokens.hairline),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                    child: const Text(
-                      'Về kỳ hiện tại',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: HostStudioTokens.inkPrimary,
-                      ),
-                    ),
-                  ),
-                ],
+              child: SingleChildScrollView(
+                child: buildContent(ctx, setSheetState),
               ),
             );
           },
@@ -3897,15 +4004,780 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     );
   }
 
+  Widget _buildReportPeriodPickerBody(
+    BuildContext ctx,
+    StateSetter setSheetState, {
+    required bool isDesktop,
+    required String pickerMode,
+    required String? drillReturnMode,
+    required int yearGridStart,
+    required void Function(String nextMode, {String? returnTo}) onChangeMode,
+    required void Function(int delta) onShiftYearGrid,
+  }) {
+    final minMonth = _resolveHostSinceMonth();
+    final maxMonth = _resolveCurrentMonth();
+    final minYear = minMonth.year;
+    final maxYear = maxMonth.year;
+    final canPrevYear = _reportSelectedYear > minYear;
+    final canNextYear = _reportSelectedYear < maxYear;
+
+    final selectedMonthDate = DateTime(_reportSelectedYear, _reportSelectedMonth, 1);
+    final canPrevMonth = selectedMonthDate.isAfter(minMonth);
+    final canNextMonth = selectedMonthDate.isBefore(maxMonth);
+
+    const tabs = <({String key, String label})>[
+      (key: 'week', label: 'Tuần'),
+      (key: 'month', label: 'Tháng'),
+      (key: 'quarter', label: 'Quý'),
+      (key: 'year', label: 'Năm'),
+    ];
+
+    // Real Monday–Sunday weeks intersecting the selected month
+    final monthFirstDay = DateTime(_reportSelectedYear, _reportSelectedMonth, 1);
+    final monthLastDay =
+        DateTime(_reportSelectedYear, _reportSelectedMonth + 1, 0);
+    final firstWeekStart =
+        monthFirstDay.subtract(Duration(days: monthFirstDay.weekday - 1));
+    final weeks = <DateTime>[];
+    var cursor = firstWeekStart;
+    while (!cursor.isAfter(monthLastDay)) {
+      weeks.add(cursor);
+      cursor = cursor.add(const Duration(days: 7));
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (!isDesktop) ...[
+          Center(
+            child: Container(
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(
+                color: HostStudioTokens.hairline,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+        ],
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'Chọn nhanh thời gian',
+              style: HostStudioTokens.cardTitle.copyWith(
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            IconButton(
+              icon: const Icon(LucideIcons.x, size: 18),
+              onPressed: () => Navigator.pop(ctx),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        // 4-tab pill bar: Tuần | Tháng | Quý | Năm
+        Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: HostStudioTokens.groupSurface,
+            borderRadius: BorderRadius.circular(99),
+            border: Border.all(color: HostStudioTokens.hairline),
+          ),
+          child: Row(
+            children: [
+              for (final t in tabs)
+                Expanded(
+                  child: Material(
+                    color: pickerMode == t.key
+                        ? HostStudioTokens.obsidian
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(99),
+                    child: InkWell(
+                      key: Key('picker_tab_${t.key}'),
+                      borderRadius: BorderRadius.circular(99),
+                      onTap: () => onChangeMode(t.key, returnTo: null),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Center(
+                          child: Text(
+                            t.label,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: pickerMode == t.key
+                                  ? FontWeight.w700
+                                  : FontWeight.w600,
+                              color: pickerMode == t.key
+                                  ? Colors.white
+                                  : const Color(0xFF4B5563),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // Mode-specific Header Stepper + Body
+        if (pickerMode == 'week') ...[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: HostStudioTokens.groupSurface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: HostStudioTokens.hairline),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: canPrevMonth
+                      ? () => setSheetState(() {
+                            if (_reportSelectedMonth > 1) {
+                              _reportSelectedMonth--;
+                            } else {
+                              _reportSelectedMonth = 12;
+                              _reportSelectedYear--;
+                            }
+                          })
+                      : null,
+                  child: Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: Icon(
+                      LucideIcons.chevronLeft,
+                      size: 18,
+                      color: canPrevMonth
+                          ? HostStudioTokens.inkPrimary
+                          : const Color(0xFFD1D5DB),
+                    ),
+                  ),
+                ),
+                InkWell(
+                  key: const Key('picker_week_header_to_month'),
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => onChangeMode('month', returnTo: 'week'),
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Tháng $_reportSelectedMonth, $_reportSelectedYear',
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: HostStudioTokens.inkPrimary,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        const Icon(
+                          LucideIcons.chevronDown,
+                          size: 14,
+                          color: Color(0xFF6B7280),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: canNextMonth
+                      ? () => setSheetState(() {
+                            if (_reportSelectedMonth < 12) {
+                              _reportSelectedMonth++;
+                            } else {
+                              _reportSelectedMonth = 1;
+                              _reportSelectedYear++;
+                            }
+                          })
+                      : null,
+                  child: Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: Icon(
+                      LucideIcons.chevronRight,
+                      size: 18,
+                      color: canNextMonth
+                          ? HostStudioTokens.inkPrimary
+                          : const Color(0xFFD1D5DB),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          Column(
+            children: List.generate(weeks.length, (wIdx) {
+              final wStart = weeks[wIdx];
+              final wEnd = wStart.add(const Duration(days: 6));
+              final isDisabled = _isReportWeekDisabled(wStart);
+              final activeWeekStart = _reportSelectedWeekDate.subtract(
+                Duration(days: _reportSelectedWeekDate.weekday - 1),
+              );
+              final isSelected = !isDisabled &&
+                  _reportMode == 'week' &&
+                  activeWeekStart.year == wStart.year &&
+                  activeWeekStart.month == wStart.month &&
+                  activeWeekStart.day == wStart.day;
+              final rangeText =
+                  '${DateFormat('dd/MM').format(wStart)} – ${DateFormat('dd/MM/yyyy').format(wEnd)}';
+              return Padding(
+                padding: EdgeInsets.only(bottom: wIdx == weeks.length - 1 ? 0 : 8),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: isDisabled
+                      ? null
+                      : () {
+                          setState(() {
+                            _reportSelectedWeekDate = wStart;
+                            _reportSelectedYear = wStart.year;
+                            _reportSelectedMonth = wStart.month;
+                            _reportMode = 'week';
+                            _reportRange = '30d';
+                            _reportGroup = 'day';
+                          });
+                          Navigator.pop(ctx);
+                          _fetchRevenueReport();
+                        },
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 11),
+                    decoration: BoxDecoration(
+                      color: isSelected
+                          ? HostStudioTokens.obsidian
+                          : (isDisabled
+                              ? const Color(0xFFF3F4F6)
+                              : HostStudioTokens.groupSurface),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: isSelected
+                            ? HostStudioTokens.obsidian
+                            : HostStudioTokens.hairline,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Tuần ${wIdx + 1}',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: isSelected
+                                ? Colors.white
+                                : (isDisabled
+                                    ? const Color(0xFF9CA3AF)
+                                    : HostStudioTokens.inkPrimary),
+                          ),
+                        ),
+                        Text(
+                          rangeText,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight:
+                                isSelected ? FontWeight.w600 : FontWeight.w500,
+                            color: isSelected
+                                ? Colors.white.withValues(alpha: 0.9)
+                                : (isDisabled
+                                    ? const Color(0xFF9CA3AF)
+                                    : const Color(0xFF4B5563)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }),
+          ),
+        ] else if (pickerMode == 'month') ...[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: HostStudioTokens.groupSurface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: HostStudioTokens.hairline),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: canPrevYear
+                      ? () => setSheetState(() => _reportSelectedYear--)
+                      : null,
+                  child: Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: Icon(
+                      LucideIcons.chevronLeft,
+                      size: 18,
+                      color: canPrevYear
+                          ? HostStudioTokens.inkPrimary
+                          : const Color(0xFFD1D5DB),
+                    ),
+                  ),
+                ),
+                InkWell(
+                  key: const Key('picker_month_header_to_year'),
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => onChangeMode('year', returnTo: 'month'),
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Năm $_reportSelectedYear',
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: HostStudioTokens.inkPrimary,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        const Icon(
+                          LucideIcons.chevronDown,
+                          size: 14,
+                          color: Color(0xFF6B7280),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: canNextYear
+                      ? () => setSheetState(() => _reportSelectedYear++)
+                      : null,
+                  child: Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: Icon(
+                      LucideIcons.chevronRight,
+                      size: 18,
+                      color: canNextYear
+                          ? HostStudioTokens.inkPrimary
+                          : const Color(0xFFD1D5DB),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final cellWidth = ((constraints.maxWidth - 24) / 4)
+                  .floorToDouble()
+                  .clamp(64.0, 140.0);
+              return Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: List.generate(12, (mIdx) {
+                  final monthNum = mIdx + 1;
+                  final isDisabled =
+                      _isReportMonthDisabled(_reportSelectedYear, monthNum);
+                  final isSelected = !isDisabled &&
+                      _reportSelectedMonth == monthNum &&
+                      (_reportMode == 'month' || drillReturnMode == 'week');
+                  return SizedBox(
+                    width: cellWidth,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: isDisabled
+                          ? null
+                          : () {
+                              if (drillReturnMode == 'week') {
+                                setState(() {
+                                  _reportSelectedMonth = monthNum;
+                                });
+                                onChangeMode('week', returnTo: null);
+                                return;
+                              }
+                              setState(() {
+                                _reportSelectedMonth = monthNum;
+                                _reportMode = 'month';
+                                _reportRange = '30d';
+                                _reportGroup = 'day';
+                              });
+                              Navigator.pop(ctx);
+                              _fetchRevenueReport();
+                            },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? HostStudioTokens.obsidian
+                              : (isDisabled
+                                  ? const Color(0xFFF3F4F6)
+                                  : HostStudioTokens.groupSurface),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: isSelected
+                                ? HostStudioTokens.obsidian
+                                : HostStudioTokens.hairline,
+                          ),
+                        ),
+                        child: Center(
+                          child: Text(
+                            '$monthNum',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: isSelected
+                                  ? FontWeight.w800
+                                  : FontWeight.w600,
+                              color: isSelected
+                                  ? Colors.white
+                                  : (isDisabled
+                                      ? const Color(0xFF9CA3AF)
+                                      : HostStudioTokens.inkPrimary),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+              );
+            },
+          ),
+        ] else if (pickerMode == 'quarter') ...[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: HostStudioTokens.groupSurface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: HostStudioTokens.hairline),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: canPrevYear
+                      ? () => setSheetState(() => _reportSelectedYear--)
+                      : null,
+                  child: Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: Icon(
+                      LucideIcons.chevronLeft,
+                      size: 18,
+                      color: canPrevYear
+                          ? HostStudioTokens.inkPrimary
+                          : const Color(0xFFD1D5DB),
+                    ),
+                  ),
+                ),
+                InkWell(
+                  key: const Key('picker_quarter_header_to_year'),
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => onChangeMode('year', returnTo: 'quarter'),
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Năm $_reportSelectedYear',
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: HostStudioTokens.inkPrimary,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        const Icon(
+                          LucideIcons.chevronDown,
+                          size: 14,
+                          color: Color(0xFF6B7280),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: canNextYear
+                      ? () => setSheetState(() => _reportSelectedYear++)
+                      : null,
+                  child: Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: Icon(
+                      LucideIcons.chevronRight,
+                      size: 18,
+                      color: canNextYear
+                          ? HostStudioTokens.inkPrimary
+                          : const Color(0xFFD1D5DB),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final cellWidth = ((constraints.maxWidth - 10) / 2)
+                  .floorToDouble()
+                  .clamp(120.0, 240.0);
+              const quarterMonths = ['T1 – T3', 'T4 – T6', 'T7 – T9', 'T10 – T12'];
+              return Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: List.generate(4, (qIdx) {
+                  final qNum = qIdx + 1;
+                  final isDisabled =
+                      _isReportQuarterDisabled(_reportSelectedYear, qNum);
+                  final isSelected = !isDisabled &&
+                      _reportMode == 'quarter' &&
+                      _reportSelectedQuarter == qNum;
+                  return SizedBox(
+                    width: cellWidth,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: isDisabled
+                          ? null
+                          : () {
+                              setState(() {
+                                _reportSelectedQuarter = qNum;
+                                _reportMode = 'quarter';
+                                _reportRange = '90d';
+                                _reportGroup = 'month';
+                              });
+                              Navigator.pop(ctx);
+                              _fetchRevenueReport();
+                            },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? HostStudioTokens.obsidian
+                              : (isDisabled
+                                  ? const Color(0xFFF3F4F6)
+                                  : HostStudioTokens.groupSurface),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: isSelected
+                                ? HostStudioTokens.obsidian
+                                : HostStudioTokens.hairline,
+                          ),
+                        ),
+                        child: Column(
+                          children: [
+                            Text(
+                              '$qNum',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                                color: isSelected
+                                    ? Colors.white
+                                    : (isDisabled
+                                        ? const Color(0xFF9CA3AF)
+                                        : HostStudioTokens.inkPrimary),
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              quarterMonths[qIdx],
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: isSelected
+                                    ? Colors.white.withValues(alpha: 0.85)
+                                    : (isDisabled
+                                        ? const Color(0xFF9CA3AF)
+                                        : const Color(0xFF6B7280)),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+              );
+            },
+          ),
+        ] else ...[
+          // Tab Năm: 12-year grid (4x3) with range stepper
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: HostStudioTokens.groupSurface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: HostStudioTokens.hairline),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => onShiftYearGrid(-12),
+                  child: const Padding(
+                    padding: EdgeInsets.all(6),
+                    child: Icon(
+                      LucideIcons.chevronLeft,
+                      size: 18,
+                      color: HostStudioTokens.inkPrimary,
+                    ),
+                  ),
+                ),
+                Text(
+                  '$yearGridStart – ${yearGridStart + 11}',
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: HostStudioTokens.inkPrimary,
+                  ),
+                ),
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => onShiftYearGrid(12),
+                  child: const Padding(
+                    padding: EdgeInsets.all(6),
+                    child: Icon(
+                      LucideIcons.chevronRight,
+                      size: 18,
+                      color: HostStudioTokens.inkPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final cellWidth = ((constraints.maxWidth - 24) / 4)
+                  .floorToDouble()
+                  .clamp(64.0, 140.0);
+              return Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: List.generate(12, (yIdx) {
+                  final yearNum = yearGridStart + yIdx;
+                  final isDisabled = _isReportYearDisabled(yearNum);
+                  final isSelected =
+                      !isDisabled && _reportSelectedYear == yearNum;
+                  return SizedBox(
+                    width: cellWidth,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: isDisabled
+                          ? null
+                          : () {
+                              if (drillReturnMode == 'month' ||
+                                  drillReturnMode == 'quarter') {
+                                setState(() {
+                                  _reportSelectedYear = yearNum;
+                                });
+                                onChangeMode(drillReturnMode!, returnTo: null);
+                                return;
+                              }
+                              setState(() {
+                                _reportSelectedYear = yearNum;
+                                _reportMode = 'year';
+                                _reportRange = 'year';
+                                _reportGroup = 'month';
+                              });
+                              Navigator.pop(ctx);
+                              _fetchRevenueReport();
+                            },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? HostStudioTokens.obsidian
+                              : (isDisabled
+                                  ? const Color(0xFFF3F4F6)
+                                  : HostStudioTokens.groupSurface),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: isSelected
+                                ? HostStudioTokens.obsidian
+                                : HostStudioTokens.hairline,
+                          ),
+                        ),
+                        child: Center(
+                          child: Text(
+                            '$yearNum',
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: isSelected
+                                  ? FontWeight.w800
+                                  : FontWeight.w600,
+                              color: isSelected
+                                  ? Colors.white
+                                  : (isDisabled
+                                      ? const Color(0xFF9CA3AF)
+                                      : HostStudioTokens.inkPrimary),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+              );
+            },
+          ),
+        ],
+
+        const SizedBox(height: 18),
+        ElevatedButton(
+          onPressed: () {
+            final now = DateTime.now().toUtc().add(const Duration(hours: 7));
+            setState(() {
+              _reportSelectedYear = now.year;
+              _reportSelectedMonth = now.month;
+              _reportSelectedQuarter = ((now.month - 1) ~/ 3) + 1;
+              _reportSelectedWeekDate = now;
+              _reportMode = 'month';
+              _reportRange = '30d';
+              _reportGroup = 'day';
+            });
+            Navigator.pop(ctx);
+            _fetchRevenueReport();
+          },
+          style: ElevatedButton.styleFrom(
+            backgroundColor: HostStudioTokens.obsidian,
+            foregroundColor: Colors.white,
+            elevation: 0,
+            padding: const EdgeInsets.symmetric(vertical: 13),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+          child: const Text(
+            'Về kỳ hiện tại',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   void _showBookingGuestDetailPopup(Map<String, dynamic> booking) {
-    final guestName = (booking['guestName'] ??
-            booking['userName'] ??
-            'Nguyễn Văn An')
-        .toString();
-    final guestPhone = (booking['guestPhone'] ??
-            booking['userPhone'] ??
-            '0912 345 678')
-        .toString();
+    final guestName =
+        (booking['guestName'] ?? booking['userName'] ?? 'Nguyễn Văn An')
+            .toString();
+    final guestPhone =
+        (booking['guestPhone'] ?? booking['userPhone'] ?? '0912 345 678')
+            .toString();
     final bookingCode =
         (booking['code'] ?? booking['bookingCode'] ?? '#BK-8821').toString();
     final villaTitle = (booking['listingTitle'] ??
@@ -4001,7 +4873,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                       ),
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 12),
-                        side: const BorderSide(color: HostStudioTokens.hairline),
+                        side:
+                            const BorderSide(color: HostStudioTokens.hairline),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
                         ),
@@ -4097,6 +4970,544 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     );
   }
 
+  String _formatCompactMillionVnd(double amount) {
+    if (amount <= 0) return '0 ₫';
+    if (amount >= 1000000) {
+      final millions = amount / 1000000;
+      final formatted = millions >= 10
+          ? millions.toStringAsFixed(1)
+          : millions.toStringAsFixed(2);
+      return '${formatted.replaceAll(RegExp(r'\.?0+$'), '')} Tr';
+    }
+    return formatHostVnd(amount);
+  }
+
+  String _formatBarAmountVnd(double amount) {
+    final rounded = amount.round();
+    if (rounded <= 0) return '0 VND';
+    final formatted = NumberFormat('#,##0', 'vi_VN').format(rounded);
+    return '$formatted VND';
+  }
+
+  ({
+    List<({String label, String value, String note})> kpis,
+    List<({String name, String revenueText, int sharePercent, double progress})>
+        topVillas,
+    List<({String label, double value, double amount, bool isPeak})> chartBars,
+    String peakBadgeText,
+  }) _computeBentoReportAnalytics() {
+    double toNum(dynamic v) =>
+        v is num ? v.toDouble() : (double.tryParse('${v ?? 0}') ?? 0);
+
+    final bounds = _resolveReportQueryBounds();
+    final fromDate = DateTime.tryParse(bounds.from) ?? DateTime(2026, 1, 1);
+    final toDate = DateTime.tryParse(bounds.to) ?? DateTime(2026, 12, 31);
+    final fromDay = DateTime(fromDate.year, fromDate.month, fromDate.day);
+    final toDay = DateTime(toDate.year, toDate.month, toDate.day);
+
+    final validBookings = _bookings.where((b) {
+      final status = (b['status'] ?? '').toString().toLowerCase();
+      final statusOk = status != 'cancelled' &&
+          status != 'rejected' &&
+          status != 'expired' &&
+          status != 'refunded' &&
+          status != 'failed';
+      if (!statusOk) return false;
+
+      final rawDate =
+          (b['checkInDate'] ?? b['checkIn'] ?? b['createdAt'] ?? '').toString();
+      final parsed = DateTime.tryParse(rawDate)?.toLocal();
+      if (parsed == null) return false;
+      final day = DateTime(parsed.year, parsed.month, parsed.day);
+      return !day.isBefore(fromDay) && !day.isAfter(toDay);
+    }).toList();
+
+    var totalNights = 0;
+    var bookingsTotalAmount = 0.0;
+    final revenueByListing = <String, ({String title, double amount})>{};
+
+    for (final l in _unfilteredListings) {
+      final id = '${l['listingId'] ?? l['id'] ?? ''}'.trim();
+      final title = (l['title'] ?? 'Biệt thự #$id').toString().trim();
+      if (id.isNotEmpty) {
+        revenueByListing[id] = (title: title, amount: 0.0);
+      }
+    }
+
+    for (final b in validBookings) {
+      var nights = toNum(b['nights'] ?? b['totalNights']).round();
+      if (nights <= 0) {
+        final ci = DateTime.tryParse('${b['checkInDate'] ?? b['checkIn'] ?? ''}');
+        final co = DateTime.tryParse('${b['checkOutDate'] ?? b['checkOut'] ?? ''}');
+        if (ci != null && co != null && co.isAfter(ci)) {
+          nights = co.difference(ci).inDays;
+        }
+      }
+      if (nights <= 0) nights = 1;
+      totalNights += nights;
+
+      final amount = toNum(
+        b['hostPayout'] ??
+            b['hostRevenue'] ??
+            b['totalAmount'] ??
+            b['totalPrice'],
+      );
+      bookingsTotalAmount += amount;
+
+      final lId = '${b['listingId'] ?? b['propertyId'] ?? ''}'.trim();
+      final lTitle =
+          (b['listingTitle'] ?? b['propertyTitle'] ?? 'Biệt thự #$lId')
+              .toString()
+              .trim();
+      final key = lId.isNotEmpty ? lId : lTitle;
+      if (key.isNotEmpty) {
+        final prev = revenueByListing[key];
+        revenueByListing[key] = (
+          title: prev?.title.isNotEmpty == true ? prev!.title : lTitle,
+          amount: (prev?.amount ?? 0.0) + amount,
+        );
+      }
+    }
+
+    final hostRev = _revenueReport.hostRevenue > 0
+        ? _revenueReport.hostRevenue
+        : bookingsTotalAmount;
+    final grossRev = _revenueReport.grossRevenue > 0
+        ? _revenueReport.grossRevenue
+        : bookingsTotalAmount;
+    final netProfit =
+        (hostRev - _revenueReport.refundedAmount).clamp(0.0, double.infinity);
+    final marginPct = grossRev > 0 ? ((netProfit / grossRev) * 100).round() : 0;
+
+    final listingCount = _unfilteredListings.isNotEmpty
+        ? _unfilteredListings.length
+        : (revenueByListing.isNotEmpty ? revenueByListing.length : 1);
+    final periodDays = (toDay.difference(fromDay).inDays + 1).clamp(1, 366);
+    final occupancyPct =
+        ((totalNights / (listingCount * periodDays)) * 100).clamp(0.0, 100.0);
+    final adr = totalNights > 0 ? (grossRev / totalNights) : 0.0;
+
+    final kpis = <({String label, String value, String note})>[
+      (
+        label: 'Doanh thu thực nhận',
+        value: formatHostVnd(hostRev),
+        note: _revenueReport.pendingStayHostRevenue > 0
+            ? 'Chờ lưu trú: ${_formatCompactMillionVnd(_revenueReport.pendingStayHostRevenue)}'
+            : '${_revenueReport.bookingCount > 0 ? _revenueReport.bookingCount : validBookings.length} đơn hợp lệ',
+      ),
+      (
+        label: 'Tỷ lệ lấp đầy bình quân',
+        value: '${occupancyPct.toStringAsFixed(1)}%',
+        note: '$totalNights đêm / $listingCount căn',
+      ),
+      (
+        label: 'Giá phòng bình quân (ADR)',
+        value: formatHostVnd(adr),
+        note: totalNights > 0
+            ? 'Tính trên $totalNights đêm lưu trú'
+            : 'Chưa có đêm lưu trú',
+      ),
+      (
+        label: 'Lợi nhuận ròng',
+        value: formatHostVnd(netProfit),
+        note: 'Biên lợi nhuận $marginPct%',
+      ),
+    ];
+
+    final sortedVillas = revenueByListing.values.toList()
+      ..sort((a, b) => b.amount.compareTo(a.amount));
+    final topSlice = sortedVillas.take(4).toList();
+    final totalTopRev =
+        topSlice.fold<double>(0.0, (sum, item) => sum + item.amount);
+    final topVillas = topSlice.map((item) {
+      final share = totalTopRev > 0
+          ? ((item.amount / totalTopRev) * 100).round()
+          : 0;
+      final progress =
+          totalTopRev > 0 ? (item.amount / totalTopRev).clamp(0.0, 1.0) : 0.0;
+      return (
+        name: item.title,
+        revenueText: _formatCompactMillionVnd(item.amount),
+        sharePercent: share,
+        progress: progress,
+      );
+    }).toList();
+
+    final chartBars =
+        <({String label, double value, double amount, bool isPeak})>[];
+    var peakBadgeText = 'Chưa có dữ liệu';
+
+    final displayPoints = <({String label, double value})>[];
+    final byDate = <String, double>{};
+    final byYearMonth = <String, double>{};
+    for (final p in _revenueReport.series) {
+      final v = p.hostRevenue > 0 ? p.hostRevenue : p.grossRevenue;
+      final raw = p.period.trim();
+      final parsed = DateTime.tryParse(raw);
+      if (parsed != null) {
+        final dayKey = DateFormat('yyyy-MM-dd').format(parsed);
+        final ymKey =
+            '${parsed.year}-${parsed.month.toString().padLeft(2, '0')}';
+        byDate[dayKey] = (byDate[dayKey] ?? 0) + v;
+        byYearMonth[ymKey] = (byYearMonth[ymKey] ?? 0) + v;
+      } else if (RegExp(r'^\d{4}-\d{2}$').hasMatch(raw)) {
+        byYearMonth[raw] = (byYearMonth[raw] ?? 0) + v;
+      }
+    }
+
+    if (_reportMode == 'week') {
+      final weekStart = _reportSelectedWeekDate
+          .subtract(Duration(days: _reportSelectedWeekDate.weekday - 1));
+      for (var i = 0; i < 7; i++) {
+        final d = weekStart.add(Duration(days: i));
+        final key = DateFormat('yyyy-MM-dd').format(d);
+        displayPoints.add((
+          label: DateFormat('dd/MM').format(d),
+          value: byDate[key] ?? 0.0,
+        ));
+      }
+    } else if (_reportMode == 'month') {
+      final daysInMonth =
+          DateTime(_reportSelectedYear, _reportSelectedMonth + 1, 0).day;
+      final weekCount = (daysInMonth / 7).ceil();
+      final weekTotals = List<double>.filled(weekCount, 0.0);
+      for (var day = 1; day <= daysInMonth; day++) {
+        final key =
+            '$_reportSelectedYear-${_reportSelectedMonth.toString().padLeft(2, '0')}-${day.toString().padLeft(2, '0')}';
+        final wIdx = ((day - 1) ~/ 7).clamp(0, weekCount - 1);
+        weekTotals[wIdx] += byDate[key] ?? 0.0;
+      }
+      for (var i = 0; i < weekCount; i++) {
+        displayPoints.add((label: 'Tuần ${i + 1}', value: weekTotals[i]));
+      }
+    } else if (_reportMode == 'quarter') {
+      final startMonth = (_reportSelectedQuarter - 1) * 3 + 1;
+      for (var i = 0; i < 3; i++) {
+        final m = startMonth + i;
+        final ymKey = '$_reportSelectedYear-${m.toString().padLeft(2, '0')}';
+        displayPoints.add((
+          label: 'Tháng $m',
+          value: byYearMonth[ymKey] ?? 0.0,
+        ));
+      }
+    } else {
+      for (var m = 1; m <= 12; m++) {
+        final ymKey = '$_reportSelectedYear-${m.toString().padLeft(2, '0')}';
+        displayPoints.add((
+          label: 'T$m',
+          value: byYearMonth[ymKey] ?? 0.0,
+        ));
+      }
+    }
+
+    var maxVal = 0.0;
+    var peakIdx = 0;
+    for (var i = 0; i < displayPoints.length; i++) {
+      if (displayPoints[i].value > maxVal) {
+        maxVal = displayPoints[i].value;
+        peakIdx = i;
+      }
+    }
+    for (var i = 0; i < displayPoints.length; i++) {
+      final v = displayPoints[i].value;
+      final ratio = maxVal > 0 ? (v / maxVal).clamp(0.08, 1.0) : 0.08;
+      chartBars.add((
+        label: displayPoints[i].label,
+        value: ratio,
+        amount: v,
+        isPeak: i == peakIdx && maxVal > 0,
+      ));
+    }
+    if (maxVal > 0) {
+      peakBadgeText =
+          'Đỉnh ${chartBars[peakIdx].label}: +${_formatCompactMillionVnd(maxVal)}';
+    }
+
+    return (
+      kpis: kpis,
+      topVillas: topVillas,
+      chartBars: chartBars,
+      peakBadgeText: peakBadgeText,
+    );
+  }
+
+  ({
+    String hostName,
+    String periodLabel,
+    String exportedAt,
+    List<({String label, String value, String note})> kpis,
+    List<({String name, String revenueText, int sharePercent})> topVillas,
+    List<({String label, String grossText, String hostText, String bookingsText})>
+        seriesRows,
+  }) _buildReportExportSnapshot() {
+    final authUser = ref.read(authNotifierProvider).valueOrNull;
+    final rawHostName = (_hostProfile?['fullName'] ??
+            _hostProfile?['name'] ??
+            authUser?.fullName ??
+            '')
+        .toString()
+        .trim();
+    final hostName =
+        rawHostName.isNotEmpty ? rawHostName : 'Chủ nhà The Palm Villa';
+    final now = DateTime.now();
+    final exportedAt = DateFormat('dd/MM/yyyy HH:mm').format(now);
+    final periodLabel = switch (_reportMode) {
+      'week' => 'Theo tuần (7 ngày gần nhất)',
+      'quarter' => 'Quý $_reportSelectedQuarter, Năm $_reportSelectedYear',
+      'year' => 'Năm $_reportSelectedYear',
+      _ => 'Tháng $_reportSelectedMonth, Năm $_reportSelectedYear',
+    };
+    final analytics = _computeBentoReportAnalytics();
+
+    final seriesRows = _revenueReport.series
+        .map(
+          (point) => (
+            label: point.period,
+            grossText: formatHostVnd(point.grossRevenue),
+            hostText: formatHostVnd(point.hostRevenue),
+            bookingsText: '${point.bookingCount}',
+          ),
+        )
+        .toList();
+
+    return (
+      hostName: hostName,
+      periodLabel: periodLabel,
+      exportedAt: exportedAt,
+      kpis: analytics.kpis,
+      topVillas: analytics.topVillas
+          .map((v) => (
+                name: v.name,
+                revenueText: v.revenueText,
+                sharePercent: v.sharePercent,
+              ))
+          .toList(),
+      seriesRows: seriesRows,
+    );
+  }
+
+  Future<void> _exportRevenueReportExcel() async {
+    final snapshot = _buildReportExportSnapshot();
+    final stamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
+    final ok = await exportRevenueReportXlsxFile(
+      hostName: snapshot.hostName,
+      periodLabel: snapshot.periodLabel,
+      exportedAt: snapshot.exportedAt,
+      kpis: snapshot.kpis,
+      topVillas: snapshot.topVillas,
+      seriesRows: snapshot.seriesRows,
+      fileName: 'bao_cao_doanh_thu_$stamp.xlsx',
+    );
+    if (!mounted) return;
+    _showHostPortalNotice(
+      ok
+          ? 'Đã tải xuống file Excel (.xlsx) báo cáo doanh thu!'
+          : 'Tính năng tải file trực tiếp chỉ hỗ trợ trên trình duyệt Web.',
+    );
+  }
+
+  Future<void> _exportRevenueReportPdf() async {
+    final snapshot = _buildReportExportSnapshot();
+    final htmlContent = buildRevenueReportPrintHtml(
+      hostName: snapshot.hostName,
+      periodLabel: snapshot.periodLabel,
+      exportedAt: snapshot.exportedAt,
+      kpis: snapshot.kpis,
+      topVillas: snapshot.topVillas,
+      seriesRows: snapshot.seriesRows,
+    );
+    final stamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
+    final ok = await exportReportPdfHtml(
+      htmlContent: htmlContent,
+      fallbackFileName: 'bao_cao_doanh_thu_$stamp.html',
+    );
+    if (!mounted) return;
+    _showHostPortalNotice(
+      ok
+          ? 'Đã mở bản xem trước in / lưu PDF trong tab mới!'
+          : 'Tính năng xuất PDF trực tiếp chỉ hỗ trợ trên trình duyệt Web.',
+    );
+  }
+
+  void _showDesktopReportExportDialog() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        return Dialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Xuất báo cáo doanh thu',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF111827),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        icon: const Icon(LucideIcons.x, size: 18),
+                        tooltip: 'Đóng',
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Chọn định dạng bạn muốn tải xuống hoặc in lưu trữ.',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: Color(0xFF6B7280),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  InkWell(
+                    key: const Key('export_report_pdf_option'),
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _exportRevenueReportPdf();
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF9FAFB),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: const Color(0xFFE5E7EB)),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEF2F2),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Icon(
+                              LucideIcons.fileText,
+                              size: 20,
+                              color: Color(0xFFDC2626),
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Xuất báo cáo PDF (.pdf)',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF111827),
+                                  ),
+                                ),
+                                SizedBox(height: 2),
+                                Text(
+                                  'Mở bản in chuẩn A4 để lưu PDF hoặc in trực tiếp',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Color(0xFF6B7280),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Icon(
+                            LucideIcons.chevronRight,
+                            size: 18,
+                            color: Color(0xFF9CA3AF),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  InkWell(
+                    key: const Key('export_report_excel_option'),
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _exportRevenueReportExcel();
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF9FAFB),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: const Color(0xFFE5E7EB)),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFECFDF5),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Icon(
+                              LucideIcons.fileSpreadsheet,
+                              size: 20,
+                              color: Color(0xFF059669),
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Xuất bảng tính Excel (.xlsx)',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF111827),
+                                  ),
+                                ),
+                                SizedBox(height: 2),
+                                Text(
+                                  'Tải file .xlsx mở trực tiếp bằng Microsoft Excel',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Color(0xFF6B7280),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Icon(
+                            LucideIcons.chevronRight,
+                            size: 18,
+                            color: Color(0xFF9CA3AF),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   void _showReportExportSheet() {
     showModalBottomSheet<void>(
       context: context,
@@ -4135,8 +5546,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                 borderRadius: BorderRadius.circular(14),
                 onTap: () {
                   Navigator.pop(ctx);
-                  _showHostPortalNotice(
-                      'Đã xuất file Excel (.xlsx) thành công!');
+                  _exportRevenueReportExcel();
                 },
                 child: Container(
                   padding: const EdgeInsets.all(14),
@@ -5979,7 +7389,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                                 _getBookingStatusIcon(tab.$1),
                                                 size: 19,
                                                 color: selected
-                                                    ? HostStudioTokens.inkPrimary
+                                                    ? HostStudioTokens
+                                                        .inkPrimary
                                                     : HostStudioTokens
                                                         .iconSecondary,
                                               ),
@@ -5988,7 +7399,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                                 child: Text(
                                                   tab.$2,
                                                   maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
                                                   style: HostStudioTokens
                                                       .cardTitle
                                                       .copyWith(
@@ -6012,8 +7424,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                                   vertical: 2,
                                                 ),
                                                 decoration: BoxDecoration(
-                                                  color:
-                                                      HostStudioTokens.softCircle,
+                                                  color: HostStudioTokens
+                                                      .softCircle,
                                                   borderRadius:
                                                       BorderRadius.circular(
                                                     HostStudioTokens.pillRadius,
@@ -6035,7 +7447,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                                 const SizedBox(width: 8),
                                                 const Icon(
                                                   LucideIcons.check,
-                                                  color: HostStudioTokens.iconInk,
+                                                  color:
+                                                      HostStudioTokens.iconInk,
                                                   size: 18,
                                                 ),
                                               ],
@@ -6175,7 +7588,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                       opt.$2,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: HostStudioTokens.cardTitle.copyWith(
+                                      style:
+                                          HostStudioTokens.cardTitle.copyWith(
                                         fontSize: 14.5,
                                         fontWeight: selected
                                             ? FontWeight.w600
@@ -6765,7 +8179,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                 ? HostStudioTokens.obsidian
                                 : HostStudioTokens.cardSurface,
                             shape: BoxShape.circle,
-                            border: Border.all(color: HostStudioTokens.hairline),
+                            border:
+                                Border.all(color: HostStudioTokens.hairline),
                           ),
                           child: Icon(
                             LucideIcons.phone,
@@ -6925,7 +8340,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                 ? HostStudioTokens.obsidian
                                 : HostStudioTokens.cardSurface,
                             shape: BoxShape.circle,
-                            border: Border.all(color: HostStudioTokens.hairline),
+                            border:
+                                Border.all(color: HostStudioTokens.hairline),
                           ),
                           child: Icon(
                             LucideIcons.mail,
@@ -7540,6 +8956,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             HostSheetSyncCard(
+              showInlineWarnings: false,
               onCalendarChanged: () {
                 _fetchListings();
                 if (_calendarListingId != null) {
@@ -8969,6 +10386,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
           ],
           const SizedBox(height: 16),
           HostSheetSyncCard(
+            showInlineWarnings: false,
             onCalendarChanged: () {
               _fetchListings();
               if (_calendarListingId != null) {
@@ -10190,16 +11608,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
   }) {
     final trimmedUrl = avatarUrl?.trim() ?? '';
     final initial = name.trim().isNotEmpty ? name.trim()[0].toUpperCase() : 'U';
-    if (trimmedUrl.isNotEmpty) {
-      return ClipOval(
-        child: SizedBox(
-          width: size,
-          height: size,
-          child: AppImage(url: trimmedUrl),
-        ),
-      );
-    }
-    return Container(
+    final fallback = Container(
       width: size,
       height: size,
       alignment: Alignment.center,
@@ -10217,6 +11626,22 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
         ),
       ),
     );
+    if (trimmedUrl.isNotEmpty) {
+      return ClipOval(
+        child: SizedBox(
+          width: size,
+          height: size,
+          child: AppImage(
+            url: trimmedUrl,
+            width: size,
+            height: size,
+            fit: BoxFit.cover,
+            errorWidget: fallback,
+          ),
+        ),
+      );
+    }
+    return fallback;
   }
 
   String _formatHostConversationTimestamp(dynamic rawDate) {
@@ -11699,7 +13124,6 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
   }
 
   String? _getDisplayCaption(String content) {
-    // CONFLICT-RESOLVED: Lọc các nhãn nội dung đính kèm ảnh/thoại mà không dùng chuỗi chứa Emoji trực tiếp trong mã nguồn.
     final trimmed = content.trim();
     if (trimmed.isEmpty ||
         trimmed == '[image]' ||
@@ -11707,11 +13131,11 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
         trimmed == 'image' ||
         trimmed == 'file' ||
         trimmed == '[Hình ảnh]' ||
-        trimmed.startsWith('[Ảnh chụp trực tiếp') ||
-        trimmed.startsWith('[Đã gửi 1 hình ảnh') ||
-        trimmed.startsWith('Tin nhắn thoại (') ||
-        trimmed.startsWith('Voice message (') ||
-        trimmed.startsWith('음성 메시지 (')) {
+        trimmed.contains('[Ảnh chụp trực tiếp') ||
+        trimmed.contains('[Đã gửi 1 hình ảnh') ||
+        trimmed.contains('Tin nhắn thoại (') ||
+        trimmed.contains('Voice message (') ||
+        trimmed.contains('음성 메시지 (')) {
       return null;
     }
     return trimmed;
@@ -12976,7 +14400,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                           ],
                         ),
                         // Giải thuật co giãn điểm đánh giá trong hộp cố định 58x58 khi phóng chữ 1.3x–2.0x:
-                        padding: const EdgeInsets.all(6),
+                        padding: const EdgeInsets.all(4),
                         child: Center(
                           child: FittedBox(
                             fit: BoxFit.scaleDown,
@@ -13601,8 +15025,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                 (l['title'] ?? 'Villa #$id').toString();
                             return DropdownMenuItem<String>(
                               value: id,
-                              child: Text(title,
-                                  overflow: TextOverflow.ellipsis),
+                              child:
+                                  Text(title, overflow: TextOverflow.ellipsis),
                             );
                           }),
                         ],
@@ -13630,7 +15054,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                             borderRadius: BorderRadius.circular(
                               HostStudioTokens.pillRadius,
                             ),
-                            border: Border.all(color: HostStudioTokens.hairline),
+                            border:
+                                Border.all(color: HostStudioTokens.hairline),
                             boxShadow: HostStudioTokens.cardShadow,
                           ),
                           child: const Row(
@@ -14310,12 +15735,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                       padding: const EdgeInsets.all(12),
                                       decoration: BoxDecoration(
                                         color: HostStudioTokens.cardSurface,
-                                        borderRadius:
-                                            BorderRadius.circular(14),
+                                        borderRadius: BorderRadius.circular(14),
                                         border: Border.all(
                                             color: HostStudioTokens.hairline),
-                                        boxShadow:
-                                            HostStudioTokens.cardShadow,
+                                        boxShadow: HostStudioTokens.cardShadow,
                                       ),
                                       child: Row(
                                         children: [
@@ -14354,8 +15777,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                                       .cardTitle
                                                       .copyWith(
                                                     fontSize: 13,
-                                                    fontWeight:
-                                                        FontWeight.w600,
+                                                    fontWeight: FontWeight.w600,
                                                   ),
                                                 ),
                                                 const SizedBox(height: 2),
@@ -15245,6 +16667,7226 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       ),
     );
   }
+
+  // ===========================================================================
+  // BENTO DESKTOP OVERVIEW (WIDTH >= 1024px) - FULL SCREEN MINT #ECF5F4
+  // ===========================================================================
+
+  Widget _buildBentoDesktopOverview(
+    BuildContext context, {
+    required BoxConstraints constraints,
+    required String profileName,
+    String profileEmail = '',
+  }) =>
+      _buildBentoDesktopShell(
+        context,
+        constraints: constraints,
+        profileName: profileName,
+        profileEmail: profileEmail,
+      );
+
+  Widget _buildBentoDesktopShell(
+    BuildContext context, {
+    required BoxConstraints constraints,
+    required String profileName,
+    String profileEmail = '',
+  }) {
+    final isCalendar = _activeSection == HostPortalSection.calendar;
+    final pinBookingsLayout =
+        _activeSection == HostPortalSection.bookings &&
+        constraints.maxHeight >= 520;
+    final pinMessagesLayout =
+        _activeSection == HostPortalSection.messages &&
+        constraints.maxHeight >= 520;
+    final topHeader = <Widget>[
+      // 1. Top Bar: Logo, Nav pills, notifications, user profile
+      _buildBentoTopBar(
+        context,
+        profileName: profileName,
+        profileEmail: profileEmail,
+      ),
+      SizedBox(height: isCalendar ? 18 : 24),
+      // 2. Sub Bar: Date, Search, Red button + Thêm chỗ nghỉ
+      _buildBentoSubBar(context),
+      SizedBox(height: isCalendar ? 20 : 28),
+    ];
+
+    return Container(
+      width: double.infinity,
+      height: double.infinity,
+      color: const Color(0xFFECF5F4),
+      child: (pinBookingsLayout || pinMessagesLayout)
+          ? Padding(
+              padding: EdgeInsets.fromLTRB(
+                40,
+                32,
+                40,
+                pinMessagesLayout ? 40 : 32,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ...topHeader,
+                  Expanded(
+                    child: pinMessagesLayout
+                        ? _buildBentoDesktopMessagesContent(expandToFill: true)
+                        : _buildBentoDesktopBookingsContent(
+                            pinHeaderAndScrollTable: true,
+                          ),
+                  ),
+                ],
+              ),
+            )
+          : SingleChildScrollView(
+              padding: EdgeInsets.symmetric(
+                horizontal: 40,
+                vertical: isCalendar ? 20 : 32,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ...topHeader,
+                  // 3. Section Content
+                  _buildBentoDesktopSectionContent(
+                    context,
+                    constraints: constraints,
+                  ),
+                ],
+              ),
+            ),
+    );
+  }
+
+  Widget _buildBentoDesktopSectionContent(
+    BuildContext context, {
+    required BoxConstraints constraints,
+  }) {
+    switch (_activeSection) {
+      case HostPortalSection.overview:
+        return _buildBentoDesktopOverviewContent();
+      case HostPortalSection.properties:
+        return _buildBentoDesktopPropertiesContent();
+      case HostPortalSection.newProperty:
+        return _buildBentoDesktopNewPropertyContent();
+      case HostPortalSection.bookings:
+        return _buildBentoDesktopBookingsContent();
+      case HostPortalSection.calendar:
+        return _buildBentoDesktopCalendarContent();
+      case HostPortalSection.reports:
+        return _buildBentoDesktopReportsContent();
+      case HostPortalSection.reviews:
+        return _buildBentoDesktopReviewsContent();
+      case HostPortalSection.guests:
+        return _buildBentoDesktopGuestsContent();
+      case HostPortalSection.messages:
+        return _buildBentoDesktopMessagesContent();
+      case HostPortalSection.payouts:
+        return _buildBentoDesktopPayoutsContent();
+      case HostPortalSection.settings:
+        return _buildBentoDesktopSettingsContent();
+      case HostPortalSection.support:
+        return _buildBentoDesktopSupportContent();
+    }
+  }
+
+  Widget _buildBentoDesktopOverviewContent() {
+    final successfulHostBookingsCount =
+        _bookings.where(isSuccessfulHostBooking).length;
+    final revStr = _revenueReport.hostRevenue > 0
+        ? formatHostVnd(_revenueReport.hostRevenue)
+        : '68.880.000 đ';
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Khối bên trái: Hàng 1 (KPI + Villa), Hàng 2 (3 thẻ phân tích phẳng)
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Hàng 1: Cột KPI 360px + Biệt thự Hero freestanding 470px
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  _buildBentoKpiLeftColumn(
+                    bookingsCount: successfulHostBookingsCount,
+                    completedCount: countHostBookingsMatchingFilter(
+                      _bookings,
+                      'completed',
+                      role: BookingActionRole.host,
+                    ),
+                    totalRevenueStr: revStr,
+                  ),
+                  const SizedBox(width: 24),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.bottomCenter,
+                      child: Image.asset(
+                        'assets/images/host_bento_hero_villa.png',
+                        width: 470,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) =>
+                            const SizedBox(height: 300),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 24),
+              // Hàng 2: 3 thẻ lớn phân tích phẳng, đơn sắc, kích thước dài và cao bằng nhau
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: _buildBentoRevenueBarChartCard(),
+                    ),
+                    const SizedBox(width: 20),
+                    Expanded(
+                      child: _buildBentoBusinessEfficiencyCard(),
+                    ),
+                    const SizedBox(width: 20),
+                    Expanded(
+                      child: _buildBentoGuestMessagesCard(),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 28),
+        // Cột bên phải: Danh sách chỗ nghỉ 390px (anti-overflow, ảnh compact 115px)
+        _buildBentoListingBoard(),
+      ],
+    );
+  }
+
+  Widget _buildBentoStatCard({
+    required String title,
+    required String value,
+    required String subtitle,
+    Color? subtitleColor,
+    Color? subtitleBg,
+    VoidCallback? onTap,
+    bool isSelected = false,
+  }) {
+    final cardContent = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: isSelected ? const Color(0xFF111827) : Colors.transparent,
+          width: 1.5,
+        ),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x08000000),
+            blurRadius: 16,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title.toUpperCase(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.05,
+              color: Color(0xFF6B7280),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 25,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.02,
+              color: Color(0xFF111827),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: subtitleColor ?? const Color(0xFF4B5563),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (onTap == null) return cardContent;
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(20),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: onTap,
+        child: cardContent,
+      ),
+    );
+  }
+
+  Widget _buildBentoDesktopPropertiesContent() {
+    final summarySource = _unfilteredListings;
+    final counts = <String, int>{
+      'draft': 0,
+      'pending_approval': 0,
+      'published': 0,
+      'hidden': 0,
+      'rejected': 0,
+    };
+    for (final item in summarySource) {
+      final st = HostListingStatus.fromListingMap(item).value;
+      counts[st] = (counts[st] ?? 0) + 1;
+    }
+    final hiddenTotal = (counts['draft'] ?? 0) +
+        (counts['hidden'] ?? 0) +
+        (counts['rejected'] ?? 0);
+
+    final filterItems = [
+      ('all', 'Tất cả (${summarySource.length})'),
+      ('published', 'Đang hiển thị (${counts['published'] ?? 0})'),
+      ('pending_approval', 'Chờ duyệt (${counts['pending_approval'] ?? 0})'),
+      ('draft', 'Bản nháp (${counts['draft'] ?? 0})'),
+      ('hidden', 'Đang ẩn (${counts['hidden'] ?? 0})'),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 4 KPI Cards
+        Row(
+          children: [
+            Expanded(
+              child: _buildBentoStatCard(
+                title: 'Tổng chỗ nghỉ',
+                value: '${summarySource.length}',
+                subtitle: 'Đang hoạt động ổn định',
+                subtitleColor: const Color(0xFF059669),
+                subtitleBg: const Color(0xFFECFDF5),
+              ),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: _buildBentoStatCard(
+                title: 'Đang hiển thị',
+                value: '${counts['published'] ?? 0}',
+                subtitle: 'Sẵn sàng nhận khách',
+                subtitleColor: const Color(0xFF059669),
+                subtitleBg: const Color(0xFFECFDF5),
+              ),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: _buildBentoStatCard(
+                title: 'Chờ duyệt',
+                value: '${counts['pending_approval'] ?? 0}',
+                subtitle: 'Admin đang thẩm định',
+                subtitleColor: const Color(0xFFD97706),
+                subtitleBg: const Color(0xFFFFFBEB),
+              ),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: _buildBentoStatCard(
+                title: 'Bản nháp / Đang ẩn',
+                value: '$hiddenTotal',
+                subtitle: 'Chưa xuất bản',
+                subtitleColor: const Color(0xFF4B5563),
+                subtitleBg: const Color(0xFFF3F4F6),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 20),
+        // Filter pills row
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              children: filterItems.map((f) {
+                final isSelected = _listingStatusFilter == f.$1;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(99),
+                      onTap: () {
+                        setState(() {
+                          _listingStatusFilter = f.$1;
+                        });
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? const Color(0xFF111827)
+                              : Colors.white,
+                          borderRadius: BorderRadius.circular(99),
+                          border: Border.all(
+                            color: isSelected
+                                ? const Color(0xFF111827)
+                                : const Color(0xFFE5E7EB),
+                          ),
+                        ),
+                        child: Text(
+                          f.$2,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: isSelected
+                                ? Colors.white
+                                : const Color(0xFF374151),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+                }).toList(),
+              ),
+            const Text(
+              'Sắp xếp: Mới nhất ∨',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF6B7280),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 20),
+        // Listings Grid
+        if (_listings.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(40),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: Center(
+              child: Column(
+                children: [
+                  const Icon(AppSemanticIcons.home,
+                      size: 48, color: Color(0xFF9CA3AF)),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Chưa có chỗ nghỉ nào theo bộ lọc này',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 16),
+                  ElevatedButton.icon(
+                    onPressed: () =>
+                        _switchSection(HostPortalSection.newProperty),
+                    icon: const Icon(LucideIcons.plus, size: 16),
+                    label: const Text('+ Thêm chỗ nghỉ mới'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFFE11D48),
+                      foregroundColor: Colors.white,
+                      shape: const StadiumBorder(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          )
+        else
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final count = _listings.length;
+              return Wrap(
+                spacing: 20,
+                runSpacing: 20,
+                children: List.generate(count, (index) {
+                  final item = _listings[index];
+                  final title =
+                      (item['title'] ?? 'Palm Villa').toString();
+                  final city = (item['city'] ?? 'Hồ Tràm').toString();
+                  final ward = (item['ward'] ?? '').toString();
+                  final locStr = ward.isNotEmpty ? '$ward, $city' : city;
+                  final bedrooms = item['bedroomCount'] ??
+                      item['bedrooms'] ??
+                      item['rooms'] ??
+                      3;
+                  final bathrooms = item['bathroomCount'] ??
+                      item['bathrooms'] ??
+                      2;
+                  final area = item['area'] ?? 200;
+                  final guests = item['maxGuests'] ?? 6;
+                  final price = item['basePrice'] ??
+                      item['pricePerNight'] ??
+                      3500000;
+                  final status = HostListingStatus.fromListingMap(item);
+                  final rawId = '${item['listingId'] ?? item['id'] ?? index + 1}';
+                  final idStr = '#PLM-$rawId';
+
+                  final effectiveImage = _resolveListingRealImage(item, index);
+
+                  // 3 columns layout width calculation
+                  final cardWidth = (constraints.maxWidth - 40) / 3;
+
+                  return Container(
+                    width: cardWidth,
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(24),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0x06000000),
+                          blurRadius: 16,
+                          offset: Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // Cover image with chips
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(16),
+                          child: SizedBox(
+                            height: 170,
+                            width: double.infinity,
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                AppImage(
+                                  imageUrl: effectiveImage,
+                                  width: double.infinity,
+                                  height: 170,
+                                  fit: BoxFit.cover,
+                                ),
+                                Positioned(
+                                  top: 12,
+                                  left: 12,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: status == HostListingStatus.published
+                                          ? const Color(0xFFECFDF5)
+                                          : (status == HostListingStatus.pendingApproval
+                                              ? const Color(0xFFFFFBEB)
+                                              : const Color(0xFFF3F4F6)),
+                                      borderRadius: BorderRadius.circular(99),
+                                    ),
+                                    child: Text(
+                                      status.labelVi,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: status == HostListingStatus.published
+                                            ? const Color(0xFF059669)
+                                            : (status == HostListingStatus.pendingApproval
+                                                ? const Color(0xFFD97706)
+                                                : const Color(0xFF4B5563)),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                Positioned(
+                                  top: 12,
+                                  right: 12,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withValues(alpha: 0.9),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      idStr,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF111827),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        Text(
+                          title,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF111827),
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          locStr,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Color(0xFF6B7280),
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          '🛏 $bedrooms PN • 🚿 $bathrooms WC • 📐 $area m² • 👥 $guests khách',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF374151),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        Container(
+                          padding: const EdgeInsets.only(top: 12),
+                          decoration: const BoxDecoration(
+                            border: Border(
+                              top: BorderSide(color: Color(0xFFF3F4F6)),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              RichText(
+                                text: TextSpan(
+                                  style: const TextStyle(
+                                      color: Color(0xFF111827)),
+                                  children: [
+                                    TextSpan(
+                                      text: formatHostVnd(price),
+                                      style: const TextStyle(
+                                        fontSize: 17,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                    const TextSpan(
+                                      text: ' / đêm',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: Color(0xFF6B7280),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Row(
+                                children: [
+                                  Material(
+                                    color: const Color(0xFF111827),
+                                    borderRadius: BorderRadius.circular(99),
+                                    child: InkWell(
+                                      key: Key('bento_listing_edit_btn_$rawId'),
+                                      borderRadius: BorderRadius.circular(99),
+                                      onTap: () {
+                                        _switchSection(
+                                          HostPortalSection.newProperty,
+                                          editListingId: rawId,
+                                        );
+                                      },
+                                      child: const Padding(
+                                        padding: EdgeInsets.symmetric(
+                                            horizontal: 14, vertical: 6),
+                                        child: Text(
+                                          'Chỉnh sửa',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+              );
+            },
+          ),
+      ],
+    );
+  }
+
+  Widget _buildBentoDesktopBookingsContent({
+    bool pinHeaderAndScrollTable = false,
+  }) {
+    final pendingPaymentCount = countHostBookingsMatchingFilter(
+      _bookings,
+      'pending_payment',
+      role: BookingActionRole.host,
+    );
+    final paidCount = countHostBookingsMatchingFilter(
+      _bookings,
+      'paid',
+      role: BookingActionRole.host,
+    );
+    final confirmedOnlyCount = countHostBookingsMatchingFilter(
+      _bookings,
+      'confirmed',
+      role: BookingActionRole.host,
+    );
+    final checkedInCount = countHostBookingsMatchingFilter(
+      _bookings,
+      'checked_in',
+      role: BookingActionRole.host,
+    );
+    final completedCount = countHostBookingsMatchingFilter(
+      _bookings,
+      'completed',
+      role: BookingActionRole.host,
+    );
+    final cancelledCount = countHostBookingsMatchingFilter(
+      _bookings,
+      'cancelled',
+      role: BookingActionRole.host,
+    );
+    final expiredCount = countHostBookingsMatchingFilter(
+      _bookings,
+      'payment_expired',
+      role: BookingActionRole.host,
+    );
+
+    final successfulBookings = _bookings.where(isSuccessfulHostBooking).toList();
+    final totalRevenueSum = successfulBookings.fold<num>(
+      0,
+      (sum, b) =>
+          sum + ((b['totalPrice'] ?? b['totalAmount'] ?? 0) as num),
+    );
+    final completionPct = _bookings.isNotEmpty
+        ? ((successfulBookings.length / _bookings.length) * 100).round()
+        : 0;
+
+    final filterItems = [
+      ('all', 'Tất cả (${_bookings.length})'),
+      ('pending_payment', 'Chờ thanh toán ($pendingPaymentCount)'),
+      ('paid', 'Đã thanh toán ($paidCount)'),
+      ('confirmed', 'Đã xác nhận ($confirmedOnlyCount)'),
+      ('checked_in', 'Đang lưu trú ($checkedInCount)'),
+      ('completed', 'Hoàn tất ($completedCount)'),
+      ('cancelled', 'Đã hủy ($cancelledCount)'),
+      ('payment_expired', 'Quá hạn thanh toán ($expiredCount)'),
+    ];
+    final effectiveFilter =
+        filterItems.any((f) => f.$1 == _bookingStatusFilter)
+            ? _bookingStatusFilter
+            : 'all';
+    final filteredBookings = _bookings
+        .where(
+          (b) => bookingMatchesDisplayStatus(
+            b,
+            effectiveFilter,
+            role: BookingActionRole.host,
+          ),
+        )
+        .toList()
+      ..sort((a, b) {
+        final idA = int.tryParse('${a['bookingId'] ?? a['id'] ?? 0}') ?? 0;
+        final idB = int.tryParse('${b['bookingId'] ?? b['id'] ?? 0}') ?? 0;
+        return idB.compareTo(idA);
+      });
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 5 Interactive KPI Cards (tap to filter bookings below)
+        Row(
+          children: [
+            Expanded(
+              child: _buildBentoStatCard(
+                title: 'Tổng đơn đặt phòng',
+                value: '${_bookings.length}',
+                subtitle:
+                    'Thành công: ${successfulBookings.length} · Hủy: $cancelledCount',
+                subtitleColor: const Color(0xFF059669),
+                isSelected: effectiveFilter == 'all',
+                onTap: () => setState(() => _bookingStatusFilter = 'all'),
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: _buildBentoStatCard(
+                title: 'Chờ / Quá hạn TT',
+                value: '${pendingPaymentCount + expiredCount}',
+                subtitle:
+                    'Chờ TT: $pendingPaymentCount · Quá hạn: $expiredCount',
+                subtitleColor: const Color(0xFFD97706),
+                isSelected: effectiveFilter == 'pending_payment',
+                onTap: () =>
+                    setState(() => _bookingStatusFilter = 'pending_payment'),
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: _buildBentoStatCard(
+                title: 'Đã thanh toán',
+                value: '$paidCount',
+                subtitle: paidCount > 0
+                    ? 'Chờ chủ nhà xác nhận'
+                    : 'Không có đơn chờ duyệt',
+                subtitleColor: const Color(0xFF2563EB),
+                isSelected: effectiveFilter == 'paid',
+                onTap: () => setState(() => _bookingStatusFilter = 'paid'),
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: _buildBentoStatCard(
+                title: 'Đã xác nhận',
+                value: '$confirmedOnlyCount',
+                subtitle:
+                    'Lưu trú: $checkedInCount · Hoàn tất: $completedCount',
+                subtitleColor: const Color(0xFF059669),
+                isSelected: effectiveFilter == 'confirmed',
+                onTap: () =>
+                    setState(() => _bookingStatusFilter = 'confirmed'),
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: _buildBentoStatCard(
+                title: 'Doanh thu',
+                value: formatHostVnd(totalRevenueSum),
+                subtitle: 'Hoàn tất: $completedCount · Tỷ lệ $completionPct%',
+                subtitleColor: const Color(0xFF059669),
+                isSelected: effectiveFilter == 'completed',
+                onTap: () =>
+                    setState(() => _bookingStatusFilter = 'completed'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 20),
+        // Filter pills row
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: filterItems.map((f) {
+                    final isSelected = effectiveFilter == f.$1;
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(99),
+                          onTap: () {
+                            setState(() {
+                              _bookingStatusFilter = f.$1;
+                            });
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 7),
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? const Color(0xFF111827)
+                                  : Colors.white,
+                              borderRadius: BorderRadius.circular(99),
+                              border: Border.all(
+                                color: isSelected
+                                    ? const Color(0xFF111827)
+                                    : const Color(0xFFE5E7EB),
+                              ),
+                            ),
+                            child: Text(
+                              f.$2,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: isSelected
+                                    ? Colors.white
+                                    : const Color(0xFF374151),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            FilledButton.icon(
+              key: const Key('host_bento_export_excel_btn'),
+              onPressed: () => _exportBentoBookingsToExcel(filteredBookings),
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF16A34A),
+                foregroundColor: Colors.white,
+                elevation: 0,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                shape: const StadiumBorder(),
+              ),
+              icon: const Icon(LucideIcons.download, size: 15),
+              label: const Text(
+                'Xuất dữ liệu Excel',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 20),
+        // Bookings Table Card
+        if (pinHeaderAndScrollTable)
+          Expanded(
+            child: _buildBentoBookingsTableCard(
+              filteredBookings,
+              scrollableBody: true,
+            ),
+          )
+        else
+          _buildBentoBookingsTableCard(
+            filteredBookings,
+            scrollableBody: false,
+          ),
+      ],
+    );
+  }
+
+  String _formatExportDate(dynamic raw) {
+    final text = (raw ?? '').toString().trim();
+    if (text.isEmpty || text == '—') return '—';
+    final parsed = DateTime.tryParse(text);
+    if (parsed != null) {
+      return DateFormat('dd/MM/yyyy').format(parsed.toLocal());
+    }
+    return text.split('T').first;
+  }
+
+  int? _computeExportNights(dynamic checkInRaw, dynamic checkOutRaw) {
+    final inDt = DateTime.tryParse((checkInRaw ?? '').toString().trim());
+    final outDt = DateTime.tryParse((checkOutRaw ?? '').toString().trim());
+    if (inDt == null || outDt == null) return null;
+    final diff = DateTime(outDt.year, outDt.month, outDt.day)
+        .difference(DateTime(inDt.year, inDt.month, inDt.day))
+        .inDays;
+    return diff > 0 ? diff : 1;
+  }
+
+  Future<void> _exportBentoBookingsToExcel(
+    List<Map<String, dynamic>> bookings,
+  ) async {
+    if (bookings.isEmpty) {
+      _showHostPortalNotice('Không có đơn đặt phòng nào để xuất.');
+      return;
+    }
+
+    final rows = <BookingExcelRow>[
+      for (var i = 0; i < bookings.length; i++)
+        () {
+          final b = bookings[i];
+          final codeRaw =
+              (b['bookingCode'] ?? b['bookingId'] ?? b['id'] ?? '${i + 1}')
+                  .toString()
+                  .trim();
+          final idStr = codeRaw.startsWith('#') ? codeRaw : '#PLM-$codeRaw';
+          final guest = (b['guestName'] ??
+                  b['guestFullName'] ??
+                  b['userName'] ??
+                  'Khách lưu trú')
+              .toString()
+              .trim();
+          final phone =
+              (b['guestPhone'] ?? b['userPhone'] ?? '—').toString().trim();
+          final email =
+              (b['guestEmail'] ?? b['userEmail'] ?? '—').toString().trim();
+          final property = (b['listingTitle'] ??
+                  b['propertyTitle'] ??
+                  b['title'] ??
+                  'Palm Riverside Villa')
+              .toString()
+              .trim();
+          final checkIn = _formatExportDate(b['checkInDate']);
+          final checkOut = _formatExportDate(b['checkOutDate']);
+          final nights =
+              _computeExportNights(b['checkInDate'], b['checkOutDate']);
+          final guestCountRaw =
+              b['guestCount'] ?? b['guests'] ?? b['numGuests'];
+          final guestCount = guestCountRaw is num
+              ? guestCountRaw.toInt()
+              : int.tryParse('${guestCountRaw ?? ''}');
+          final rawPrice = b['totalPrice'] ?? b['totalAmount'] ?? 0;
+          final num totalAmount = rawPrice is num
+              ? rawPrice
+              : (num.tryParse('$rawPrice') ?? 0);
+          final display = getBookingDisplayStatus(
+            b,
+            role: BookingActionRole.host,
+          );
+          final note = (b['specialRequests'] ?? b['note'] ?? '')
+              .toString()
+              .trim();
+          return BookingExcelRow(
+            bookingCode: idStr,
+            guestName: guest,
+            guestPhone: phone.isEmpty ? '—' : phone,
+            guestEmail: email.isEmpty ? '—' : email,
+            listingTitle: property,
+            checkInDate: checkIn,
+            checkOutDate: checkOut,
+            nights: nights,
+            guestCount: guestCount,
+            totalAmount: totalAmount,
+            statusLabel: display.label,
+            note: note.isEmpty ? '—' : note,
+          );
+        }(),
+    ];
+
+    final now = DateTime.now().toUtc().add(const Duration(hours: 7));
+    final stamp = DateFormat('yyyyMMdd-HHmm').format(now);
+    final exportedAt = DateFormat('dd/MM/yyyy HH:mm').format(now);
+    final fileName = 'danh-sach-dat-phong-$stamp.xlsx';
+    final downloaded = await exportBookingsXlsxFile(
+      rows: rows,
+      exportedAt: exportedAt,
+      fileName: fileName,
+    );
+    if (!mounted) return;
+    _showHostPortalNotice(
+      downloaded
+          ? 'Đã xuất ${bookings.length} đơn đặt phòng ra tệp Excel $fileName'
+          : 'Đã chuẩn bị tệp Excel ${bookings.length} đơn đặt phòng ($fileName)',
+    );
+  }
+
+  Widget _buildBentoBookingsTableCard(
+    List<Map<String, dynamic>> filteredBookings, {
+    required bool scrollableBody,
+  }) {
+    Widget tableBody;
+    if (filteredBookings.isEmpty) {
+      tableBody = const Padding(
+        padding: EdgeInsets.all(40),
+        child: Center(
+          child: Text(
+            'Chưa có đơn đặt phòng nào theo bộ lọc này',
+            style: TextStyle(fontSize: 14, color: Color(0xFF6B7280)),
+          ),
+        ),
+      );
+      if (scrollableBody) {
+        tableBody = Expanded(child: tableBody);
+      }
+    } else {
+      final listView = ListView.separated(
+        key: const Key('bento_bookings_table_scroll'),
+        controller: scrollableBody ? _bentoBookingsTableScrollCtrl : null,
+        shrinkWrap: !scrollableBody,
+        physics: scrollableBody
+            ? const AlwaysScrollableScrollPhysics()
+            : const NeverScrollableScrollPhysics(),
+        itemCount: filteredBookings.length,
+        separatorBuilder: (_, __) =>
+            const Divider(height: 1, color: Color(0xFFF3F4F6)),
+        itemBuilder: (context, index) {
+          final b = filteredBookings[index];
+          final idStr = '#PLM-${b['bookingId'] ?? b['id'] ?? index + 1}';
+          final guest = (b['guestName'] ??
+                  b['guestFullName'] ??
+                  'Khách lưu trú')
+              .toString();
+          final property = (b['listingTitle'] ??
+                  b['propertyTitle'] ??
+                  'Palm Riverside Villa')
+              .toString();
+          final checkIn = (b['checkInDate'] ?? '—')
+              .toString()
+              .split('T')
+              .first;
+          final checkOut = (b['checkOutDate'] ?? '—')
+              .toString()
+              .split('T')
+              .first;
+          final price = b['totalPrice'] ?? b['totalAmount'] ?? 0;
+          final display = getBookingDisplayStatus(
+            b,
+            role: BookingActionRole.host,
+          );
+          final Color statusColor;
+          switch (display.tone) {
+            case BookingStatusTone.success:
+              statusColor = const Color(0xFF059669);
+              break;
+            case BookingStatusTone.warning:
+              statusColor = const Color(0xFFD97706);
+              break;
+            case BookingStatusTone.danger:
+              statusColor = const Color(0xFFDC2626);
+              break;
+            case BookingStatusTone.info:
+              statusColor = const Color(0xFF2563EB);
+              break;
+            case BookingStatusTone.muted:
+              statusColor = const Color(0xFF6B7280);
+              break;
+          }
+
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 100,
+                  child: Text(
+                    idStr,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  flex: 2,
+                  child: Text(
+                    guest,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  flex: 2,
+                  child: Text(
+                    property,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13.5,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                Expanded(
+                  flex: 2,
+                  child: Text(
+                    '$checkIn → $checkOut',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: Color(0xFF374151),
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 140,
+                  child: Text(
+                    formatHostVnd(price),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 14,
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 150,
+                  child: Text(
+                    '● ${display.label}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: statusColor,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                SizedBox(
+                  width: 110,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Material(
+                      color: const Color(0xFF111827),
+                      borderRadius: BorderRadius.circular(99),
+                      child: InkWell(
+                        key: Key(
+                          'bento_booking_detail_btn_${b['bookingId'] ?? b['id'] ?? index}',
+                        ),
+                        borderRadius: BorderRadius.circular(99),
+                        onTap: () => _showBentoBookingDetailDialog(
+                          b,
+                          idStr: idStr,
+                        ),
+                        child: const Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 5,
+                          ),
+                          child: Text(
+                            'Chi tiết',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      );
+
+      if (scrollableBody) {
+        tableBody = Expanded(
+          child: Scrollbar(
+            controller: _bentoBookingsTableScrollCtrl,
+            thumbVisibility: true,
+            child: listView,
+          ),
+        );
+      } else {
+        tableBody = listView;
+      }
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x06000000),
+            blurRadius: 16,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          // Header
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+            decoration: const BoxDecoration(
+              color: Color(0xFFF9FAFB),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+              border: Border(bottom: BorderSide(color: Color(0xFFE5E7EB))),
+            ),
+            child: const Row(
+              children: [
+                SizedBox(
+                  width: 100,
+                  child: Text(
+                    'MÃ ĐƠN',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF6B7280),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  flex: 2,
+                  child: Text(
+                    'KHÁCH HÀNG',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF6B7280),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  flex: 2,
+                  child: Text(
+                    'CHỖ NGHỈ',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF6B7280),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  flex: 2,
+                  child: Text(
+                    'LỊCH LƯU TRÚ',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF6B7280),
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 140,
+                  child: Text(
+                    'TỔNG TIỀN',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF6B7280),
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 150,
+                  child: Text(
+                    'TRẠNG THÁI',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF6B7280),
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 110,
+                  child: Text(
+                    'THAO TÁC',
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF6B7280),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          // Body Rows
+          tableBody,
+        ],
+      ),
+    );
+  }
+
+  void _showBentoBookingDetailDialog(
+    Map<String, dynamic> b, {
+    required String idStr,
+  }) {
+    final guestName =
+        (b['guestName'] ?? b['userName'] ?? 'Khách hàng').toString();
+    final guestPhone =
+        (b['guestPhone'] ?? b['userPhone'] ?? 'Chưa cập nhật').toString();
+    final guestEmail =
+        (b['guestEmail'] ?? b['userEmail'] ?? 'Chưa cập nhật').toString();
+    final property =
+        (b['listingTitle'] ?? b['title'] ?? 'Palm Villa').toString();
+    final checkIn = (b['checkInDate'] ?? '—').toString().split('T').first;
+    final checkOut = (b['checkOutDate'] ?? '—').toString().split('T').first;
+    final guestsCount =
+        (b['guestCount'] ?? b['guests'] ?? b['numGuests'] ?? 2).toString();
+    final price = (b['totalPrice'] ?? b['totalAmount'] ?? 0) as num;
+    final note = (b['specialRequests'] ?? b['note'] ?? '').toString().trim();
+
+    final display = getBookingDisplayStatus(
+      b,
+      role: BookingActionRole.host,
+    );
+    final actions = display.actions;
+    final statusRaw = (b['status'] ?? '').toString().toLowerCase();
+    final isPending =
+        statusRaw == 'pending' || statusRaw == 'pending_payment';
+    final isCancelled =
+        statusRaw == 'cancelled' || statusRaw == 'rejected';
+    final statusColor = isCancelled
+        ? const Color(0xFFDC2626)
+        : (isPending ? const Color(0xFFD97706) : const Color(0xFF059669));
+    final statusText = isCancelled
+        ? '● Đã hủy'
+        : (isPending
+            ? '● Chờ duyệt'
+            : (statusRaw == 'completed' ? '● Hoàn tất' : '● Đã xác nhận'));
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        return Dialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Padding(
+              padding: const EdgeInsets.all(28),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Chi tiết đơn đặt phòng $idStr',
+                              style: const TextStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF111827),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              statusText,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: statusColor,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      IconButton(
+                        key: const Key('bento_booking_detail_close_btn'),
+                        onPressed: () => Navigator.of(ctx).pop(),
+                        icon: const Icon(LucideIcons.x,
+                            size: 20, color: Color(0xFF6B7280)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  const Divider(height: 1, color: Color(0xFFE5E7EB)),
+                  const SizedBox(height: 18),
+                  _buildBentoDetailRow('Chỗ nghỉ', property),
+                  _buildBentoDetailRow('Khách hàng', guestName),
+                  _buildBentoDetailRow('Số điện thoại', guestPhone),
+                  _buildBentoDetailRow('Email', guestEmail),
+                  _buildBentoDetailRow('Lịch lưu trú', '$checkIn → $checkOut'),
+                  _buildBentoDetailRow('Số lượng khách', '$guestsCount khách'),
+                  if (note.isNotEmpty) _buildBentoDetailRow('Ghi chú', note),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 16, vertical: 14),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFE5E7EB)),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Tổng thanh toán',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF4B5563),
+                          ),
+                        ),
+                        Text(
+                          formatHostVnd(price),
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF111827),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 22),
+                  Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          _switchSection(HostPortalSection.messages);
+                        },
+                        icon: const Icon(LucideIcons.messageSquare,
+                            size: 15, color: Color(0xFF111827)),
+                        label: const Text(
+                          'Nhắn tin',
+                          style: TextStyle(
+                            color: Color(0xFF111827),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 12),
+                          side: const BorderSide(color: Color(0xFFD1D5DB)),
+                          shape: const StadiumBorder(),
+                        ),
+                      ),
+                      if (actions.canConfirm) ...[
+                        OutlinedButton(
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            _handleBookingAction(b, 'reject');
+                          },
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFDC2626),
+                            side: const BorderSide(color: Color(0xFFFCA5A5)),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 12),
+                            shape: const StadiumBorder(),
+                          ),
+                          child: const Text('Từ chối',
+                              style: TextStyle(fontWeight: FontWeight.w700)),
+                        ),
+                        ElevatedButton(
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            _handleBookingAction(b, 'confirm');
+                          },
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF111827),
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 18, vertical: 12),
+                            shape: const StadiumBorder(),
+                          ),
+                          child: const Text('Xác nhận đơn',
+                              style: TextStyle(fontWeight: FontWeight.w700)),
+                        ),
+                      ] else if (actions.canCheckIn || actions.canCheckOut) ...[
+                        ElevatedButton(
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            _handleBookingAction(
+                              b,
+                              actions.canCheckIn ? 'check_in' : 'check_out',
+                            );
+                          },
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF111827),
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 18, vertical: 12),
+                            shape: const StadiumBorder(),
+                          ),
+                          child: Text(
+                            actions.canCheckIn ? 'Check-in' : 'Check-out',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ] else ...[
+                        ElevatedButton(
+                          onPressed: () => Navigator.of(ctx).pop(),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF111827),
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 20, vertical: 12),
+                            shape: const StadiumBorder(),
+                          ),
+                          child: const Text('Đóng',
+                              style: TextStyle(fontWeight: FontWeight.w700)),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildBentoDetailRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 130,
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 13,
+                color: Color(0xFF6B7280),
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(
+                fontSize: 13.5,
+                color: Color(0xFF111827),
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _resolveListingRealImage(Map<String, dynamic> item, int fallbackIndex) {
+    final extracted = _extractListingCoverUrl(item);
+    if (extracted.isNotEmpty) return extracted;
+    final rawId = '${item['listingId'] ?? item['id'] ?? fallbackIndex + 1}';
+    final idNum = int.tryParse(rawId);
+    final lowerTitle = (item['title'] ?? '').toString().toLowerCase();
+    if (idNum == 104 ||
+        lowerTitle.contains('hạ long') ||
+        lowerTitle.contains('sunset')) {
+      return 'assets/images/sunset.jpg';
+    }
+    if (idNum == 103 ||
+        lowerTitle.contains('phan chu trinh') ||
+        lowerTitle.contains('white lotus')) {
+      return 'assets/images/22012aphanchutrinh.jpg';
+    }
+    if (idNum == 105 ||
+        lowerTitle.contains('bãi trước') ||
+        lowerTitle.contains('ocean pearl')) {
+      return 'assets/images/343vothisau.jpg';
+    }
+    if (idNum == 101 || lowerTitle.contains('bãi dâu')) {
+      return 'assets/images/19tranphu.jpg';
+    }
+    const fallbackList = [
+      'assets/images/sunset.jpg',
+      'assets/images/22012aphanchutrinh.jpg',
+      'assets/images/343vothisau.jpg',
+      'assets/images/19tranphu.jpg',
+      'assets/images/diamond.jpg',
+      'assets/images/casamar.jpg',
+      'assets/images/mocnhien.jpg',
+    ];
+    return fallbackList[fallbackIndex % fallbackList.length];
+  }
+
+  Widget _buildBentoDesktopCalendarContent() {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 460,
+          child: _buildBentoCalendarLeftColumn(),
+        ),
+        const SizedBox(width: 24),
+        Expanded(
+          child: _buildBentoCalendarRightColumn(),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBentoCalendarLeftColumn() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 1. Đồng bộ Google Sheets (dùng lại widget thật HostSheetSyncCard)
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(24),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x06000000),
+                blurRadius: 16,
+                offset: Offset(0, 4),
+              ),
+            ],
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: HostSheetSyncCard(
+            showInlineWarnings: false,
+            compactBentoMode: true,
+            onCalendarChanged: () {
+              _fetchListings();
+              if (_calendarListingId != null) {
+                _fetchCalendarDays();
+              }
+            },
+          ),
+        ),
+        const SizedBox(height: 14),
+        // 2. Bộ chọn 1 Villa nối liền (Accordion tối đa 3 căn, nhiều hơn có cuộn)
+        _buildBentoCalendarVillaAccordion(),
+      ],
+    );
+  }
+
+  Widget _buildBentoCalendarVillaAccordion() {
+    final listings = _unfilteredListings;
+    final selectedIdx = listings.indexWhere(
+      (l) => '${l['listingId'] ?? l['id'] ?? ''}' == _calendarListingId,
+    );
+    final activeIdx = selectedIdx >= 0 ? selectedIdx : 0;
+    final selectedListing = listings.isNotEmpty ? listings[activeIdx] : null;
+    final otherListings = <({Map<String, dynamic> item, int index})>[
+      for (var i = 0; i < listings.length; i++)
+        if (i != activeIdx) (item: listings[i], index: i),
+    ];
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x06000000),
+            blurRadius: 16,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Expanded(
+                child: Text(
+                  'Chỗ nghỉ đang chọn',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF111827),
+                  ),
+                ),
+              ),
+              if (otherListings.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                const Text(
+                  'Bấm để đổi căn',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF6B7280),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (selectedListing == null)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 20),
+              child: Center(
+                child: Text(
+                  'Chưa có chỗ nghỉ nào để quản lý lịch.',
+                  style: TextStyle(fontSize: 13, color: Color(0xFF6B7280)),
+                ),
+              ),
+            )
+          else
+            Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: const Color(0xFF111827),
+                  width: 1.5,
+                ),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Căn đang chọn (tăng nhẹ opacity nền để phân biệt)
+                  _buildBentoCalendarVillaRow(
+                    selectedListing,
+                    fallbackIndex: activeIdx,
+                    isSelectedHeader: true,
+                    hasOthers: otherListings.isNotEmpty,
+                    onTapRow: otherListings.isEmpty
+                        ? null
+                        : () => setState(() => _bentoCalendarDropdownOpen =
+                            !_bentoCalendarDropdownOpen),
+                  ),
+                  // Danh sách các villa còn lại nối liền bên dưới (tối đa 3 căn, >3 cuộn)
+                  if (_bentoCalendarDropdownOpen && otherListings.isNotEmpty) ...[
+                    const Divider(height: 1, color: Color(0xFFE5E7EB)),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 264),
+                      child: Scrollbar(
+                        controller: _bentoCalendarDropdownScrollCtrl,
+                        thumbVisibility: otherListings.length > 3,
+                        child: ListView.separated(
+                          controller: _bentoCalendarDropdownScrollCtrl,
+                          shrinkWrap: true,
+                          padding: EdgeInsets.zero,
+                          itemCount: otherListings.length,
+                          separatorBuilder: (_, __) =>
+                              const Divider(height: 1, color: Color(0xFFF3F4F6)),
+                          itemBuilder: (context, idx) {
+                            final entry = otherListings[idx];
+                            final id =
+                                '${entry.item['listingId'] ?? entry.item['id'] ?? ''}';
+                            return _buildBentoCalendarVillaRow(
+                              entry.item,
+                              fallbackIndex: entry.index,
+                              isSelectedHeader: false,
+                              hasOthers: false,
+                              onTapRow: () {
+                                setState(() {
+                                  _calendarListingId = id;
+                                  _bentoCalendarDropdownOpen = false;
+                                  _selectedCalendarDates.clear();
+                                });
+                                _fetchCalendarDays();
+                              },
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBentoCalendarVillaRow(
+    Map<String, dynamic> listing, {
+    required int fallbackIndex,
+    required bool isSelectedHeader,
+    required bool hasOthers,
+    VoidCallback? onTapRow,
+  }) {
+    final id = '${listing['listingId'] ?? listing['id'] ?? ''}';
+    final title = (listing['title'] ?? 'Chỗ nghỉ #$id').toString();
+    final statusEnum = HostListingStatus.fromListingMap(listing);
+    final bedrooms =
+        listing['bedroomCount'] ?? listing['bedrooms'] ?? listing['rooms'] ?? 2;
+    final beds = listing['bedCount'] ?? listing['beds'] ?? bedrooms;
+    final basePrice = listing['basePrice'] ?? listing['pricePerNight'] ?? 0;
+    final imageUrl = _resolveListingRealImage(listing, fallbackIndex);
+
+    return Material(
+      color: isSelectedHeader
+          ? Colors.black.withValues(alpha: 0.055)
+          : Colors.white,
+      child: InkWell(
+        key: Key(
+          isSelectedHeader
+              ? 'bento_calendar_selected_villa'
+              : 'bento_calendar_option_villa_$id',
+        ),
+        onTap: onTapRow,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              AppImage(
+                imageUrl: imageUrl,
+                width: isSelectedHeader ? 58 : 50,
+                height: isSelectedHeader ? 58 : 50,
+                fit: BoxFit.cover,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: isSelectedHeader ? 14 : 13,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF111827),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Mã #$id · ${statusEnum.labelVi}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: Color(0xFF6B7280),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(
+                            text: '$bedrooms phòng · $beds giường · ',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF374151),
+                            ),
+                          ),
+                          TextSpan(
+                            text: '${formatHostVnd(basePrice)}/đêm',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFFE11D48),
+                            ),
+                          ),
+                        ],
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (isSelectedHeader && hasOthers)
+                    Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: const Color(0xFFE5E7EB)),
+                      ),
+                      child: Icon(
+                        _bentoCalendarDropdownOpen
+                            ? LucideIcons.chevronUp
+                            : LucideIcons.chevronDown,
+                        size: 15,
+                        color: const Color(0xFF111827),
+                      ),
+                    )
+                  else if (!isSelectedHeader)
+                    _buildListingCalendarDotMatrix(listing),
+                  const SizedBox(height: 6),
+                  OutlinedButton(
+                    key: Key('bento_calendar_villa_detail_btn_$id'),
+                    onPressed: () => _switchSection(HostPortalSection.properties),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 26),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 3),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      backgroundColor: Colors.white,
+                      foregroundColor: const Color(0xFF111827),
+                      side: const BorderSide(color: Color(0xFFD1D5DB)),
+                      shape: const StadiumBorder(),
+                    ),
+                    child: const Text(
+                      'Xem chi tiết',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBentoCalendarRightColumn() {
+    final firstDayOfWeek =
+        DateTime(_calendarYear, _calendarMonth, 1).weekday; // 1: T2 -> 7: CN
+    final leadOffset = firstDayOfWeek - 1;
+    final vnNow = DateTime.now().toUtc().add(const Duration(hours: 7));
+    final todayStr =
+        '${vnNow.year}-${vnNow.month.toString().padLeft(2, '0')}-${vnNow.day.toString().padLeft(2, '0')}';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x06000000),
+            blurRadius: 16,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 1. Top Bar: Full "Tháng M YYYY" + Navigation (<, >, Hôm nay)
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Tháng $_calendarMonth $_calendarYear',
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF111827),
+                  letterSpacing: -0.3,
+                ),
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  OutlinedButton(
+                    onPressed: _prevMonth,
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(38, 36),
+                      padding: EdgeInsets.zero,
+                      side: const BorderSide(color: Color(0xFFE5E7EB)),
+                      shape: const StadiumBorder(),
+                    ),
+                    child: const Icon(LucideIcons.chevronLeft,
+                        size: 16, color: Color(0xFF111827)),
+                  ),
+                  const SizedBox(width: 6),
+                  OutlinedButton(
+                    onPressed: _nextMonth,
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(38, 36),
+                      padding: EdgeInsets.zero,
+                      side: const BorderSide(color: Color(0xFFE5E7EB)),
+                      shape: const StadiumBorder(),
+                    ),
+                    child: const Icon(LucideIcons.chevronRight,
+                        size: 16, color: Color(0xFF111827)),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    onPressed: _goToCurrentMonth,
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(76, 36),
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      side: const BorderSide(color: Color(0xFFE5E7EB)),
+                      foregroundColor: const Color(0xFF111827),
+                      shape: const StadiumBorder(),
+                    ),
+                    child: const Text(
+                      'Hôm nay',
+                      style: TextStyle(
+                          fontSize: 12.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          // 2. Quick Date Selectors Row
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  side: const BorderSide(color: Color(0xFFE5E7EB)),
+                  foregroundColor: const Color(0xFF111827),
+                  shape: const StadiumBorder(),
+                ),
+                onPressed: _selectWeekendDays,
+                icon: const Icon(LucideIcons.calendar, size: 13.5),
+                label: const Text('Cuối tuần (T7, CN)',
+                    style:
+                        TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+              ),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  side: const BorderSide(color: Color(0xFFE5E7EB)),
+                  foregroundColor: const Color(0xFF111827),
+                  shape: const StadiumBorder(),
+                ),
+                onPressed: _selectAvailableDays,
+                icon: const Icon(LucideIcons.calendarCheck, size: 13.5),
+                label: const Text('Ngày còn trống',
+                    style:
+                        TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+              ),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  side: const BorderSide(color: Color(0xFFE5E7EB)),
+                  foregroundColor: const Color(0xFF111827),
+                  shape: const StadiumBorder(),
+                ),
+                onPressed: _selectAllMonthDays,
+                icon: const Icon(LucideIcons.calendarRange, size: 13.5),
+                label: const Text('Cả tháng',
+                    style:
+                        TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+              ),
+              if (_selectedCalendarDates.isNotEmpty)
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    side: const BorderSide(color: Color(0xFFFECDD3)),
+                    foregroundColor: const Color(0xFFE11D48),
+                    shape: const StadiumBorder(),
+                  ),
+                  onPressed: _clearSelectedDays,
+                  icon: const Icon(LucideIcons.x, size: 13.5),
+                  label: Text(
+                    'Bỏ chọn (${_selectedCalendarDates.length})',
+                    style: const TextStyle(
+                        fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          // 3. Weekday Header: T2 -> CN
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Row(
+              children: [
+                for (final t in ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'])
+                  Expanded(
+                    child: Center(
+                      child: Text(
+                        t,
+                        style: TextStyle(
+                          fontWeight: t == 'T7' || t == 'CN'
+                              ? FontWeight.w700
+                              : FontWeight.w600,
+                          fontSize: 12,
+                          color: t == 'T7' || t == 'CN'
+                              ? const Color(0xFF111827)
+                              : const Color(0xFF6B7280),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const Divider(height: 1, color: Color(0xFFE5E7EB)),
+          const SizedBox(height: 8),
+          // 4. Mobile-style Circular Calendar Grid
+          if (_loadingCalendar)
+            const Padding(
+              padding: EdgeInsets.all(48),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_calendarDays.isEmpty)
+            _buildEmptyBox('Chưa có dữ liệu lịch lưu trú cho tháng đã chọn.')
+          else
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: leadOffset + _calendarDays.length,
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 7,
+                crossAxisSpacing: 6,
+                mainAxisSpacing: 6,
+                mainAxisExtent: 60,
+              ),
+              itemBuilder: (context, index) {
+                if (index < leadOffset) {
+                  return const SizedBox.shrink();
+                }
+                final day = _calendarDays[index - leadOffset];
+                final isToday = day.date == todayStr;
+                final isPast = day.isPast;
+                final isBooked = isHostCalendarDayLockedByBooking(
+                  isBookedFlag: day.isBooked,
+                  bookingStatus: day.bookingStatus,
+                );
+                final isEditable = day.isEditable() && !isBooked && !isPast;
+                final isSelected =
+                    isEditable && _selectedCalendarDates.contains(day.date);
+                final isBlocked = !day.isAvailable || day.isBlockedByHost;
+
+                Color borderColor = const Color(0xFFE2E8F0);
+                Color bgColor = Colors.white;
+                Color dayNumColor = const Color(0xFF111827);
+                Color priceColor = const Color(0xFF64748B);
+
+                if (isSelected) {
+                  borderColor = AppColors.primary;
+                  bgColor = AppColors.primary;
+                  dayNumColor = Colors.white;
+                  priceColor = Colors.white;
+                } else if (isBooked) {
+                  borderColor = isToday
+                      ? AppColors.primary
+                      : const Color(0xFFA7F3D0);
+                  bgColor = const Color(0xFFF8FAFC);
+                  dayNumColor = const Color(0xFF64748B);
+                  priceColor = const Color(0xFF94A3B8);
+                } else if (isToday) {
+                  borderColor = AppColors.primary;
+                  bgColor = const Color(0xFFFFF1F2);
+                  dayNumColor = AppColors.primary;
+                  priceColor = const Color(0xFFBE123C);
+                } else if (isPast) {
+                  borderColor = const Color(0xFFE2E8F0);
+                  bgColor = const Color(0xFFF1F5F9);
+                  dayNumColor = const Color(0xFF94A3B8);
+                  priceColor = const Color(0xFFCBD5E1);
+                } else if (isBlocked) {
+                  borderColor = const Color(0xFFFECDD3);
+                  bgColor = const Color(0xFFFFF1F2);
+                  dayNumColor = const Color(0xFFBE123C);
+                  priceColor = const Color(0xFFBE123C);
+                }
+
+                return Center(
+                  child: SizedBox(
+                    width: 58,
+                    height: 58,
+                    child: InkWell(
+                      key: Key('bento_calendar_day_${day.date}'),
+                      customBorder: const CircleBorder(),
+                      onTap: () {
+                        if (!isEditable) {
+                          setState(() {
+                            _calendarError = isBooked
+                                ? 'Ngày ${day.date} đã có khách đặt phòng, không thể chỉnh sửa.'
+                                : 'Ngày ${day.date} đã qua, không thể chỉnh sửa.';
+                          });
+                          return;
+                        }
+                        setState(() {
+                          _calendarError = null;
+                          if (isSelected) {
+                            _selectedCalendarDates.remove(day.date);
+                          } else {
+                            _selectedCalendarDates.add(day.date);
+                            _calendarPriceOverrideCtrl.text =
+                                '${day.effectivePrice.round()}';
+                          }
+                        });
+                      },
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: bgColor,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: borderColor,
+                            width: isSelected ? 1.8 : (isToday ? 1.6 : 1),
+                          ),
+                        ),
+                        padding: const EdgeInsets.all(4),
+                        alignment: Alignment.center,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                day.date
+                                    .split('-')
+                                    .last
+                                    .replaceFirst(RegExp(r'^0'), ''),
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  height: 1.1,
+                                  fontWeight: isToday || isSelected
+                                      ? FontWeight.w800
+                                      : FontWeight.w700,
+                                  color: dayNumColor,
+                                  decoration: (isPast && !isSelected)
+                                      ? TextDecoration.lineThrough
+                                      : null,
+                                  decorationColor: const Color(0xFF94A3B8),
+                                  decorationThickness: 1.5,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                formatCompactHostVnd(day.effectivePrice),
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  height: 1.1,
+                                  fontWeight: FontWeight.w600,
+                                  color: priceColor,
+                                ),
+                              ),
+                              if (isBooked)
+                                Container(
+                                  margin: const EdgeInsets.only(top: 2),
+                                  width: 5,
+                                  height: 5,
+                                  decoration: const BoxDecoration(
+                                    color: Color(0xFF047857),
+                                    shape: BoxShape.circle,
+                                  ),
+                                )
+                              else if (isBlocked && !isSelected)
+                                const Padding(
+                                  padding: EdgeInsets.only(top: 1),
+                                  child: Text(
+                                    'Khóa',
+                                    style: TextStyle(
+                                      fontSize: 8.5,
+                                      height: 1.05,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFFBE123C),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          const SizedBox(height: 10),
+          const Divider(height: 1, color: Color(0xFFE5E7EB)),
+          const SizedBox(height: 8),
+          // 5. Legend strip
+          Wrap(
+            spacing: 18,
+            runSpacing: 8,
+            children: [
+              _buildBentoCalendarLegendItem(
+                'Còn trống',
+                Colors.white,
+                const Color(0xFFCBD5E1),
+              ),
+              _buildBentoCalendarLegendItem(
+                'Đã đặt (chấm xanh)',
+                const Color(0xFFF8FAFC),
+                const Color(0xFFA7F3D0),
+              ),
+              _buildBentoCalendarLegendItem(
+                'Hôm nay',
+                const Color(0xFFFFF1F2),
+                AppColors.primary,
+              ),
+              _buildBentoCalendarLegendItem(
+                'Đã khóa',
+                const Color(0xFFFFF1F2),
+                const Color(0xFFFECDD3),
+              ),
+              _buildBentoCalendarLegendItem(
+                'Đang chọn',
+                AppColors.primary,
+                AppColors.primary,
+              ),
+            ],
+          ),
+          // 6. Action Panel when dates are selected
+          if (_selectedCalendarDates.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            _buildBentoCalendarActionPanel(),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBentoCalendarLegendItem(
+    String label,
+    Color fillColor,
+    Color borderColor,
+  ) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(
+            color: fillColor,
+            shape: BoxShape.circle,
+            border: Border.all(color: borderColor),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: Color(0xFF6B7280),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBentoCalendarActionPanel() {
+    final allAvailable = _areAllSelectedAvailable();
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF9FAFB),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE5E7EB)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: const Color(0xFFE5E7EB)),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _formatSelectedDateRangeLabel(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Color(0xFF6B7280),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          allAvailable ? '● Còn trống' : '● Đã khóa',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            color: allAvailable
+                                ? const Color(0xFF059669)
+                                : const Color(0xFFBE123C),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    onPressed: _savingCalendar
+                        ? null
+                        : () => _applyBulkCalendarUpdate(
+                              isAvailable: false,
+                              isBlockedByHost: true,
+                            ),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                      side: const BorderSide(color: Color(0xFFE5E7EB)),
+                      foregroundColor: const Color(0xFF111827),
+                      shape: const StadiumBorder(),
+                    ),
+                    child: const Text('✕ Khóa ngày',
+                        style: TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w700)),
+                  ),
+                  const SizedBox(width: 6),
+                  ElevatedButton(
+                    onPressed: _savingCalendar
+                        ? null
+                        : () => _applyBulkCalendarUpdate(
+                              isAvailable: true,
+                              isBlockedByHost: false,
+                            ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF111827),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                      shape: const StadiumBorder(),
+                    ),
+                    child: const Text('✓ Mở trống',
+                        style: TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w700)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: const Color(0xFFE5E7EB)),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text(
+                          'Giá tùy chỉnh / đêm (VND)',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF6B7280),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        TextField(
+                          controller: _calendarPriceOverrideCtrl,
+                          keyboardType: TextInputType.number,
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF111827),
+                          ),
+                          decoration: const InputDecoration(
+                            hintText: 'Nhập giá (VND)',
+                            hintStyle: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF9CA3AF),
+                            ),
+                            filled: false,
+                            isDense: true,
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            disabledBorder: InputBorder.none,
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  ElevatedButton(
+                    onPressed: _savingCalendar
+                        ? null
+                        : () => _applyBulkCalendarUpdate(
+                              isAvailable: allAvailable,
+                              isBlockedByHost: !allAvailable,
+                            ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFFE11D48),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 10),
+                      shape: const StadiumBorder(),
+                    ),
+                    child: const Text('Áp dụng giá',
+                        style: TextStyle(
+                            fontSize: 12.5, fontWeight: FontWeight.w700)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _shiftBentoReportPeriod(int delta) {
+    setState(() {
+      switch (_reportMode) {
+        case 'week':
+          _reportSelectedWeekDate =
+              _reportSelectedWeekDate.add(Duration(days: 7 * delta));
+          _reportSelectedYear = _reportSelectedWeekDate.year;
+          _reportSelectedMonth = _reportSelectedWeekDate.month;
+          break;
+        case 'quarter':
+          var q = _reportSelectedQuarter + delta;
+          var y = _reportSelectedYear;
+          while (q < 1) {
+            q += 4;
+            y--;
+          }
+          while (q > 4) {
+            q -= 4;
+            y++;
+          }
+          _reportSelectedQuarter = q;
+          _reportSelectedYear = y;
+          break;
+        case 'year':
+          _reportSelectedYear += delta;
+          break;
+        case 'month':
+        default:
+          var m = _reportSelectedMonth + delta;
+          var y = _reportSelectedYear;
+          while (m < 1) {
+            m += 12;
+            y--;
+          }
+          while (m > 12) {
+            m -= 12;
+            y++;
+          }
+          _reportSelectedMonth = m;
+          _reportSelectedYear = y;
+          break;
+      }
+    });
+    _fetchRevenueReport();
+  }
+
+  String _formatBentoReportPeriodLabel() {
+    switch (_reportMode) {
+      case 'week':
+        final weekStart = _reportSelectedWeekDate
+            .subtract(Duration(days: _reportSelectedWeekDate.weekday - 1));
+        final weekEnd = weekStart.add(const Duration(days: 6));
+        return 'Tuần ${DateFormat('dd/MM').format(weekStart)} – ${DateFormat('dd/MM/yyyy').format(weekEnd)}';
+      case 'quarter':
+        return 'Quý $_reportSelectedQuarter, $_reportSelectedYear';
+      case 'year':
+        return 'Năm $_reportSelectedYear';
+      case 'month':
+      default:
+        return 'Tháng $_reportSelectedMonth, $_reportSelectedYear';
+    }
+  }
+
+  Widget _buildBentoDesktopReportsContent() {
+    final analytics = _computeBentoReportAnalytics();
+    const modes = <({String key, String label, String range, String group})>[
+      (key: 'week', label: 'Theo tuần', range: '30d', group: 'day'),
+      (key: 'month', label: 'Theo tháng', range: '30d', group: 'day'),
+      (key: 'quarter', label: 'Theo quý', range: '90d', group: 'month'),
+      (key: 'year', label: 'Theo năm', range: 'year', group: 'month'),
+    ];
+    final periodLabel = _formatBentoReportPeriodLabel();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Period Filter Bar (Tuần / Tháng / Quý / Năm) + Period Navigator (< Tháng 11, 2026 >)
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(99),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x06000000),
+                    blurRadius: 12,
+                    offset: Offset(0, 2),
+                  ),
+                ],
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final m in modes)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 2),
+                      child: Material(
+                        color: _reportMode == m.key
+                            ? const Color(0xFF111827)
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(99),
+                        child: InkWell(
+                          key: Key('bento_report_mode_${m.key}'),
+                          borderRadius: BorderRadius.circular(99),
+                          onTap: () {
+                            if (_reportMode == m.key) return;
+                            setState(() {
+                              _reportMode = m.key;
+                              _reportRange = m.range;
+                              _reportGroup = m.group;
+                            });
+                            _fetchRevenueReport();
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 8,
+                            ),
+                            child: Text(
+                              m.label,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: _reportMode == m.key
+                                    ? FontWeight.w700
+                                    : FontWeight.w600,
+                                color: _reportMode == m.key
+                                    ? Colors.white
+                                    : const Color(0xFF4B5563),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Row(
+              children: [
+                if (_loadingReport) ...[
+                  const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  const SizedBox(width: 12),
+                ],
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(99),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x06000000),
+                        blurRadius: 12,
+                        offset: Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        key: const Key('bento_report_prev_period_btn'),
+                        tooltip: 'Kỳ trước',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: _canShiftBentoReportPeriod(-1)
+                            ? () => _shiftBentoReportPeriod(-1)
+                            : null,
+                        icon: const Icon(LucideIcons.chevronLeft, size: 16),
+                      ),
+                      InkWell(
+                        key: const Key('bento_report_pick_period_btn'),
+                        borderRadius: BorderRadius.circular(99),
+                        onTap: _showReportPeriodPickerSheet,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 6),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(LucideIcons.calendar,
+                                  size: 14, color: Color(0xFF4B5563)),
+                              const SizedBox(width: 6),
+                              Text(
+                                periodLabel,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF111827),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        key: const Key('bento_report_next_period_btn'),
+                        tooltip: 'Kỳ sau',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: _canShiftBentoReportPeriod(1)
+                            ? () => _shiftBentoReportPeriod(1)
+                            : null,
+                        icon: const Icon(LucideIcons.chevronRight, size: 16),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        // 4 KPI Cards
+        Row(
+          children: [
+            for (var i = 0; i < analytics.kpis.length; i++) ...[
+              if (i > 0) const SizedBox(width: 16),
+              Expanded(
+                child: _buildBentoStatCard(
+                  title: analytics.kpis[i].label,
+                  value: analytics.kpis[i].value,
+                  subtitle: analytics.kpis[i].note,
+                  subtitleColor: const Color(0xFF059669),
+                  subtitleBg: const Color(0xFFECFDF5),
+                ),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 20),
+        // 2-column Analytics
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              flex: 2,
+              child: Container(
+                padding: const EdgeInsets.all(24),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(24),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x06000000),
+                      blurRadius: 16,
+                      offset: Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                            _reportMode == 'week'
+                                ? 'Biểu đồ doanh thu theo ngày trong tuần'
+                                : _reportMode == 'quarter'
+                                    ? 'Biểu đồ doanh thu theo tháng trong quý'
+                                    : _reportMode == 'year'
+                                        ? 'Biểu đồ doanh thu 12 tháng'
+                                        : 'Biểu đồ doanh thu theo tuần trong tháng',
+                            style: const TextStyle(
+                                fontSize: 16, fontWeight: FontWeight.w700)),
+                        Text(periodLabel,
+                            style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF6B7280))),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
+                    _buildBentoRevenueBarChartCard(),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 20),
+            Expanded(
+              child: Container(
+                padding: const EdgeInsets.all(24),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(24),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x06000000),
+                      blurRadius: 16,
+                      offset: Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Top doanh thu biệt thự',
+                        style: TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 18),
+                    if (analytics.topVillas.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 12),
+                        child: Text(
+                          'Chưa có dữ liệu doanh thu theo biệt thự.',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: Color(0xFF6B7280),
+                          ),
+                        ),
+                      )
+                    else
+                      for (var i = 0; i < analytics.topVillas.length; i++) ...[
+                        if (i > 0) const SizedBox(height: 14),
+                        _buildReportListingItem(
+                          analytics.topVillas[i].name,
+                          analytics.topVillas[i].revenueText,
+                          analytics.topVillas[i].progress,
+                        ),
+                      ],
+                    const SizedBox(height: 24),
+                    ElevatedButton.icon(
+                      key: const Key('reports_export_pdf_excel_button'),
+                      onPressed: _showDesktopReportExportDialog,
+                      icon: const Icon(LucideIcons.download, size: 16),
+                      label: const Text('Xuất báo cáo PDF / Excel'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF111827),
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size(double.infinity, 44),
+                        shape: const StadiumBorder(),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildReportListingItem(String title, String amount, double progress) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(title,
+                style: const TextStyle(
+                    fontSize: 13, fontWeight: FontWeight.w700)),
+            Text(amount,
+                style: const TextStyle(
+                    fontSize: 13, fontWeight: FontWeight.w800)),
+          ],
+        ),
+        const SizedBox(height: 6),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(99),
+          child: LinearProgressIndicator(
+            value: progress,
+            backgroundColor: const Color(0xFFF3F4F6),
+            valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF111827)),
+            minHeight: 6,
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _resolveDemoOrRealGuestAvatarUrl(
+    String name, {
+    String? explicitAvatarUrl,
+  }) {
+    final direct = explicitAvatarUrl?.trim() ?? '';
+    if (direct.isNotEmpty) return direct;
+
+    final normalized = name.trim().toLowerCase();
+    for (final c in _conversations) {
+      final pName = _resolveHostConversationParticipantName(c).toLowerCase();
+      if (pName == normalized) {
+        final other = c['otherParticipant'] is Map
+            ? Map<String, dynamic>.from(c['otherParticipant'] as Map)
+            : null;
+        final guest = c['guest'] is Map
+            ? Map<String, dynamic>.from(c['guest'] as Map)
+            : null;
+        final convAvatar = (other?['avatarUrl'] ??
+                other?['avatar'] ??
+                c['guestAvatarUrl'] ??
+                c['avatarUrl'] ??
+                guest?['avatarUrl'] ??
+                guest?['avatar'] ??
+                '')
+            .toString()
+            .trim();
+        if (convAvatar.isNotEmpty) return convAvatar;
+      }
+    }
+
+    for (final b in _bookings) {
+      final bName = (b['guestName'] ?? b['customerName'] ?? '')
+          .toString()
+          .trim()
+          .toLowerCase();
+      if (bName == normalized) {
+        final bAvatar =
+            (b['guestAvatarUrl'] ?? b['avatarUrl'] ?? '').toString().trim();
+        if (bAvatar.isNotEmpty) return bAvatar;
+      }
+    }
+
+    if (normalized.contains('hoàng long')) {
+      return 'https://i.pravatar.cc/150?img=11';
+    }
+    if (normalized.contains('kim an') || normalized.contains('dangkiman')) {
+      return 'https://i.pravatar.cc/150?img=32';
+    }
+    if (normalized.contains('thu hà')) {
+      return 'https://i.pravatar.cc/150?img=47';
+    }
+    final imgId = (normalized.hashCode.abs() % 65) + 1;
+    return 'https://i.pravatar.cc/150?img=$imgId';
+  }
+
+  Widget _buildBentoCircleAvatar({
+    required String name,
+    String? avatarUrl,
+    double size = 36,
+    String? initials,
+  }) {
+    final fallbackText = (initials != null && initials.trim().isNotEmpty)
+        ? initials.trim().toUpperCase()
+        : (name.trim().isNotEmpty
+            ? name.trim().substring(0, 1).toUpperCase()
+            : 'K');
+    final fallback = Container(
+      width: size,
+      height: size,
+      decoration: const BoxDecoration(
+        color: Color(0xFF111827),
+        shape: BoxShape.circle,
+      ),
+      child: Center(
+        child: Text(
+          fallbackText,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    );
+
+    final resolvedUrl = _resolveDemoOrRealGuestAvatarUrl(
+      name,
+      explicitAvatarUrl: avatarUrl,
+    );
+    return ClipOval(
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: AppImage(
+          url: resolvedUrl,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          errorWidget: fallback,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBentoDesktopReviewsContent() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Rating hero card
+        Container(
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(24),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x06000000),
+                blurRadius: 16,
+                offset: Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              const SizedBox(
+                width: 220,
+                child: Column(
+                  children: [
+                    Text('ĐÁNH GIÁ TỔNG THỂ',
+                        style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF6B7280))),
+                    SizedBox(height: 6),
+                    Text('4.95',
+                        style: TextStyle(
+                            fontSize: 48,
+                            fontWeight: FontWeight.w900,
+                            color: Color(0xFF111827))),
+                    Text('★★★★★',
+                        style: TextStyle(
+                            fontSize: 18, color: Color(0xFFF59E0B))),
+                    SizedBox(height: 4),
+                    Text('Dựa trên 48 lượt đánh giá',
+                        style: TextStyle(
+                            fontSize: 11.5, color: Color(0xFF6B7280))),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 32),
+              Expanded(
+                child: Column(
+                  children: [
+                    _buildRatingCriterionBar('Mức độ sạch sẽ', 0.99, '4.98 / 5.0'),
+                    const SizedBox(height: 10),
+                    _buildRatingCriterionBar('Dịch vụ & Giao tiếp', 0.98, '4.96 / 5.0'),
+                    const SizedBox(height: 10),
+                    _buildRatingCriterionBar('Độ chính xác mô tả', 0.99, '4.97 / 5.0'),
+                    const SizedBox(height: 10),
+                    _buildRatingCriterionBar('Vị trí cảnh quan', 0.96, '4.92 / 5.0'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 20),
+        // Sample review card
+        Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(24),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x06000000),
+                blurRadius: 16,
+                offset: Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    children: [
+                      _buildBentoCircleAvatar(
+                        name: 'Lê Hoàng Long',
+                        size: 38,
+                        initials: 'HL',
+                      ),
+                      const SizedBox(width: 12),
+                      const Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Lê Hoàng Long',
+                              style: TextStyle(
+                                  fontSize: 14, fontWeight: FontWeight.w700)),
+                          Text(
+                              'Lưu trú tại Palm Riverside Villa • Tháng 11, 2026',
+                              style: TextStyle(
+                                  fontSize: 11.5, color: Color(0xFF6B7280))),
+                        ],
+                      ),
+                    ],
+                  ),
+                  const Text('★★★★★ 5.0',
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFFF59E0B))),
+                ],
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                '"Biệt thự thực sự đẳng cấp! Hồ bơi nước ấm rất sạch, view sông Hồ Tràm hoàng hôn tuyệt đẹp. Gia đình mình 8 người ở rất thoải mái. Chị chủ nhà hỗ trợ check-in sớm rất nhiệt tình. Chắc chắn sẽ quay lại!"',
+                style: TextStyle(
+                    fontSize: 13.5, color: Color(0xFF374151), height: 1.5),
+              ),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF9FAFB),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Phản hồi từ chủ nhà The Palm Villa:',
+                        style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF111827))),
+                    SizedBox(height: 2),
+                    Text(
+                        '"Cảm ơn anh Long và gia đình rất nhiều ạ! Rất hân hạnh được đón tiếp gia đình mình trong các kỳ nghỉ tiếp theo!"',
+                        style: TextStyle(
+                            fontSize: 12, color: Color(0xFF6B7280))),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRatingCriterionBar(String title, double value, String score) {
+    return Row(
+      children: [
+        SizedBox(
+          width: 150,
+          child: Text(title,
+              style:
+                  const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+        ),
+        Expanded(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(99),
+            child: LinearProgressIndicator(
+              value: value,
+              minHeight: 6,
+              backgroundColor: const Color(0xFFF3F4F6),
+              valueColor:
+                  const AlwaysStoppedAnimation<Color>(Color(0xFF111827)),
+            ),
+          ),
+        ),
+        const SizedBox(width: 14),
+        Text(score,
+            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+      ],
+    );
+  }
+
+  Widget _buildBentoDesktopGuestsContent() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 3 Metric cards
+        Row(
+          children: [
+            Expanded(
+              child: _buildBentoStatCard(
+                title: 'Tổng khách hàng lưu trú',
+                value: '64 khách',
+                subtitle: 'Đã định danh hồ sơ',
+                subtitleColor: const Color(0xFF059669),
+                subtitleBg: const Color(0xFFECFDF5),
+              ),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: _buildBentoStatCard(
+                title: 'Khách hàng thân thiết VIP',
+                value: '18 khách',
+                subtitle: 'Quay lại từ 2 lần trở lên',
+                subtitleColor: const Color(0xFF059669),
+                subtitleBg: const Color(0xFFECFDF5),
+              ),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: _buildBentoStatCard(
+                title: 'Khách đang lưu trú',
+                value: '8 khách',
+                subtitle: 'Tại Palm Riverside Villa',
+                subtitleColor: const Color(0xFF059669),
+                subtitleBg: const Color(0xFFECFDF5),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 20),
+        // Guests CRM Table Card
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(24),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x06000000),
+                blurRadius: 16,
+                offset: Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Column(
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFF9FAFB),
+                  borderRadius:
+                      BorderRadius.vertical(top: Radius.circular(24)),
+                  border: Border(bottom: BorderSide(color: Color(0xFFE5E7EB))),
+                ),
+                child: const Row(
+                  children: [
+                    Expanded(
+                        flex: 2,
+                        child: Text('KHÁCH HÀNG',
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF6B7280)))),
+                    Expanded(
+                        child: Text('LIÊN HỆ',
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF6B7280)))),
+                    SizedBox(
+                        width: 100,
+                        child: Text('SỐ LẦN Ở',
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF6B7280)))),
+                    SizedBox(
+                        width: 140,
+                        child: Text('TỔNG CHI TIÊU',
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF6B7280)))),
+                    SizedBox(
+                        width: 130,
+                        child: Text('PHÂN LOẠI',
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF6B7280)))),
+                    SizedBox(
+                        width: 110,
+                        child: Text('THAO TÁC',
+                            textAlign: TextAlign.right,
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF6B7280)))),
+                  ],
+                ),
+              ),
+              _buildGuestRow('Lê Hoàng Long', '0912 ••• 888', '3 lần',
+                  '22.800.000 ₫', '★ VIP Diamond', isVip: true),
+              const Divider(height: 1, color: Color(0xFFF3F4F6)),
+              _buildGuestRow('Đặng Kim An', '0988 ••• 321', '1 lần',
+                  '2.500.000 ₫', 'Khách mới', isVip: false),
+              const Divider(height: 1, color: Color(0xFFF3F4F6)),
+              _buildGuestRow('Nguyễn Thu Hà', '0903 ••• 999', '2 lần',
+                  '15.200.000 ₫', '★ VIP Gold', isVip: true),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildGuestRow(
+      String name, String phone, String count, String total, String tag,
+      {required bool isVip}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 2,
+            child: Row(
+              children: [
+                _buildBentoCircleAvatar(
+                  name: name,
+                  size: 34,
+                ),
+                const SizedBox(width: 10),
+                Text(name,
+                    style: const TextStyle(
+                        fontSize: 13.5, fontWeight: FontWeight.w700)),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Text(phone,
+                style:
+                    const TextStyle(fontSize: 13, color: Color(0xFF6B7280))),
+          ),
+          SizedBox(
+            width: 100,
+            child: Text(count,
+                style: const TextStyle(
+                    fontSize: 13, fontWeight: FontWeight.w700)),
+          ),
+          SizedBox(
+            width: 140,
+            child: Text(total,
+                style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF059669))),
+          ),
+          SizedBox(
+            width: 130,
+            child: Text(
+              tag,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: isVip
+                    ? const Color(0xFF059669)
+                    : const Color(0xFF4B5563),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 110,
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: Material(
+                color: const Color(0xFF111827),
+                borderRadius: BorderRadius.circular(99),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(99),
+                  onTap: () {
+                    _switchSection(HostPortalSection.messages);
+                  },
+                  child: const Padding(
+                    padding:
+                        EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                    child: Text('Nhắn tin',
+                        style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _bentoChatInitials(String name) {
+    final parts =
+        name.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    if (parts.isEmpty) return 'K';
+    if (parts.length == 1) return parts.first[0].toUpperCase();
+    return '${parts[parts.length - 2][0]}${parts.last[0]}'.toUpperCase();
+  }
+
+  void _openBentoChatBookingDetail({
+    required bool useReal,
+    required Map<String, dynamic> activeConv,
+    required String activeName,
+  }) {
+    final convBookingId =
+        '${activeConv['bookingId'] ?? activeConv['booking_id'] ?? ''}'.trim();
+    Map<String, dynamic>? matchedBooking;
+    for (final b in _bookings) {
+      final bId = '${b['bookingId'] ?? b['id'] ?? ''}'.trim();
+      final bGuest =
+          (b['guestName'] ?? b['userName'] ?? '').toString().trim().toLowerCase();
+      if (convBookingId.isNotEmpty && bId == convBookingId) {
+        matchedBooking = b;
+        break;
+      }
+      if (bGuest.isNotEmpty && bGuest == activeName.trim().toLowerCase()) {
+        matchedBooking ??= b;
+      }
+    }
+
+    if (matchedBooking != null) {
+      final idStr =
+          '#${matchedBooking['bookingCode'] ?? matchedBooking['bookingId'] ?? matchedBooking['id'] ?? 'PLM'}';
+      _showBentoBookingDetailDialog(matchedBooking, idStr: idStr);
+      return;
+    }
+
+    if (!useReal) {
+      final bookingCode = (activeConv['bookingCode'] ?? '#PLM-089').toString();
+      _showBentoBookingDetailDialog(
+        {
+          'guestName': activeName,
+          'listingTitle': activeConv['listingTitle'] ?? 'Palm Riverside Villa cao cấp',
+          'checkInDate': activeConv['checkInDate'] ?? '2026-11-27',
+          'checkOutDate': activeConv['checkOutDate'] ?? '2026-11-29',
+          'guestCount': activeConv['guestCount'] ?? 8,
+          'totalPrice': activeConv['totalPrice'] ?? 12500000,
+          'status': activeConv['status'] ?? 'confirmed',
+        },
+        idStr: bookingCode,
+      );
+      return;
+    }
+
+    _switchSection(HostPortalSection.bookings);
+  }
+
+  Future<void> _submitBentoDesktopMessage({
+    required bool useReal,
+    required String activeConvId,
+  }) async {
+    final text = _messageInputCtrl.text.trim();
+    if (text.isEmpty || _sendingMessage) return;
+
+    if (useReal) {
+      if (_selectedConversationId != activeConvId) {
+        setState(() => _selectedConversationId = activeConvId);
+      }
+      await _sendHostMessage();
+      return;
+    }
+
+    final now = DateTime.now();
+    final timeStr =
+        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    setState(() {
+      final list = _bentoDemoMessages.putIfAbsent(activeConvId, () => []);
+      list.add({'isMe': true, 'text': text});
+      for (final c in _bentoDemoConversations) {
+        if (c['id'] == activeConvId) {
+          c['snippet'] = text;
+          c['time'] = timeStr;
+          c['unread'] = 0;
+          break;
+        }
+      }
+      _messageInputCtrl.clear();
+    });
+    if (mounted) _messageInputFocusNode.requestFocus();
+    _scrollChatToBottom();
+  }
+
+  Widget _buildBentoDesktopMessagesContent({bool expandToFill = false}) {
+    final useReal = _conversations.isNotEmpty;
+    final activeConvId = useReal
+        ? (_selectedConversationId != null &&
+                _conversations.any(
+                  (c) =>
+                      '${c['conversationId'] ?? c['id']}' ==
+                      _selectedConversationId,
+                )
+            ? _selectedConversationId!
+            : '${_conversations.first['conversationId'] ?? _conversations.first['id']}')
+        : _bentoDemoSelectedConvId;
+
+    final activeConv = useReal
+        ? _conversations.firstWhere(
+            (c) => '${c['conversationId'] ?? c['id']}' == activeConvId,
+            orElse: () => _conversations.first,
+          )
+        : _bentoDemoConversations.firstWhere(
+            (c) => c['id'] == activeConvId,
+            orElse: () => _bentoDemoConversations.first,
+          );
+
+    final activeName = useReal
+        ? _resolveHostConversationParticipantName(activeConv)
+        : (activeConv['name'] ?? 'Khách hàng').toString();
+    final activeInitials = useReal
+        ? _bentoChatInitials(activeName)
+        : (activeConv['initials'] ?? _bentoChatInitials(activeName)).toString();
+    final activeListingTitle = (activeConv['listingTitle'] ??
+            (activeConv['listing'] is Map
+                ? (activeConv['listing'] as Map)['title']
+                : null) ??
+            '')
+        .toString()
+        .trim();
+    final activeBookingCode =
+        (activeConv['bookingCode'] ?? activeConv['bookingId'] ?? '')
+            .toString()
+            .trim();
+    final activeSubtitle = useReal
+        ? [
+            if (activeBookingCode.isNotEmpty)
+              activeBookingCode.startsWith('#')
+                  ? 'Đơn $activeBookingCode'
+                  : 'Đơn #$activeBookingCode',
+            if (activeListingTitle.isNotEmpty) activeListingTitle,
+          ].join(' • ')
+        : 'Đơn ${activeConv['bookingCode']} • ${activeConv['listingTitle']}';
+    final activeAvatarUrl = useReal
+        ? _resolveHostConversationParticipantAvatar(activeConv)
+        : (activeConv['avatarUrl'] as String?);
+
+    String? currentUserId;
+    try {
+      currentUserId =
+          ref.watch(authNotifierProvider).valueOrNull?.id.toString();
+    } catch (_) {}
+
+    final messages = useReal
+        ? _conversationMessages
+        : (_bentoDemoMessages[activeConvId] ?? const <Map<String, dynamic>>[]);
+
+    return Container(
+      key: const Key('bento_messages_card'),
+      height: expandToFill ? null : 600,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x06000000),
+            blurRadius: 16,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          // Left conversation list
+          SizedBox(
+            width: 360,
+            child: Column(
+              children: [
+                const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('Hội thoại',
+                          style: TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.w700)),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: ListView.builder(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    itemCount: useReal
+                        ? _conversations.length
+                        : _bentoDemoConversations.length,
+                    itemBuilder: (context, index) {
+                      if (useReal) {
+                        final c = _conversations[index];
+                        final convId = '${c['conversationId'] ?? c['id']}';
+                        final name = _resolveHostConversationParticipantName(c);
+                        final rawLastMsg = (c['lastMessage'] is Map
+                                ? (c['lastMessage']['content'] ??
+                                    c['lastMessage']['body'] ??
+                                    c['lastMessage']['message'])
+                                : c['lastMessage']) ??
+                            c['lastMessageContent'];
+                        final snippet = localizeChatPreview(
+                          rawLastMsg?.toString(),
+                          localeCode: ref.watch(localeProvider),
+                        );
+                        final rawDate = c['lastMessageAt'] ??
+                            c['updatedAt'] ??
+                            (c['lastMessage'] is Map
+                                ? c['lastMessage']['createdAt']
+                                : null);
+                        final time = _formatHostConversationTimestamp(rawDate);
+                        final unread =
+                            (c['unreadCount'] as num?)?.toInt() ?? 0;
+                        final avatarUrl =
+                            _resolveHostConversationParticipantAvatar(c);
+
+                        return _buildChatConversationItem(
+                          key: Key('bento_conv_item_$convId'),
+                          name: name,
+                          avatarUrl: avatarUrl,
+                          time: time,
+                          snippet: snippet,
+                          isActive: convId == activeConvId,
+                          unread: unread,
+                          onTap: () {
+                            setState(() {
+                              c['unreadCount'] = 0;
+                              _conversationsError = null;
+                              _selectedConversationId = convId;
+                            });
+                            _markHostConversationRead(convId);
+                            _fetchMessagesForConversation(convId);
+                          },
+                        );
+                      }
+
+                      final c = _bentoDemoConversations[index];
+                      final demoId = c['id'] as String;
+                      return _buildChatConversationItem(
+                        key: Key('bento_conv_item_$demoId'),
+                        name: c['name'] as String,
+                        avatarUrl: c['avatarUrl'] as String?,
+                        time: c['time'] as String,
+                        snippet: c['snippet'] as String,
+                        isActive: demoId == activeConvId,
+                        unread: (c['unread'] as num?)?.toInt() ?? 0,
+                        onTap: () {
+                          setState(() {
+                            _bentoDemoSelectedConvId = demoId;
+                            c['unread'] = 0;
+                          });
+                          _scrollChatToBottom();
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const VerticalDivider(width: 1, color: Color(0xFFE5E7EB)),
+          // Right active chat stream
+          Expanded(
+            child: Column(
+              children: [
+                // Chat header
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 24, vertical: 14),
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFFAFAFA),
+                    borderRadius: BorderRadius.only(
+                        topRight: Radius.circular(24)),
+                    border: Border(
+                        bottom: BorderSide(color: Color(0xFFE5E7EB))),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Row(
+                          children: [
+                            _buildBentoCircleAvatar(
+                              name: activeName,
+                              avatarUrl: activeAvatarUrl,
+                              size: 38,
+                              initials: activeInitials,
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(activeName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                          fontSize: 14.5,
+                                          fontWeight: FontWeight.w700)),
+                                  if (activeSubtitle.isNotEmpty)
+                                    Text(
+                                      activeSubtitle,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                          fontSize: 11.5,
+                                          color: Color(0xFF6B7280)),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      ElevatedButton(
+                        key: const Key('bento_chat_view_order_btn'),
+                        onPressed: () => _openBentoChatBookingDetail(
+                          useReal: useReal,
+                          activeConv: activeConv,
+                          activeName: activeName,
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF111827),
+                          foregroundColor: Colors.white,
+                          shape: const StadiumBorder(),
+                        ),
+                        child: const Text('Xem đơn'),
+                      ),
+                    ],
+                  ),
+                ),
+                // Messages
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.all(24),
+                    color: const Color(0xFFF9FAFB),
+                    child: messages.isEmpty
+                        ? const Center(
+                            child: Text(
+                              'Chưa có tin nhắn nào trong hội thoại này.',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                color: Color(0xFF6B7280),
+                              ),
+                            ),
+                          )
+                        : ListView.separated(
+                            controller: _chatScrollCtrl,
+                            itemCount: messages.length,
+                            separatorBuilder: (_, __) =>
+                                const SizedBox(height: 12),
+                            itemBuilder: (context, index) {
+                              final msg = messages[index];
+                              final bool isMe;
+                              if (useReal) {
+                                final senderId = msg['senderId']?.toString();
+                                final senderRole = (msg['senderRole'] ?? '')
+                                    .toString()
+                                    .toLowerCase();
+                                isMe = msg['isMe'] == true ||
+                                    (currentUserId != null &&
+                                        senderId == currentUserId) ||
+                                    senderRole == 'host';
+                              } else {
+                                isMe = msg['isMe'] == true;
+                              }
+                              final text = (msg['text'] ??
+                                      msg['content'] ??
+                                      msg['body'] ??
+                                      msg['message'] ??
+                                      '')
+                                  .toString();
+
+                              final rawAttachments =
+                                  msg['attachments'] ?? msg['attachmentUrls'];
+                              var attachments = rawAttachments is List
+                                  ? rawAttachments
+                                      .map((a) {
+                                        if (a is Map) {
+                                          return (a['url'] ??
+                                                  a['imageUrl'] ??
+                                                  '')
+                                              .toString();
+                                        }
+                                        return a?.toString() ?? '';
+                                      })
+                                      .where((s) => s.isNotEmpty)
+                                      .toList()
+                                  : <String>[];
+
+                              if (attachments.isEmpty) {
+                                if (text.trim() == '[image]' ||
+                                    text.contains('📷 [Ảnh chụp trực tiếp') ||
+                                    text.contains('🖼️ [Đã gửi 1 hình ảnh') ||
+                                    text.contains(
+                                        '[Ảnh chụp trực tiếp từ villa]')) {
+                                  attachments = [
+                                    'assets/images/343vothisau.jpg'
+                                  ];
+                                } else if (text.contains('🎤 Tin nhắn thoại')) {
+                                  attachments = [
+                                    'https://pub-67a3f362466e495d9c2f371ca84b6d03.r2.dev/chat/sample_voice.wav'
+                                  ];
+                                }
+                              }
+
+                              final displayCaption = _getDisplayCaption(text);
+                              final hasAttachments = attachments.isNotEmpty;
+                              final isImageOnly = hasAttachments &&
+                                  displayCaption == null &&
+                                  attachments
+                                      .every((u) => !_isChatAudioUrl(u));
+                              final isAudioOnly = hasAttachments &&
+                                  displayCaption == null &&
+                                  attachments.length == 1 &&
+                                  _isChatAudioUrl(attachments.first);
+
+                              final bubbleRadius = BorderRadius.only(
+                                topLeft: const Radius.circular(18),
+                                topRight: const Radius.circular(18),
+                                bottomLeft: Radius.circular(isMe ? 18 : 4),
+                                bottomRight: Radius.circular(isMe ? 4 : 18),
+                              );
+
+                              return Align(
+                                alignment: isMe
+                                    ? Alignment.centerRight
+                                    : Alignment.centerLeft,
+                                child: Container(
+                                  constraints:
+                                      const BoxConstraints(maxWidth: 450),
+                                  padding: (isImageOnly || isAudioOnly)
+                                      ? EdgeInsets.zero
+                                      : const EdgeInsets.symmetric(
+                                          horizontal: 18, vertical: 12),
+                                  decoration: BoxDecoration(
+                                    color: (isImageOnly || isAudioOnly)
+                                        ? Colors.transparent
+                                        : (isMe
+                                            ? AppColors.primary
+                                            : Colors.white),
+                                    borderRadius: bubbleRadius,
+                                    border: (isMe ||
+                                            isImageOnly ||
+                                            isAudioOnly)
+                                        ? null
+                                        : Border.all(
+                                            color: const Color(0xFFE5E7EB)),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: isMe
+                                        ? CrossAxisAlignment.end
+                                        : CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (hasAttachments)
+                                        for (final attUrl in attachments)
+                                          Padding(
+                                            padding: EdgeInsets.only(
+                                              bottom: isImageOnly
+                                                  ? 0
+                                                  : (displayCaption != null
+                                                      ? 6
+                                                      : 0),
+                                            ),
+                                            child: _isChatAudioUrl(attUrl)
+                                                ? _buildHostAudioBubble(
+                                                    attUrl,
+                                                    isMe: isMe,
+                                                  )
+                                                : ChatImageBubble(
+                                                    imageUrl: attUrl,
+                                                    borderRadius: bubbleRadius,
+                                                    maxWidth: 320,
+                                                    onTap: () =>
+                                                        _openFullScreenImage(
+                                                      context,
+                                                      attUrl,
+                                                    ),
+                                                  ),
+                                          ),
+                                      if (displayCaption != null &&
+                                          displayCaption.isNotEmpty)
+                                        Text(
+                                          displayCaption,
+                                          style: TextStyle(
+                                            fontSize: 13.5,
+                                            color: isMe
+                                                ? Colors.white
+                                                : const Color(0xFF111827),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                ),
+                if (_isRecordingVoice)
+                  HostVoiceRecordingBar(
+                    recordingSeconds: _voiceRecordingSeconds,
+                    onCancel: () {
+                      _voiceTimer?.cancel();
+                      unawaited(_voiceRecorder.cancel());
+                      setState(() {
+                        _isRecordingVoice = false;
+                        _voiceRecordingSeconds = 0;
+                      });
+                    },
+                    onSend: _toggleVoiceRecording,
+                  ),
+                // Message input
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 20, vertical: 12),
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.only(
+                        bottomRight: Radius.circular(24)),
+                    border: Border(
+                        top: BorderSide(color: Color(0xFFE5E7EB))),
+                  ),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        key: const Key('bento_chat_attach_btn'),
+                        tooltip: 'Đính kèm ảnh',
+                        onPressed: useReal
+                            ? _pickAndSendChatImage
+                            : () {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'Vui lòng kết nối hội thoại trực tuyến để gửi tệp đính kèm.',
+                                    ),
+                                  ),
+                                );
+                              },
+                        icon: const Icon(LucideIcons.paperclip,
+                            size: 20, color: Color(0xFF6B7280)),
+                      ),
+                      IconButton(
+                        key: const Key('bento_chat_voice_btn'),
+                        tooltip:
+                            _isRecordingVoice ? 'Dừng & gửi ghi âm' : 'Ghi âm',
+                        onPressed: useReal
+                            ? _toggleVoiceRecording
+                            : () {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'Vui lòng kết nối hội thoại trực tuyến để gửi tin nhắn thoại.',
+                                    ),
+                                  ),
+                                );
+                              },
+                        icon: Icon(
+                          _isRecordingVoice
+                              ? LucideIcons.square
+                              : LucideIcons.mic,
+                          size: 20,
+                          color: _isRecordingVoice
+                              ? const Color(0xFFE11D48)
+                              : const Color(0xFF6B7280),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF3F4F6),
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: TextField(
+                            key: const Key('bento_chat_input_field'),
+                            controller: _messageInputCtrl,
+                            focusNode: _messageInputFocusNode,
+                            textInputAction: TextInputAction.send,
+                            onSubmitted: (_) => _submitBentoDesktopMessage(
+                              useReal: useReal,
+                              activeConvId: activeConvId,
+                            ),
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              color: Color(0xFF111827),
+                            ),
+                            decoration: const InputDecoration(
+                              hintText: 'Nhập tin nhắn gửi đến khách...',
+                              hintStyle: TextStyle(
+                                  fontSize: 13, color: Color(0xFF9CA3AF)),
+                              border: InputBorder.none,
+                              isDense: true,
+                              contentPadding: EdgeInsets.symmetric(
+                                  horizontal: 18, vertical: 11),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Material(
+                        color: Colors.transparent,
+                        borderRadius: BorderRadius.circular(99),
+                        child: InkWell(
+                          key: const Key('bento_chat_send_btn'),
+                          borderRadius: BorderRadius.circular(99),
+                          onTap: _sendingMessage
+                              ? null
+                              : () => _submitBentoDesktopMessage(
+                                    useReal: useReal,
+                                    activeConvId: activeConvId,
+                                  ),
+                          child: Ink(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 20, vertical: 10),
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(
+                                colors: [Color(0xFFE11D48), Color(0xFFBE123C)],
+                              ),
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                            child: _sendingMessage
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Text('Gửi',
+                                    style: TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 13)),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildChatConversationItem({
+    Key? key,
+    required String name,
+    String? avatarUrl,
+    required String time,
+    required String snippet,
+    required bool isActive,
+    required int unread,
+    VoidCallback? onTap,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: isActive ? const Color(0xFFF0FDFA) : Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          key: key,
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              border: Border.all(
+                color: isActive
+                    ? const Color(0xFF0D9488)
+                    : const Color(0xFFE5E7EB),
+              ),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Row(
+              children: [
+                _buildBentoCircleAvatar(
+                  name: name,
+                  avatarUrl: avatarUrl,
+                  size: 36,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Text(name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    fontSize: 13, fontWeight: FontWeight.w700)),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(time,
+                              style: const TextStyle(
+                                  fontSize: 11, color: Color(0xFF6B7280))),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(snippet,
+                                style: const TextStyle(
+                                    fontSize: 12, color: Color(0xFF4B5563)),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis),
+                          ),
+                          if (unread > 0) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFE11D48),
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                              child: Text(
+                                '$unread',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBentoDesktopPayoutsContent() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Balances Row
+        Row(
+          children: [
+            Expanded(
+              flex: 3,
+              child: Container(
+                padding: const EdgeInsets.all(22),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF0FDFA),
+                  border: Border.all(color: const Color(0xFF0D9488), width: 1.5),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('SỐ DƯ KHẢ DỤNG ĐỂ RÚT',
+                        style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF0D9488))),
+                    const SizedBox(height: 6),
+                    const Text('48.500.000 ₫',
+                        style: TextStyle(
+                            fontSize: 28,
+                            fontWeight: FontWeight.w900,
+                            color: Color(0xFF0F766E))),
+                    const SizedBox(height: 12),
+                    ElevatedButton(
+                      onPressed: () {},
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFFE11D48),
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size(double.infinity, 42),
+                        shape: const StadiumBorder(),
+                      ),
+                      child: const Text('Yêu cầu rút tiền ngay',
+                          style: TextStyle(fontWeight: FontWeight.w700)),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              flex: 2,
+              child: _buildBentoStatCard(
+                title: 'Đang chờ đối soát',
+                value: '12.300.000 ₫',
+                subtitle: 'Quyết toán sau khi khách rời đi',
+                subtitleColor: const Color(0xFFD97706),
+                subtitleBg: const Color(0xFFFFFBEB),
+              ),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              flex: 3,
+              child: Container(
+                padding: const EdgeInsets.all(22),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(20),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x08000000),
+                      blurRadius: 16,
+                      offset: Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('TÀI KHOẢN NHẬN TIỀN LIÊN KẾT',
+                        style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF6B7280))),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF111827),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Center(
+                            child: Text('VCB',
+                                style: TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 11)),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        const Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Vietcombank •••• 6868',
+                                style: TextStyle(
+                                    fontSize: 14, fontWeight: FontWeight.w700)),
+                            Text('TRAN NGOC LAN (Đã xác minh KYC)',
+                                style: TextStyle(
+                                    fontSize: 11.5, color: Color(0xFF6B7280))),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 20),
+        // History table
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(24),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x06000000),
+                blurRadius: 16,
+                offset: Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Column(
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFF9FAFB),
+                  borderRadius:
+                      BorderRadius.vertical(top: Radius.circular(24)),
+                  border: Border(bottom: BorderSide(color: Color(0xFFE5E7EB))),
+                ),
+                child: const Row(
+                  children: [
+                    Expanded(
+                        child: Text('MÃ GIAO DỊCH',
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF6B7280)))),
+                    Expanded(
+                        child: Text('THỜI GIAN',
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF6B7280)))),
+                    Expanded(
+                        child: Text('NGÂN HÀNG NHẬN',
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF6B7280)))),
+                    Expanded(
+                        child: Text('SỐ TIỀN',
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF6B7280)))),
+                    Expanded(
+                        child: Text('TRẠNG THÁI',
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF6B7280)))),
+                  ],
+                ),
+              ),
+              const Padding(
+                padding:
+                    EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+                child: Row(
+                  children: [
+                    Expanded(
+                        child: Text('#TXN-202611-098',
+                            style: TextStyle(
+                                fontSize: 13.5, fontWeight: FontWeight.w700))),
+                    Expanded(
+                        child: Text('20/11/2026 15:40',
+                            style: TextStyle(
+                                fontSize: 13, color: Color(0xFF6B7280)))),
+                    Expanded(
+                        child: Text('Vietcombank (6868)',
+                            style: TextStyle(fontSize: 13.5))),
+                    Expanded(
+                        child: Text('+ 35.000.000 ₫',
+                            style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF059669)))),
+                    Expanded(
+                        child: Text('● Thành công',
+                            style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF059669)))),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBentoDesktopSettingsContent() {
+    const tabTitles = [
+      'Hồ sơ chủ nhà',
+      'Tài khoản ngân hàng',
+      'Chính sách hủy phòng',
+      'Cài đặt thông báo',
+      'Bảo mật & Đăng nhập',
+    ];
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Side menu
+        SizedBox(
+          width: 280,
+          child: Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(24),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x06000000),
+                  blurRadius: 16,
+                  offset: Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Column(
+              children: [
+                for (var i = 0; i < tabTitles.length; i++)
+                  _buildSettingsTabItem(
+                    tabTitles[i],
+                    isActive: _bentoSettingsTabIndex == i,
+                    onTap: () => setState(() => _bentoSettingsTabIndex = i),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: 20),
+        // Settings form card
+        Expanded(
+          child: Container(
+            padding: const EdgeInsets.all(28),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(24),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x06000000),
+                  blurRadius: 16,
+                  offset: Offset(0, 4),
+                ),
+              ],
+            ),
+            child: switch (_bentoSettingsTabIndex) {
+              1 => _buildBentoSettingsBankPanel(),
+              2 => _buildBentoSettingsCancelPolicyPanel(),
+              3 => _buildBentoSettingsNotificationsPanel(),
+              4 => _buildBentoSettingsSecurityPanel(),
+              _ => _buildBentoSettingsProfilePanel(),
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBentoSettingsProfilePanel() {
+    final authUser = ref.watch(authNotifierProvider).valueOrNull;
+    final displayName = _profileNameCtrl.text.trim().isNotEmpty
+        ? _profileNameCtrl.text.trim()
+        : ((_hostProfile?['fullName'] ?? authUser?.fullName ?? 'Trần Ngọc Lan')
+            .toString()
+            .trim());
+    final avatarUrl = (_hostProfile?['avatarUrl'] ?? authUser?.avatarUrl ?? '')
+        .toString()
+        .trim();
+
+    if (_profileNameCtrl.text.trim().isEmpty && displayName.isNotEmpty) {
+      _profileNameCtrl.text = displayName;
+    }
+    if (_profilePhoneCtrl.text.trim().isEmpty) {
+      final phone = (_hostProfile?['phone'] ?? '').toString().trim();
+      _profilePhoneCtrl.text = phone.isNotEmpty ? phone : '0987 654 321';
+    }
+    if (_profileEmailCtrl.text.trim().isEmpty) {
+      final email =
+          (_hostProfile?['email'] ?? authUser?.email ?? '').toString().trim();
+      _profileEmailCtrl.text =
+          email.isNotEmpty ? email : 'host@thepalmvilla.vn';
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('Hồ sơ cá nhân chủ nhà',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+        const Divider(height: 28, color: Color(0xFFE5E7EB)),
+        Row(
+          children: [
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                _buildBentoCircleAvatar(
+                  name: displayName,
+                  avatarUrl: avatarUrl.isNotEmpty ? avatarUrl : null,
+                  size: 72,
+                  initials: displayName.isNotEmpty
+                      ? displayName
+                          .split(RegExp(r'\s+'))
+                          .where((s) => s.isNotEmpty)
+                          .take(2)
+                          .map((s) => s[0].toUpperCase())
+                          .join()
+                      : 'TL',
+                ),
+                Positioned(
+                  right: -2,
+                  bottom: -2,
+                  child: InkWell(
+                    onTap: _uploadingAvatar ? null : _handlePickAndUploadAvatar,
+                    borderRadius: BorderRadius.circular(99),
+                    child: Container(
+                      width: 24,
+                      height: 24,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFF111827),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Center(
+                        child: Icon(
+                          AppSemanticIcons.changeAvatar,
+                          size: 14,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(width: 20),
+            ElevatedButton(
+              onPressed: _uploadingAvatar ? null : _handlePickAndUploadAvatar,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF111827),
+                foregroundColor: Colors.white,
+                shape: const StadiumBorder(),
+              ),
+              child: Text(
+                  _uploadingAvatar ? 'Đang tải ảnh...' : 'Thay ảnh đại diện'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 24),
+        Row(
+          children: [
+            Expanded(
+              child: TextFormField(
+                controller: _profileNameCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Họ và tên',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: TextFormField(
+                controller: _profilePhoneCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Số điện thoại',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            Expanded(
+              child: TextFormField(
+                controller: _profileEmailCtrl,
+                readOnly: true,
+                decoration: const InputDecoration(
+                  labelText: 'Email liên hệ',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: const Color(0xFFE5E7EB)),
+                ),
+                child: const Text('✓ Đã xác minh CCCD gắn chip (KYC)',
+                    style: TextStyle(
+                        color: Color(0xFF059669),
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13.5)),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 24),
+        Align(
+          alignment: Alignment.centerRight,
+          child: ElevatedButton(
+            onPressed: _savingProfile
+                ? null
+                : () async {
+                    await _handleSaveHostProfile();
+                    if (!mounted) return;
+                    _showHostPortalNotice(_profileError ??
+                        _profileSuccess ??
+                        'Đã lưu thông tin cài đặt');
+                  },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFE11D48),
+              foregroundColor: Colors.white,
+              shape: const StadiumBorder(),
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+            ),
+            child: Text(_savingProfile ? 'Đang lưu...' : 'Lưu thay đổi',
+                style: const TextStyle(fontWeight: FontWeight.w700)),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBentoSettingsBankPanel() {
+    final bankItems =
+        _vietnamBanks.isNotEmpty ? _vietnamBanks : kDefaultVietnamBanks;
+    final currentBankCode =
+        bankItems.any((b) => b.code == _selectedBankCode)
+            ? _selectedBankCode
+            : bankItems.first.code;
+
+    final linkedAccountNumber = (_payoutAccounts.isNotEmpty
+            ? (_payoutAccounts.first['accountNumber'] ??
+                _savedMaskedBankAccountNumber ??
+                '')
+            : (_savedMaskedBankAccountNumber ?? ''))
+        .toString()
+        .trim();
+    if (_bankAccountNumberCtrl.text.trim().isEmpty &&
+        linkedAccountNumber.isNotEmpty) {
+      _bankAccountNumberCtrl.text = linkedAccountNumber;
+    }
+    if (_bankAccountHolderCtrl.text.trim().isEmpty &&
+        _payoutAccounts.isNotEmpty) {
+      final holder = (_payoutAccounts.first['accountHolderName'] ??
+              _payoutAccounts.first['accountHolder'] ??
+              '')
+          .toString()
+          .trim();
+      if (holder.isNotEmpty) {
+        _bankAccountHolderCtrl.text = holder;
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('Tài khoản ngân hàng nhận thanh toán',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+        const Divider(height: 28, color: Color(0xFFE5E7EB)),
+        if (_payoutAccounts.isNotEmpty) ...[
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF9FAFB),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xFFE5E7EB)),
+            ),
+            child: Row(
+              children: [
+                const Icon(LucideIcons.landmark,
+                    size: 20, color: Color(0xFF111827)),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'Đang liên kết: ${_payoutAccounts.first['bankName'] ?? ''} • $linkedAccountNumber',
+                    style: const TextStyle(
+                        fontSize: 13.5, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 18),
+        ],
+        DropdownButtonFormField<String>(
+          initialValue: currentBankCode,
+          decoration: const InputDecoration(
+            labelText: 'Ngân hàng thụ hưởng',
+            border: OutlineInputBorder(),
+          ),
+          items: bankItems
+              .map((b) => DropdownMenuItem<String>(
+                    value: b.code,
+                    child: Text('${b.shortName} (${b.code})'),
+                  ))
+              .toList(),
+          onChanged: (val) => setState(() => _selectedBankCode = val),
+        ),
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            Expanded(
+              child: TextFormField(
+                controller: _bankAccountNumberCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Số tài khoản',
+                  hintText: 'Nhập số tài khoản nhận tiền',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: TextFormField(
+                controller: _bankAccountHolderCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Tên chủ tài khoản',
+                  hintText: 'VD: TRAN NGOC LAN',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        TextFormField(
+          controller: _bankBranchCtrl,
+          decoration: const InputDecoration(
+            labelText: 'Chi nhánh (tuỳ chọn)',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 24),
+        Align(
+          alignment: Alignment.centerRight,
+          child: ElevatedButton(
+            onPressed: _savingBank
+                ? null
+                : () async {
+                    _selectedBankCode ??= currentBankCode;
+                    await _handleSaveBankAccount();
+                    if (!mounted) return;
+                    _showHostPortalNotice(_bankError ??
+                        _bankSuccess ??
+                        'Đã lưu thông tin tài khoản ngân hàng.');
+                  },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFE11D48),
+              foregroundColor: Colors.white,
+              shape: const StadiumBorder(),
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+            ),
+            child: Text(_savingBank ? 'Đang lưu...' : 'Lưu tài khoản ngân hàng',
+                style: const TextStyle(fontWeight: FontWeight.w700)),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBentoSettingsCancelPolicyPanel() {
+    const policies = <({String id, String title, String desc})>[
+      (
+        id: 'flexible',
+        title: 'Linh hoạt (Flexible)',
+        desc: 'Khách được hoàn tiền 100% nếu hủy trước ngày nhận phòng ít nhất 24 giờ.',
+      ),
+      (
+        id: 'moderate',
+        title: 'Trung bình (Moderate)',
+        desc: 'Hoàn 100% nếu hủy trước 5 ngày; hoàn 50% nếu hủy trong vòng 2–5 ngày.',
+      ),
+      (
+        id: 'strict',
+        title: 'Nghiêm ngặt (Strict)',
+        desc: 'Hoàn 50% nếu hủy trước ít nhất 7 ngày; không hoàn tiền nếu hủy sát ngày.',
+      ),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('Chính sách hủy phòng mặc định',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+        const Divider(height: 28, color: Color(0xFFE5E7EB)),
+        ...policies.map((p) {
+          final selected = _bentoCancelPolicy == p.id;
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => setState(() => _bentoCancelPolicy = p.id),
+              child: Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: selected ? const Color(0xFFF9FAFB) : Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: selected
+                        ? const Color(0xFF111827)
+                        : const Color(0xFFE5E7EB),
+                    width: selected ? 1.5 : 1,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      selected
+                          ? LucideIcons.circleCheck
+                          : LucideIcons.circle,
+                      size: 20,
+                      color: selected
+                          ? const Color(0xFF111827)
+                          : const Color(0xFF9CA3AF),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(p.title,
+                              style: const TextStyle(
+                                  fontSize: 14, fontWeight: FontWeight.w700)),
+                          const SizedBox(height: 2),
+                          Text(p.desc,
+                              style: const TextStyle(
+                                  fontSize: 12.5, color: Color(0xFF6B7280))),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }),
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerRight,
+          child: ElevatedButton(
+            onPressed: () => _showHostPortalNotice(
+                'Đã cập nhật chính sách hủy phòng mặc định.'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFE11D48),
+              foregroundColor: Colors.white,
+              shape: const StadiumBorder(),
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+            ),
+            child: const Text('Lưu chính sách',
+                style: TextStyle(fontWeight: FontWeight.w700)),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBentoSettingsNotificationsPanel() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('Cài đặt thông báo',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+        const Divider(height: 28, color: Color(0xFFE5E7EB)),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Đơn đặt phòng mới & yêu cầu check-in',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+          subtitle: const Text(
+              'Nhận thông báo tức thì khi có khách đặt biệt thự',
+              style: TextStyle(fontSize: 12.5, color: Color(0xFF6B7280))),
+          value: _notifyNewBooking,
+          onChanged: (v) => setState(() => _notifyNewBooking = v),
+        ),
+        const Divider(height: 1, color: Color(0xFFF3F4F6)),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Tin nhắn từ khách lưu trú',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+          subtitle: const Text(
+              'Cảnh báo ngay khi có tin nhắn mới trong mục Hội thoại',
+              style: TextStyle(fontSize: 12.5, color: Color(0xFF6B7280))),
+          value: _notifyGuestMessage,
+          onChanged: (v) => setState(() => _notifyGuestMessage = v),
+        ),
+        const Divider(height: 1, color: Color(0xFFF3F4F6)),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Đánh giá & phản hồi mới',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+          subtitle: const Text('Thông báo khi khách hoàn tất đánh giá sau kỳ nghỉ',
+              style: TextStyle(fontSize: 12.5, color: Color(0xFF6B7280))),
+          value: _notifyNewReview,
+          onChanged: (v) => setState(() => _notifyNewReview = v),
+        ),
+        const Divider(height: 1, color: Color(0xFFF3F4F6)),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Tổng hợp báo cáo doanh thu hàng tuần',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+          subtitle: const Text('Gửi email tóm tắt doanh thu vào sáng thứ Hai',
+              style: TextStyle(fontSize: 12.5, color: Color(0xFF6B7280))),
+          value: _notifyWeeklyReport,
+          onChanged: (v) => setState(() => _notifyWeeklyReport = v),
+        ),
+        const SizedBox(height: 20),
+        Align(
+          alignment: Alignment.centerRight,
+          child: ElevatedButton(
+            onPressed: () =>
+                _showHostPortalNotice('Đã lưu tùy chọn thông báo.'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFE11D48),
+              foregroundColor: Colors.white,
+              shape: const StadiumBorder(),
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+            ),
+            child: const Text('Lưu cài đặt',
+                style: TextStyle(fontWeight: FontWeight.w700)),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBentoSettingsSecurityPanel() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('Bảo mật & Đăng nhập',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+        const Divider(height: 28, color: Color(0xFFE5E7EB)),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Xác thực 2 lớp (2FA)',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+          subtitle: const Text(
+              'Yêu cầu mã OTP khi đăng nhập từ trình duyệt hoặc thiết bị mới',
+              style: TextStyle(fontSize: 12.5, color: Color(0xFF6B7280))),
+          value: _twoFactorEnabled,
+          onChanged: (v) => setState(() => _twoFactorEnabled = v),
+        ),
+        const SizedBox(height: 16),
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF9FAFB),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFE5E7EB)),
+          ),
+          child: const Row(
+            children: [
+              Icon(LucideIcons.shieldCheck, size: 20, color: Color(0xFF059669)),
+              SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Phiên đăng nhập hiện tại',
+                        style: TextStyle(
+                            fontSize: 13.5, fontWeight: FontWeight.w700)),
+                    SizedBox(height: 2),
+                    Text('Trình duyệt Web • Đang hoạt động',
+                        style:
+                            TextStyle(fontSize: 12, color: Color(0xFF6B7280))),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 24),
+        Align(
+          alignment: Alignment.centerRight,
+          child: ElevatedButton(
+            onPressed: () =>
+                _showHostPortalNotice('Đã cập nhật thiết lập bảo mật.'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFE11D48),
+              foregroundColor: Colors.white,
+              shape: const StadiumBorder(),
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+            ),
+            child: const Text('Lưu bảo mật',
+                style: TextStyle(fontWeight: FontWeight.w700)),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSettingsTabItem(
+    String title, {
+    required bool isActive,
+    VoidCallback? onTap,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Material(
+        color: isActive ? const Color(0xFF111827) : Colors.transparent,
+        borderRadius: BorderRadius.circular(99),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(99),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                title,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
+                  color: isActive ? Colors.white : const Color(0xFF374151),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBentoDesktopSupportContent() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 3 Contact cards
+        Row(
+          children: [
+            Expanded(
+              child: _buildSupportContactCard(
+                icon: LucideIcons.phone,
+                title: 'Hotline 24/7 cho Chủ nhà',
+                subtitle: '1900 6868 (Miễn cước)',
+                buttonText: 'Gọi ngay',
+                color: const Color(0xFF2563EB),
+                bg: const Color(0xFFEFF6FF),
+                onPressed: _showDesktopHotlineDialog,
+              ),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: _buildSupportContactCard(
+                icon: LucideIcons.messageSquare,
+                title: 'Chat với Chuyên viên CSKH',
+                subtitle: 'Phản hồi dưới 2 phút',
+                buttonText: 'Bắt đầu chat',
+                color: const Color(0xFF059669),
+                bg: const Color(0xFFECFDF5),
+                onPressed: _handleStartAdminChat,
+              ),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: _buildSupportContactCard(
+                icon: LucideIcons.mail,
+                title: 'Gửi phiếu hỗ trợ (Ticket)',
+                subtitle: 'Xử lý sự cố kỹ thuật & tiền phòng',
+                buttonText: 'Tạo yêu cầu',
+                color: const Color(0xFFDC2626),
+                bg: const Color(0xFFFEF2F2),
+                onPressed: _showDesktopSupportTicketDialog,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 20),
+        // FAQ Accordion Card
+        Container(
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(24),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x06000000),
+                blurRadius: 16,
+                offset: Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Câu hỏi thường gặp của Chủ nhà (FAQ)',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 16),
+              ..._buildDesktopFaqItems(),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _buildDesktopFaqItems() {
+    const faqs = [
+      (
+        q: 'Quy trình thanh toán và quyết toán doanh thu được thực hiện như thế nào?',
+        a: 'Doanh thu tiền phòng được chuyển vào Số dư khả dụng của bạn ngay sau 24 giờ kể từ khi khách hoàn tất thủ tục nhận phòng (Check-in). Bạn có thể bấm "Yêu cầu rút tiền" bất kỳ lúc nào để nhận tiền về tài khoản ngân hàng trong 15 phút.',
+      ),
+      (
+        q: 'Làm thế nào để chỗ nghỉ của tôi được duyệt hiển thị nhanh nhất?',
+        a: 'Đảm bảo chụp tối thiểu 5 ảnh thực tế rõ nét (phòng khách, phòng ngủ, phòng tắm, ngoại cảnh) và điền đầy đủ tiện nghi, giá cả chính xác.',
+      ),
+      (
+        q: 'Tôi phải làm gì khi khách yêu cầu hủy phòng vào phút chót?',
+        a: 'Chính sách hủy phòng bạn thiết lập sẽ được áp dụng tự động. Nếu có tranh chấp phát sinh, hãy bấm "Bắt đầu chat" để Ban quản trị hỗ trợ giải quyết thỏa đáng.',
+      ),
+      (
+        q: 'Tôi có thể thay đổi tài khoản ngân hàng nhận tiền quyết toán không?',
+        a: 'Bạn có thể cập nhật thông tin tài khoản ngân hàng bất kỳ lúc nào trong mục Tài chính & Doanh thu. Thay đổi sẽ được áp dụng cho các lệnh rút tiền tiếp theo.',
+      ),
+    ];
+
+    return [
+      for (int i = 0; i < faqs.length; i++) ...[
+        Material(
+          color: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: const BorderSide(color: Color(0xFFE5E7EB)),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Theme(
+            data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+            child: ExpansionTile(
+              tilePadding:
+                  const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              expandedCrossAxisAlignment: CrossAxisAlignment.start,
+              iconColor: const Color(0xFF111827),
+              collapsedIconColor: const Color(0xFF6B7280),
+              title: Text(
+                faqs[i].q,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF111827),
+                ),
+              ),
+              children: [
+                Text(
+                  faqs[i].a,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: Color(0xFF4B5563),
+                    height: 1.5,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (i < faqs.length - 1) const SizedBox(height: 12),
+      ],
+    ];
+  }
+
+  void _showDesktopSupportTicketDialog() {
+    const categories = [
+      'Sự cố kỹ thuật',
+      'Tiền phòng & Quyết toán',
+      'Duyệt chỗ nghỉ & KYC',
+      'Tranh chấp đặt phòng',
+      'Khác',
+    ];
+    String selectedCategory = categories.first;
+    final subjectCtrl = TextEditingController();
+    final contentCtrl = TextEditingController();
+    bool isSubmitting = false;
+    String? errorText;
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            Future<void> submit() async {
+              final subject = subjectCtrl.text.trim();
+              final content = contentCtrl.text.trim();
+              if (subject.isEmpty || content.isEmpty) {
+                setDialogState(() {
+                  errorText =
+                      'Vui lòng nhập đầy đủ tiêu đề và nội dung yêu cầu.';
+                });
+                return;
+              }
+              setDialogState(() {
+                isSubmitting = true;
+                errorText = null;
+              });
+
+              final ticketMsg =
+                  '[Phiếu hỗ trợ - $selectedCategory]\nTiêu đề: $subject\n\n$content';
+              final repo = ref.read(hostPortalViewModelProvider);
+
+              try {
+                if (_conversations.isEmpty) {
+                  await _fetchConversations();
+                }
+                Map<String, dynamic>? adminConv;
+                for (final c in _conversations) {
+                  final rawId =
+                      '${c['conversationId'] ?? c['id'] ?? ''}'.trim();
+                  if (_isConversationAdmin(c) &&
+                      isNumericHostConversationId(rawId)) {
+                    adminConv = c;
+                    break;
+                  }
+                }
+
+                if (adminConv != null) {
+                  final convId =
+                      '${adminConv['conversationId'] ?? adminConv['id']}'
+                          .trim();
+                  await repo.sendConversationMessage(convId, ticketMsg);
+                } else {
+                  final created =
+                      await repo.openSupportConversation(firstMessage: ticketMsg);
+                  final realId =
+                      '${created['conversationId'] ?? created['id'] ?? ''}'
+                          .trim();
+                  if (mounted && isNumericHostConversationId(realId)) {
+                    setState(() {
+                      _conversations.removeWhere(
+                        (c) =>
+                            '${c['conversationId'] ?? c['id']}' == realId ||
+                            '${c['conversationId'] ?? c['id']}' ==
+                                'admin_support',
+                      );
+                      _conversations.insert(0, created);
+                    });
+                  }
+                }
+
+                if (!ctx.mounted) return;
+                Navigator.of(ctx).pop();
+                if (mounted) {
+                  _showHostPortalNotice(
+                    'Đã gửi phiếu hỗ trợ đến Ban quản trị.',
+                  );
+                }
+              } catch (e) {
+                if (!ctx.mounted) return;
+                final isNoOnlineAdmin = HostPortalViewModel.isNotFoundError(e);
+                setDialogState(() {
+                  isSubmitting = false;
+                  errorText = isNoOnlineAdmin
+                      ? 'Hiện chưa có Quản trị viên trực tuyến để tiếp nhận phiếu. Vui lòng thử lại sau hoặc gọi tổng đài 1900 6868.'
+                      : repo.extractErrorMessage(
+                          e,
+                          'Không thể gửi phiếu hỗ trợ. Vui lòng thử lại.',
+                        );
+                });
+              }
+            }
+
+            return Dialog(
+              backgroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(24),
+              ),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 480),
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: 44,
+                              height: 44,
+                              decoration: const BoxDecoration(
+                                color: Color(0xFFFEF2F2),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                LucideIcons.mail,
+                                color: Color(0xFFDC2626),
+                                size: 20,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            const Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Gửi phiếu hỗ trợ (Ticket)',
+                                    style: TextStyle(
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF111827),
+                                    ),
+                                  ),
+                                  SizedBox(height: 2),
+                                  Text(
+                                    'Yêu cầu sẽ được chuyển trực tiếp tới đội ngũ CSKH',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: Color(0xFF6B7280),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              onPressed: isSubmitting
+                                  ? null
+                                  : () => Navigator.of(ctx).pop(),
+                              icon: const Icon(LucideIcons.x, size: 18),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 18),
+                        const Text(
+                          'Phân loại vấn đề',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF374151),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        DropdownButtonFormField<String>(
+                          initialValue: selectedCategory,
+                          decoration: InputDecoration(
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 12,
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide:
+                                  const BorderSide(color: Color(0xFFE5E7EB)),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide:
+                                  const BorderSide(color: Color(0xFFE5E7EB)),
+                            ),
+                          ),
+                          items: categories
+                              .map(
+                                (cat) => DropdownMenuItem<String>(
+                                  value: cat,
+                                  child: Text(cat,
+                                      style: const TextStyle(fontSize: 13.5)),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: isSubmitting
+                              ? null
+                              : (val) {
+                                  if (val != null) {
+                                    setDialogState(() => selectedCategory = val);
+                                  }
+                                },
+                        ),
+                        const SizedBox(height: 14),
+                        const Text(
+                          'Tiêu đề yêu cầu',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF374151),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: subjectCtrl,
+                          enabled: !isSubmitting,
+                          decoration: InputDecoration(
+                            hintText: 'Ví dụ: Chưa nhận được tiền quyết toán đơn #...',
+                            hintStyle: const TextStyle(
+                              fontSize: 13,
+                              color: Color(0xFF9CA3AF),
+                            ),
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 12,
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide:
+                                  const BorderSide(color: Color(0xFFE5E7EB)),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide:
+                                  const BorderSide(color: Color(0xFFE5E7EB)),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        const Text(
+                          'Mô tả chi tiết',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF374151),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: contentCtrl,
+                          enabled: !isSubmitting,
+                          maxLines: 4,
+                          decoration: InputDecoration(
+                            hintText:
+                                'Nhập thông tin chi tiết sự cố hoặc mã đặt phòng liên quan...',
+                            hintStyle: const TextStyle(
+                              fontSize: 13,
+                              color: Color(0xFF9CA3AF),
+                            ),
+                            contentPadding: const EdgeInsets.all(14),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide:
+                                  const BorderSide(color: Color(0xFFE5E7EB)),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide:
+                                  const BorderSide(color: Color(0xFFE5E7EB)),
+                            ),
+                          ),
+                        ),
+                        if (errorText != null) ...[
+                          const SizedBox(height: 12),
+                          Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEF2F2),
+                              borderRadius: BorderRadius.circular(10),
+                              border:
+                                  Border.all(color: const Color(0xFFFECACA)),
+                            ),
+                            child: Text(
+                              errorText!,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                color: Color(0xFFB91C1C),
+                              ),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 20),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton(
+                                onPressed: isSubmitting
+                                    ? null
+                                    : () => Navigator.of(ctx).pop(),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: const Color(0xFF374151),
+                                  side: const BorderSide(
+                                      color: Color(0xFFE5E7EB)),
+                                  shape: const StadiumBorder(),
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 12),
+                                ),
+                                child: const Text('Hủy'),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: ElevatedButton.icon(
+                                onPressed: isSubmitting ? null : submit,
+                                icon: isSubmitting
+                                    ? const SizedBox(
+                                        width: 14,
+                                        height: 14,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : const Icon(LucideIcons.send, size: 15),
+                                label: Text(
+                                  isSubmitting ? 'Đang gửi...' : 'Gửi yêu cầu',
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFFDC2626),
+                                  foregroundColor: Colors.white,
+                                  shape: const StadiumBorder(),
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 12),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    ).whenComplete(() {
+      subjectCtrl.dispose();
+      contentCtrl.dispose();
+    });
+  }
+
+  void _showDesktopHotlineDialog() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        return Dialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 400),
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 56,
+                    height: 56,
+                    decoration: const BoxDecoration(
+                      color: Color(0xFFEFF6FF),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      LucideIcons.phone,
+                      color: Color(0xFF2563EB),
+                      size: 26,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Tổng đài CSKH Chủ nhà 24/7',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF111827),
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 8),
+                  const SelectableText(
+                    '1900 6868',
+                    style: TextStyle(
+                      fontSize: 28,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 1.2,
+                      color: Color(0xFF2563EB),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Miễn cước gọi • Hỗ trợ 24/7 kể cả ngày lễ',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: Color(0xFF6B7280),
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 22),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () {
+                            Clipboard.setData(
+                              const ClipboardData(text: '19006868'),
+                            );
+                            Navigator.pop(ctx);
+                            _showHostPortalNotice(
+                              'Đã sao chép số tổng đài 1900 6868',
+                            );
+                          },
+                          icon: const Icon(LucideIcons.copy, size: 15),
+                          label: const Text('Sao chép số'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFF111827),
+                            side: const BorderSide(color: Color(0xFFE5E7EB)),
+                            shape: const StadiumBorder(),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: () async {
+                            Navigator.pop(ctx);
+                            await launchUrl(Uri.parse('tel:19006868'));
+                          },
+                          icon: const Icon(LucideIcons.phoneCall, size: 15),
+                          label: const Text('Gọi ngay'),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF2563EB),
+                            foregroundColor: Colors.white,
+                            shape: const StadiumBorder(),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildSupportContactCard({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required String buttonText,
+    required Color color,
+    required Color bg,
+    VoidCallback? onPressed,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x06000000),
+            blurRadius: 16,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              color: bg,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(icon, color: color, size: 22),
+          ),
+          const SizedBox(height: 12),
+          Text(title,
+              style:
+                  const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+              textAlign: TextAlign.center),
+          const SizedBox(height: 4),
+          Text(subtitle,
+              style: const TextStyle(fontSize: 12, color: Color(0xFF6B7280)),
+              textAlign: TextAlign.center),
+          const SizedBox(height: 14),
+          ElevatedButton(
+            onPressed: onPressed,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: color,
+              foregroundColor: Colors.white,
+              shape: const StadiumBorder(),
+            ),
+            child: Text(buttonText),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBentoDesktopNewPropertyContent() {
+    final isEditing =
+        _editingListingId != null && _editingListingId!.trim().isNotEmpty;
+    return Container(
+      padding: const EdgeInsets.all(28),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x06000000),
+            blurRadius: 16,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              IconButton(
+                key: const Key('bento_new_property_back_btn'),
+                icon: const Icon(LucideIcons.chevronLeft),
+                onPressed: () => _switchSection(HostPortalSection.properties),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                isEditing
+                    ? 'Chỉnh sửa chỗ nghỉ #$_editingListingId'
+                    : 'Thêm chỗ nghỉ mới',
+                style:
+                    const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          HostListingFormScreen(
+            key: ValueKey('host_listing_form_${_editingListingId ?? 'new'}'),
+            listingId: _editingListingId,
+            embedded: true,
+            onSaved: () {
+              _fetchListings();
+              _switchSection(HostPortalSection.properties);
+            },
+            onCancel: () => _switchSection(HostPortalSection.properties),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBentoTopBar(
+    BuildContext context, {
+    required String profileName,
+    String profileEmail = '',
+  }) {
+    final displayEmail =
+        profileEmail.isNotEmpty ? profileEmail : 'host@thepalmvilla.vn';
+
+    return Row(
+      children: [
+        // Logo The Palm Villa chuẩn thương hiệu
+        Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => _switchSection(HostPortalSection.overview),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Color(0xFF111827),
+                    borderRadius: BorderRadius.all(Radius.circular(10)),
+                  ),
+                  child: SizedBox(
+                    width: 38,
+                    height: 38,
+                    child: Center(
+                      child: AppBrandIcon.thePalmLogo(
+                        size: 20,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+                SizedBox(width: 12),
+                Text(
+                  'The Palm Villa',
+                  style: TextStyle(
+                    fontSize: 21,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF111827),
+                    letterSpacing: -0.5,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: 16),
+        // Nav tabs
+        Expanded(
+          child: Center(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(99),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x0F000000),
+                      blurRadius: 6,
+                      offset: Offset(0, 2),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _buildBentoNavPill(
+                      key: const Key('host_sidebar_overview'),
+                      label: 'Tổng quan',
+                      icon: AppSemanticIcons.dashboard,
+                      isActive: _activeSection == HostPortalSection.overview,
+                      onTap: () => _switchSection(HostPortalSection.overview),
+                    ),
+                    _buildBentoNavPill(
+                      key: const Key('host_sidebar_properties'),
+                      label: 'Chỗ nghỉ',
+                      isActive: _activeSection == HostPortalSection.properties,
+                      onTap: () => _switchSection(HostPortalSection.properties),
+                    ),
+                    _buildBentoNavPill(
+                      key: const Key('host_sidebar_bookings'),
+                      label: 'Đặt phòng',
+                      isActive: _activeSection == HostPortalSection.bookings,
+                      onTap: () => _switchSection(HostPortalSection.bookings),
+                    ),
+                    _buildBentoNavPill(
+                      key: const Key('host_sidebar_calendar'),
+                      label: 'Lịch lưu trú',
+                      isActive: _activeSection == HostPortalSection.calendar,
+                      onTap: () => _switchSection(HostPortalSection.calendar),
+                    ),
+                    _buildBentoNavPill(
+                      key: const Key('host_sidebar_reports'),
+                      label: 'Báo cáo',
+                      isActive: _activeSection == HostPortalSection.reports,
+                      onTap: () => _switchSection(HostPortalSection.reports),
+                    ),
+                    _buildBentoNavPill(
+                      key: const Key('host_sidebar_reviews'),
+                      label: 'Đánh giá',
+                      isActive: _activeSection == HostPortalSection.reviews,
+                      onTap: () => _switchSection(HostPortalSection.reviews),
+                    ),
+                    _buildBentoNavPill(
+                      key: const Key('host_sidebar_guests'),
+                      label: 'Khách',
+                      isActive: _activeSection == HostPortalSection.guests,
+                      onTap: () => _switchSection(HostPortalSection.guests),
+                    ),
+                    _buildBentoNavPill(
+                      key: const Key('host_sidebar_settings'),
+                      label: 'Cài đặt',
+                      isActive: _activeSection == HostPortalSection.settings,
+                      onTap: () => _switchSection(HostPortalSection.settings),
+                    ),
+                    _buildBentoNavPill(
+                      key: const Key('host_sidebar_support'),
+                      label: 'Hỗ trợ',
+                      isActive: _activeSection == HostPortalSection.support,
+                      onTap: () => _switchSection(HostPortalSection.support),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 16),
+        // Right items (Message, Bell, User)
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Material(
+              color: Colors.transparent,
+              child: InkWell(
+                key: const Key('host_bento_messages_btn'),
+                borderRadius: BorderRadius.circular(99),
+                onTap: () => _switchSection(HostPortalSection.messages),
+                child: Builder(
+                  builder: (context) {
+                    final unreadCount = _conversations.fold<int>(0, (sum, c) {
+                      final count = (c['unreadCount'] ?? c['unread_count'] ?? 0);
+                      if (count is num) return sum + count.toInt();
+                      return sum;
+                    });
+
+                    return Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: const BoxDecoration(
+                            color: Colors.white,
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Center(
+                            child: Icon(LucideIcons.messageSquare,
+                                size: 18, color: Color(0xFF111827)),
+                          ),
+                        ),
+                        if (unreadCount > 0)
+                          Positioned(
+                            top: -2,
+                            right: -2,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 5, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFE11D48),
+                                borderRadius: BorderRadius.circular(9),
+                              ),
+                              constraints: const BoxConstraints(
+                                  minWidth: 16, minHeight: 16),
+                              child: Center(
+                                child: Text(
+                                  unreadCount > 99 ? '99+' : '$unreadCount',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Container(
+              width: 40,
+              height: 40,
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+              ),
+              child: const Center(
+                child: NotificationBell(includeHostSheetWarnings: true),
+              ),
+            ),
+            const SizedBox(width: 12),
+            PopupMenuButton<String>(
+              key: const Key('host_bento_profile_menu_btn'),
+              tooltip: 'Tài khoản & Tùy chọn',
+              offset: const Offset(0, 48),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+              elevation: 8,
+              onSelected: (value) {
+                switch (value) {
+                  case 'profile':
+                    setState(() => _settingsTab = 'profile');
+                    _switchSection(HostPortalSection.settings);
+                    break;
+                  case 'bank':
+                    setState(() => _settingsTab = 'bank');
+                    _switchSection(HostPortalSection.settings);
+                    break;
+                  case 'payouts':
+                    _switchSection(HostPortalSection.payouts);
+                    break;
+                  case 'support':
+                    _switchSection(HostPortalSection.support);
+                    break;
+                  case 'home':
+                    _navigatePortalRoute(context, '/');
+                    break;
+                  case 'logout':
+                    _handlePortalLogout(inDrawer: false);
+                    break;
+                }
+              },
+              itemBuilder: (ctx) => [
+                PopupMenuItem(
+                  value: 'profile',
+                  child: Row(
+                    children: [
+                      const Icon(LucideIcons.user,
+                          size: 16, color: Color(0xFF111827)),
+                      const SizedBox(width: 10),
+                      Text(
+                        profileName.isNotEmpty ? profileName : 'Hồ sơ chủ nhà',
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w600, fontSize: 13),
+                      ),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'bank',
+                  child: Row(
+                    children: [
+                      Icon(LucideIcons.creditCard,
+                          size: 16, color: Color(0xFF111827)),
+                      SizedBox(width: 10),
+                      Text('Tài khoản ngân hàng',
+                          style: TextStyle(fontSize: 13)),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'payouts',
+                  child: Row(
+                    children: [
+                      Icon(LucideIcons.wallet,
+                          size: 16, color: Color(0xFF111827)),
+                      SizedBox(width: 10),
+                      Text('Lịch sử thanh toán',
+                          style: TextStyle(fontSize: 13)),
+                    ],
+                  ),
+                ),
+                const PopupMenuDivider(),
+                const PopupMenuItem(
+                  value: 'home',
+                  child: Row(
+                    children: [
+                      Icon(AppSemanticIcons.home,
+                          size: 16, color: Color(0xFF111827)),
+                      SizedBox(width: 10),
+                      Text('Về trang chủ khách',
+                          style: TextStyle(fontSize: 13)),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'logout',
+                  child: Row(
+                    children: [
+                      Icon(AppSemanticIcons.logout,
+                          size: 16, color: Color(0xFFE11D48)),
+                      SizedBox(width: 10),
+                      Text(
+                        'Đăng xuất',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: Color(0xFFE11D48),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(6, 6, 12, 6),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFE5E7EB),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Center(
+                        child: Icon(LucideIcons.user,
+                            size: 18, color: Color(0xFF6B7684)),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          profileName.isNotEmpty
+                              ? profileName
+                              : 'Trần Ngọc Lan',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF111827),
+                          ),
+                        ),
+                        Text(
+                          displayEmail,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Color(0xFF6B7684),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(width: 6),
+                    const Icon(LucideIcons.chevronDown,
+                        size: 14, color: Color(0xFF6B7684)),
+                    const SizedBox(width: 4),
+                    IconButton(
+                      key: const Key('host_portal_home_btn'),
+                      icon: const Icon(AppSemanticIcons.home,
+                          size: 16, color: Color(0xFF6B7684)),
+                      tooltip: 'Về trang chủ',
+                      padding: EdgeInsets.zero,
+                      constraints:
+                          const BoxConstraints(minWidth: 28, minHeight: 28),
+                      onPressed: () => _navigatePortalRoute(context, '/'),
+                    ),
+                    IconButton(
+                      key: const Key('host_portal_logout_btn'),
+                      icon: const Icon(AppSemanticIcons.logout,
+                          size: 16, color: Color(0xFF6B7684)),
+                      tooltip: 'Đăng xuất',
+                      padding: EdgeInsets.zero,
+                      constraints:
+                          const BoxConstraints(minWidth: 28, minHeight: 28),
+                      onPressed: () => _handlePortalLogout(inDrawer: false),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  String _formatBentoHeaderDate(DateTime date) {
+    const weekdays = [
+      'Thứ Hai',
+      'Thứ Ba',
+      'Thứ Tư',
+      'Thứ Năm',
+      'Thứ Sáu',
+      'Thứ Bảy',
+      'Chủ Nhật',
+    ];
+    final weekday = weekdays[(date.weekday - 1) % 7];
+    return '$weekday, ${date.day} Tháng ${date.month}, ${date.year}';
+  }
+
+  void _handleDesktopSearch(String rawQuery) {
+    final query = rawQuery.trim();
+    if (query.isEmpty) return;
+
+    final lower = query.toLowerCase();
+    if (lower.startsWith('#') || RegExp(r'^\d+$').hasMatch(lower)) {
+      _switchSection(HostPortalSection.bookings);
+      _showHostPortalNotice('Chuyển tới Đặt phòng để lọc: "$query"');
+      return;
+    }
+
+    final matchListing = _listings.any((l) {
+      final title = (l['title'] ?? '').toString().toLowerCase();
+      return title.contains(lower);
+    });
+
+    if (matchListing) {
+      _switchSection(HostPortalSection.properties);
+      _showHostPortalNotice('Tìm kiếm trong Chỗ nghỉ: "$query"');
+      return;
+    }
+
+    _switchSection(HostPortalSection.bookings);
+    _showHostPortalNotice('Tìm kiếm trong Đặt phòng: "$query"');
+  }
+
+  Widget _buildBentoNavPill({
+    required Key key,
+    required String label,
+    IconData? icon,
+    required bool isActive,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: key,
+        borderRadius: BorderRadius.circular(99),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          decoration: BoxDecoration(
+            color: isActive ? const Color(0xFF111827) : Colors.transparent,
+            borderRadius: BorderRadius.circular(99),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              if (icon != null) ...[
+                Icon(
+                  icon,
+                  size: 14,
+                  color: AppColors.iconStrong,
+                ),
+                const SizedBox(width: 6),
+              ],
+              Text(
+                label,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: isActive ? Colors.white : const Color(0xFF3B4552),
+                ),
+              ),
+              if (icon != null) const SizedBox(width: 20),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBentoSubBar(BuildContext context) {
+    final now = DateTime.now().toUtc().add(const Duration(hours: 7));
+    final dateStr = _formatBentoHeaderDate(now);
+
+    return Row(
+      children: [
+        Text(
+          dateStr,
+          style: const TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w600,
+            color: Color(0xFF3B4552),
+          ),
+        ),
+        const SizedBox(width: 16),
+        Container(
+          width: 1,
+          height: 18,
+          color: const Color(0xFFCBD5D6),
+        ),
+        const SizedBox(width: 16),
+        Expanded(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(99),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x0A000000),
+                  blurRadius: 4,
+                  offset: Offset(0, 1),
+                ),
+              ],
+            ),
+            child: Row(
+              children: [
+                const Icon(LucideIcons.search,
+                    size: 16, color: Color(0xFF6B7684)),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _desktopSearchCtrl,
+                    key: const Key('host_bento_search_input'),
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: Color(0xFF111827),
+                    ),
+                    decoration: const InputDecoration(
+                      hintText:
+                          'Tìm kiếm biệt thự, mã đặt phòng (#46), hoặc tên khách...',
+                      hintStyle: TextStyle(
+                        fontSize: 13,
+                        color: Color(0xFF6B7684),
+                      ),
+                      filled: false,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      disabledBorder: InputBorder.none,
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(vertical: 8),
+                    ),
+                    onSubmitted: (val) => _handleDesktopSearch(val),
+                  ),
+                ),
+                if (_desktopSearchCtrl.text.isNotEmpty)
+                  GestureDetector(
+                    onTap: () {
+                      _desktopSearchCtrl.clear();
+                      setState(() {});
+                    },
+                    child: const Padding(
+                      padding: EdgeInsets.all(4),
+                      child: Icon(LucideIcons.x,
+                          size: 14, color: Color(0xFF6B7684)),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: 16),
+        Material(
+          color: Colors.transparent,
+          child: InkWell(
+            key: const Key('host_bento_add_property_btn'),
+            borderRadius: BorderRadius.circular(99),
+            onTap: () => _switchSection(HostPortalSection.newProperty),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFE11D48),
+                borderRadius: BorderRadius.circular(99),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x4DE11D48),
+                    blurRadius: 20,
+                    offset: Offset(0, 8),
+                  ),
+                ],
+              ),
+              child: const Text(
+                '+ Thêm chỗ nghỉ',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBentoKpiLeftColumn({
+    required int bookingsCount,
+    required int completedCount,
+    required String totalRevenueStr,
+  }) {
+    return SizedBox(
+      width: 360,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () => _switchSection(HostPortalSection.bookings),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 6),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'ĐƠN BÁN TUẦN NÀY',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: 0.8,
+                                color: Color(0xFF4B5563),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              '$bookingsCount đơn',
+                              style: const TextStyle(
+                                fontSize: 28,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF111827),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () => _switchSection(HostPortalSection.calendar),
+                      child: const Padding(
+                        padding:
+                            EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'TỈ LỆ LẤP PHÒNG',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: 0.8,
+                                color: Color(0xFF4B5563),
+                              ),
+                            ),
+                            SizedBox(height: 4),
+                            Text(
+                              '78.5%',
+                              style: TextStyle(
+                                fontSize: 28,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF111827),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Material(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(24),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(24),
+              onTap: () => _switchSection(HostPortalSection.bookings),
+              child: Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(LucideIcons.checkCircle2,
+                            size: 16, color: Color(0xFF111827)),
+                        SizedBox(width: 8),
+                        Text(
+                          'Đơn hoàn tất',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF111827),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '$completedCount đơn',
+                            style: const TextStyle(
+                              fontSize: 25,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF111827),
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEEF1F3),
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: const Text(
+                            '96%',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF111827),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(9),
+                      child: Container(
+                        height: 5,
+                        color: const Color(0xFFE5E7EB),
+                        child: FractionallySizedBox(
+                          alignment: Alignment.centerLeft,
+                          widthFactor: 0.96,
+                          child: Container(color: const Color(0xFF111827)),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Material(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(24),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(24),
+              onTap: () => _switchSection(HostPortalSection.reports),
+              child: Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(LucideIcons.wallet,
+                            size: 16, color: Color(0xFF111827)),
+                        SizedBox(width: 8),
+                        Text(
+                          'Doanh thu tổng',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF111827),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            totalRevenueStr,
+                            style: const TextStyle(
+                              fontSize: 25,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF111827),
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEEF1F3),
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: const Text(
+                            '+34%',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF111827),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(9),
+                      child: Container(
+                        height: 5,
+                        color: const Color(0xFFE5E7EB),
+                        child: FractionallySizedBox(
+                          alignment: Alignment.centerLeft,
+                          widthFactor: 0.34,
+                          child: Container(color: const Color(0xFF111827)),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBentoRevenueBarChartCard() {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(24),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(24),
+        onTap: () => _switchSection(HostPortalSection.reports),
+        child: Container(
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(24),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF1F3F5),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Center(
+                      child: Icon(LucideIcons.barChart2,
+                          size: 16, color: Color(0xFF111827)),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEEF1F3),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Text(
+                        _computeBentoReportAnalytics().peakBadgeText,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF111827),
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Builder(
+                builder: (_) {
+                  final bars = _computeBentoReportAnalytics().chartBars;
+                  return Column(
+                    children: [
+                      SizedBox(
+                        height: 152,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            for (final bar in bars)
+                              _buildBentoBar(
+                                bar.value,
+                                isPeak: bar.isPeak,
+                                amountText: _formatBarAmountVnd(bar.amount),
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          for (final bar in bars)
+                            Expanded(
+                              child: Center(
+                                child: Text(
+                                  bar.label,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: bar.isPeak
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                    color: bar.isPeak
+                                        ? const Color(0xFF111827)
+                                        : const Color(0xFF6B7684),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  );
+                },
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Phân tích doanh thu & Tăng trưởng tuần',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF111827),
+                ),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Theo dõi nhịp lưu trú, tối ưu hóa giá cuối tuần để đạt tỷ lệ lấp đầy tối đa.',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Color(0xFF6B7684),
+                  height: 1.4,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBentoBar(
+    double heightFactor, {
+    required bool isPeak,
+    String? amountText,
+  }) {
+    return Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            if (amountText != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    amountText,
+                    maxLines: 1,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: isPeak ? FontWeight.w800 : FontWeight.w600,
+                      color: const Color(0xFF111827),
+                    ),
+                  ),
+                ),
+              ),
+            Expanded(
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 56),
+                  child: FractionallySizedBox(
+                    heightFactor: heightFactor,
+                    widthFactor: 1.0,
+                    alignment: Alignment.bottomCenter,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: isPeak
+                            ? const Color(0xFF111827)
+                            : const Color(0xFFE8EBEE),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBentoBusinessEfficiencyCard() {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(24),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(24),
+        onTap: () => _switchSection(HostPortalSection.reports),
+        child: Container(
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(24),
+          ),
+          child: const Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Hiệu quả kinh doanh',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF111827),
+                    ),
+                  ),
+                  SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Lợi nhuận ròng',
+                                style: TextStyle(
+                                    fontSize: 12, color: Color(0xFF6B7684))),
+                            SizedBox(height: 4),
+                            Text('52.4Tr',
+                                style: TextStyle(
+                                    fontSize: 24,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF111827))),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Lượt xem phòng',
+                                style: TextStyle(
+                                    fontSize: 12, color: Color(0xFF6B7684))),
+                            SizedBox(height: 4),
+                            Text('2.45K',
+                                style: TextStyle(
+                                    fontSize: 24,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF111827))),
+                            Text('+18% ↗',
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF111827))),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              SizedBox(height: 20),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Tỉ lệ chốt đơn',
+                            style: TextStyle(
+                                fontSize: 12, color: Color(0xFF6B7684))),
+                        SizedBox(height: 4),
+                        Text('32.43%',
+                            style: TextStyle(
+                                fontSize: 24,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF111827))),
+                      ],
+                    ),
+                  ),
+                  SizedBox(
+                    width: 100,
+                    height: 40,
+                    child: CustomPaint(painter: BentoSparklinePainter()),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBentoGuestMessagesCard() {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(24),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(24),
+        onTap: () => _switchSection(HostPortalSection.messages),
+        child: Container(
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(24),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Tin nhắn khách',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF111827),
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: GestureDetector(
+                      onTap: () => _switchSection(HostPortalSection.messages),
+                      child: const Text(
+                        'Xem tất cả ›',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF6B7684),
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              _buildBentoMessageItem(
+                  'HL', 'Lê Hoàng Long', 'Tôi muốn nhận phòng sớm lúc 12h...',
+                  badgeCount: 1),
+              const SizedBox(height: 8),
+              _buildBentoMessageItem(
+                  'KA', 'Đặng Kim An', 'Biệt thự rất đẹp và sạch sẽ!',
+                  badgeCount: 0),
+              const SizedBox(height: 8),
+              _buildBentoMessageItem(
+                  'TH', 'Nguyễn Thu Hà', 'Cho mình xin vị trí xe 16 chỗ nhé',
+                  badgeCount: 2),
+              const SizedBox(height: 8),
+              _buildBentoMessageItem(
+                  'MQ', 'Trần Minh Quân', 'Đã chuyển cọc thành công.',
+                  badgeCount: 0),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBentoMessageItem(
+    String initials,
+    String name,
+    String snippet, {
+    int badgeCount = 0,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: () => _switchSection(HostPortalSection.messages),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          children: [
+            Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                color: const Color(0xFF111827),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Center(
+                child: Text(
+                  initials,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    name,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF111827),
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(
+                    snippet,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Color(0xFF6B7684),
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+            if (badgeCount > 0) ...[
+              const SizedBox(width: 8),
+              Container(
+                width: 16,
+                height: 16,
+                decoration: const BoxDecoration(
+                  color: Color(0xFF111827),
+                  shape: BoxShape.circle,
+                ),
+                child: Center(
+                  child: Text(
+                    '$badgeCount',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 9,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBentoListingBoard() {
+    return Container(
+      width: 390,
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(32),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Text(
+                  'Danh sách chỗ nghỉ',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF111827),
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              SizedBox(width: 8),
+              Text(
+                'Mới đăng ⌄',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF6B7684),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          _buildBentoListingItem(
+            imageAsset: 'assets/images/host_bento_listing_1.png',
+            price: '3.800.000 đ',
+            title: 'Palm Riverside Villa cao cấp',
+            location: 'Hồ Tràm, Xuyên Mộc, BR-VT',
+            beds: '4 PN',
+            baths: '4 WC',
+            area: '320 m²',
+          ),
+          const SizedBox(height: 14),
+          _buildBentoListingItem(
+            imageAsset: 'assets/images/host_bento_listing_2.png',
+            price: '1.250.000 đ',
+            title: 'Studio Biển Palm Oasis View đẹp',
+            location: 'Bãi Sau, TP. Vũng Tàu',
+            beds: '1 PN',
+            baths: '1 WC',
+            area: '65 m²',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBentoListingItem({
+    required String imageAsset,
+    required String price,
+    required String title,
+    required String location,
+    required String beds,
+    required String baths,
+    required String area,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: () => _switchSection(HostPortalSection.properties),
+        child: Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            border: Border.all(color: const Color(0xFFE6EAEC)),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: Image.asset(
+                  imageAsset,
+                  height: 115,
+                  width: double.infinity,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => Container(
+                    height: 115,
+                    color: const Color(0xFFDFE9EC),
+                    child: const Center(
+                      child: Icon(LucideIcons.home,
+                          size: 28, color: Color(0xFF9FB8BF)),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  Text(
+                    price,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF111827),
+                    ),
+                  ),
+                  const Spacer(),
+                  const Text(
+                    '/ đêm',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: Color(0xFF6B7684),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF111827),
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 2),
+              Text(
+                location,
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: Color(0xFF6B7684),
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  const Icon(LucideIcons.bed,
+                      size: 13, color: Color(0xFF6B7684)),
+                  const SizedBox(width: 4),
+                  Text(beds,
+                      style: const TextStyle(
+                          fontSize: 11, color: Color(0xFF6B7684))),
+                  const SizedBox(width: 12),
+                  const Icon(LucideIcons.bath,
+                      size: 13, color: Color(0xFF6B7684)),
+                  const SizedBox(width: 4),
+                  Text(baths,
+                      style: const TextStyle(
+                          fontSize: 11, color: Color(0xFF6B7684))),
+                  const SizedBox(width: 12),
+                  const Icon(LucideIcons.maximize2,
+                      size: 12, color: Color(0xFF6B7684)),
+                  const SizedBox(width: 4),
+                  Text(area,
+                      style: const TextStyle(
+                          fontSize: 11, color: Color(0xFF6B7684))),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _HostUnderlineTab extends StatelessWidget {
@@ -15290,4 +23932,65 @@ class _HostUnderlineTab extends StatelessWidget {
       ),
     );
   }
+}
+
+class BentoFacetLinesPainter extends CustomPainter {
+  const BentoFacetLinesPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = const Color(0x33FFFFFF)
+      ..strokeWidth = 1.0
+      ..style = PaintingStyle.stroke;
+
+    final cx = size.width / 2;
+    final cy = size.height / 2;
+
+    canvas.drawLine(Offset(0, cy), Offset(size.width, cy), paint);
+    canvas.drawLine(Offset(cx, 0), Offset(cx, size.height), paint);
+    canvas.drawLine(Offset.zero, Offset(size.width, size.height), paint);
+    canvas.drawLine(Offset(size.width, 0), Offset(0, size.height), paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class BentoSparklinePainter extends CustomPainter {
+  const BentoSparklinePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path();
+    final points = [
+      Offset(0, size.height * 0.70),
+      Offset(size.width * 0.30, size.height * 0.75),
+      Offset(size.width * 0.60, size.height * 0.35),
+      Offset(size.width * 0.85, size.height * 0.40),
+      Offset(size.width, size.height * 0.15),
+    ];
+
+    path.moveTo(points.first.dx, points.first.dy);
+    for (int i = 1; i < points.length; i++) {
+      path.lineTo(points[i].dx, points[i].dy);
+    }
+
+    final strokePaint = Paint()
+      ..color = const Color(0xFF111827)
+      ..strokeWidth = 2.0
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    canvas.drawPath(path, strokePaint);
+
+    final dotPaint = Paint()
+      ..color = const Color(0xFF111827)
+      ..style = PaintingStyle.fill;
+    canvas.drawCircle(points.last, 3.5, dotPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

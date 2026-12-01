@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../../app/theme/app_colors.dart';
+import '../../../../core/media/app_media_helper.dart';
 
 /// Compact Facebook Messenger style voice message bubble.
 /// Matches Messenger's minimalist pill design: [ ▶ ]  [ | · · | | | | | · | | | ]  [ 0:03 ]
@@ -11,16 +13,30 @@ class ChatAudioBubble extends StatefulWidget {
   final String audioUrl;
   final bool isMe;
   final String? caption;
+  @visibleForTesting
+  final AudioPlayer? player;
 
   const ChatAudioBubble({
     super.key,
     required this.audioUrl,
     required this.isMe,
     this.caption,
+    this.player,
   });
 
   /// Ensures only one audio message plays at a time across the entire chat
   static AudioPlayer? _activePlayer;
+
+  /// Infers an audio MIME type from [url] path extension (ignoring query string).
+  static String? inferMimeType(String url) {
+    final lower = url.toLowerCase().split('?').first;
+    if (lower.endsWith('.webm')) return 'audio/webm';
+    if (lower.endsWith('.wav')) return 'audio/wav';
+    if (lower.endsWith('.m4a') || lower.endsWith('.mp4')) return 'audio/mp4';
+    if (lower.endsWith('.mp3')) return 'audio/mpeg';
+    if (lower.endsWith('.ogg') || lower.endsWith('.opus')) return 'audio/ogg';
+    return null;
+  }
 
   @override
   State<ChatAudioBubble> createState() => _ChatAudioBubbleState();
@@ -32,6 +48,7 @@ class _ChatAudioBubbleState extends State<ChatAudioBubble> {
   Duration _duration = Duration.zero;
   Duration _position = Duration.zero;
   bool _isLoading = false;
+  bool _hasError = false;
 
   StreamSubscription<PlayerState>? _stateSub;
   StreamSubscription<Duration>? _durationSub;
@@ -56,7 +73,7 @@ class _ChatAudioBubbleState extends State<ChatAudioBubble> {
   @override
   void initState() {
     super.initState();
-    _player = AudioPlayer();
+    _player = widget.player ?? AudioPlayer();
 
     _stateSub = _player.onPlayerStateChanged.listen((state) {
       if (!mounted) return;
@@ -98,12 +115,24 @@ class _ChatAudioBubbleState extends State<ChatAudioBubble> {
   }
 
   Source _createSource(String url) {
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      return UrlSource(url);
-    } else if (url.startsWith('asset')) {
-      return AssetSource(url.replaceFirst('assets/', ''));
+    final trimmed = url.trim();
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      final webSafeUrl = AppMediaHelper.resolveWebR2ProxyUrl(trimmed);
+      return UrlSource(
+        webSafeUrl,
+        mimeType: ChatAudioBubble.inferMimeType(webSafeUrl),
+      );
+    } else if (trimmed.startsWith('asset')) {
+      return AssetSource(trimmed.replaceFirst('assets/', ''));
+    } else if (kIsWeb || trimmed.startsWith('/')) {
+      final resolved =
+          AppMediaHelper.sanitizeAndResolveNetworkUrl(trimmed) ?? trimmed;
+      return UrlSource(
+        resolved,
+        mimeType: ChatAudioBubble.inferMimeType(resolved),
+      );
     } else {
-      return DeviceFileSource(url);
+      return DeviceFileSource(trimmed);
     }
   }
 
@@ -122,6 +151,7 @@ class _ChatAudioBubbleState extends State<ChatAudioBubble> {
 
       setState(() {
         _isLoading = true;
+        _hasError = false;
       });
 
       try {
@@ -132,9 +162,11 @@ class _ChatAudioBubbleState extends State<ChatAudioBubble> {
           await _player.play(source);
         }
       } catch (e) {
+        debugPrint('[ChatAudioBubble] Failed to play ${widget.audioUrl}: $e');
         if (mounted) {
           setState(() {
             _isLoading = false;
+            _hasError = true;
           });
         }
       }
@@ -160,9 +192,11 @@ class _ChatAudioBubbleState extends State<ChatAudioBubble> {
     final isPlaying = _playerState == PlayerState.playing;
 
     // Time display: formatted as 0:03 just like Messenger
-    final displayTime = isPlaying || _position > Duration.zero
-        ? _formatDuration(_position)
-        : (_duration > Duration.zero ? _formatDuration(_duration) : '0:03');
+    final displayTime = _hasError
+        ? 'Lỗi phát'
+        : (isPlaying || _position > Duration.zero
+            ? _formatDuration(_position)
+            : (_duration > Duration.zero ? _formatDuration(_duration) : '0:03'));
 
     final progress = (_duration.inMilliseconds > 0)
         ? (_position.inMilliseconds / _duration.inMilliseconds).clamp(0.0, 1.0)

@@ -513,24 +513,9 @@ class AdminStudioAvatar extends StatelessWidget {
   /// Dựng ảnh đại diện tròn hoặc huy hiệu chữ viết tắt co giãn an toàn.
   @override
   Widget build(BuildContext context) {
-    final trimmedUrl = imageUrl?.trim() ?? '';
-    if (trimmedUrl.isNotEmpty && trimmedUrl != 'null' && trimmedUrl != '-') {
-      return ClipOval(
-        child: SizedBox(
-          width: size,
-          height: size,
-          child: AppImage(
-            imageUrl: trimmedUrl,
-            width: size,
-            height: size,
-          ),
-        ),
-      );
-    }
-
     // Giải thuật co giãn chữ viết tắt (initials) an toàn trong khung tròn cố định khi phóng chữ 1.3x–2.0x.
     final safePadding = (size * 0.14).clamp(4.0, 8.0);
-    return Container(
+    final initialsBadge = Container(
       width: size,
       height: size,
       padding: EdgeInsets.all(safePadding),
@@ -553,6 +538,25 @@ class AdminStudioAvatar extends StatelessWidget {
         ),
       ),
     );
+
+    final trimmedUrl = imageUrl?.trim() ?? '';
+    if (trimmedUrl.isNotEmpty && trimmedUrl != 'null' && trimmedUrl != '-') {
+      return ClipOval(
+        child: SizedBox(
+          width: size,
+          height: size,
+          child: AppImage(
+            imageUrl: trimmedUrl,
+            width: size,
+            height: size,
+            fit: BoxFit.cover,
+            errorWidget: initialsBadge,
+          ),
+        ),
+      );
+    }
+
+    return initialsBadge;
   }
 }
 

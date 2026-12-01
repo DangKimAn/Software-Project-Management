@@ -451,10 +451,55 @@ abstract final class AppMediaHelper {
       );
     }
 
+    final resolvedNetworkUrl = resolveWebR2ProxyUrl(
+      uri.toString(),
+      apiBaseUrl: apiBaseUrl,
+    );
+
     return AppMediaSourceResolution.network(
       rawInput: input,
-      resolvedUrl: uri.toString(),
+      resolvedUrl: resolvedNetworkUrl,
     );
+  }
+
+  static const Set<String> _publicR2ProxyFolders = <String>{
+    'chat',
+    'listings',
+    'avatars',
+    'misc',
+  };
+
+  /// On Flutter Web, routes public Cloudflare R2 (`*.r2.dev`) media URLs
+  /// through the backend's CORS-enabled `/api/uploads/public/*` proxy so
+  /// CanvasKit images and HTML5 `<audio>` voice notes never hit R2 CORS blocks.
+  static String resolveWebR2ProxyUrl(
+    String rawUrl, {
+    String? apiBaseUrl,
+  }) {
+    if (!kIsWeb) return rawUrl;
+    final uri = Uri.tryParse(rawUrl.trim());
+    if (uri == null || !uri.hasScheme || !uri.hasAuthority) return rawUrl;
+
+    final hostLower = uri.host.toLowerCase();
+    if (!hostLower.endsWith('.r2.dev')) return rawUrl;
+
+    final objectKey = uri.path.replaceFirst(RegExp(r'^/+'), '');
+    if (objectKey.isEmpty) return rawUrl;
+    final folder = objectKey.split('/').first.toLowerCase();
+    if (!_publicR2ProxyFolders.contains(folder)) return rawUrl;
+
+    var cleanBase = (apiBaseUrl ?? AppConfig.apiBaseUrl).trim();
+    if (cleanBase.isEmpty) return rawUrl;
+    while (cleanBase.endsWith('/')) {
+      cleanBase = cleanBase.substring(0, cleanBase.length - 1);
+    }
+    if (cleanBase.endsWith('/api')) {
+      cleanBase = cleanBase.substring(0, cleanBase.length - 4);
+    }
+    if (cleanBase.isEmpty) return rawUrl;
+
+    final querySuffix = uri.hasQuery ? '?${uri.query}' : '';
+    return '$cleanBase/api/uploads/public/$objectKey$querySuffix';
   }
 
   /// Convenience helper that returns a validated HTTP/HTTPS URL string, or `null` if invalid/unsafe.

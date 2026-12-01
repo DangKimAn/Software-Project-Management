@@ -7,7 +7,8 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 /// Bộ token thiết kế phong cách Studio Minimalist dành riêng cho khung giao diện và màn hình Tổng quan của Host Portal (nền sứ dịu, thanh điều hướng kính mờ, thẻ Bento không viền và thang chữ thanh thoát).
 abstract final class HostStudioTokens {
   // ── Surfaces & Frosted Layers ──
-  static const Color canvas = Color(0xFFF2F4F7);
+  static const Color canvas = Color(0xFFF7F5F0);
+  static const Color deepEmerald = Color(0xFF0F3E36);
   static const Color groupSurface = Color(0xFFF7F8FA);
   static const Color groupBorder = Color(0xFFFFFFFF);
   static const Color hairline = Color(0xFFECEEF2);
@@ -284,19 +285,25 @@ class HostStudioKpiCard extends StatelessWidget {
     super.key,
     required this.label,
     required this.value,
-    required this.icon,
+    this.icon,
+    this.showIcon = true,
+    this.iconBgColor,
+    this.iconColor,
     this.onTap,
   });
 
   final String label;
   final String value;
-  final IconData icon;
+  final IconData? icon;
+  final bool showIcon;
+  final Color? iconBgColor;
+  final Color? iconColor;
   final VoidCallback? onTap;
 
   /// Dựng thẻ KPI có hỗ trợ trợ năng `Semantics` và co chữ `FittedBox`.
   @override
   Widget build(BuildContext context) {
-    final radius = BorderRadius.circular(HostStudioTokens.cardRadius);
+    final radius = BorderRadius.circular(18);
     return Semantics(
       button: onTap != null,
       container: true,
@@ -307,28 +314,49 @@ class HostStudioKpiCard extends StatelessWidget {
           onTap: onTap,
           borderRadius: radius,
           child: Ink(
-            padding: const EdgeInsets.fromLTRB(16, 14, 14, 15),
+            padding: const EdgeInsets.fromLTRB(16, 16, 14, 16),
             decoration: BoxDecoration(
               color: HostStudioTokens.cardSurface,
               borderRadius: radius,
-              boxShadow: HostStudioTokens.cardShadow,
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.04),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ],
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(
-                      icon,
-                      size: 16,
-                      color: HostStudioTokens.iconMuted,
-                    ),
+                    if (showIcon && icon != null)
+                      Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(
+                          color: iconBgColor ?? HostStudioTokens.softCircle,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Center(
+                          child: Icon(
+                            icon,
+                            size: 19,
+                            color: iconColor ?? HostStudioTokens.iconInk,
+                          ),
+                        ),
+                      )
+                    else
+                      const SizedBox(height: 38),
                     Container(
-                      width: 30,
-                      height: 30,
+                      width: 24,
+                      height: 24,
                       decoration: const BoxDecoration(
-                        color: HostStudioTokens.softCircle,
+                        color: Colors.transparent,
                         shape: BoxShape.circle,
                       ),
                       child: Center(
@@ -336,29 +364,37 @@ class HostStudioKpiCard extends StatelessWidget {
                           LucideIcons.arrowUpRight,
                           size: 13.5,
                           color: onTap != null
-                              ? HostStudioTokens.iconInk
-                              : HostStudioTokens.iconMuted,
+                              ? HostStudioTokens.iconInk.withValues(alpha: 0.25)
+                              : Colors.transparent,
                         ),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 14),
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerLeft,
                   child: Text(
                     value,
-                    maxLines: 1,
-                    style: HostStudioTokens.kpiValue,
+                    maxLines: 2,
+                    style: HostStudioTokens.kpiValue.copyWith(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w800,
+                      height: 1.15,
+                    ),
                   ),
                 ),
-                const SizedBox(height: 5),
+                const SizedBox(height: 6),
                 Text(
                   label,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: HostStudioTokens.kpiLabel,
+                  style: HostStudioTokens.kpiLabel.copyWith(
+                    fontSize: 12.5,
+                    color: const Color(0xFF525866),
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ],
             ),

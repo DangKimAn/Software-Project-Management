@@ -11,7 +11,7 @@ import { authenticate } from "../../middlewares/authenticate.middleware";
 import { getUploadRateLimiter } from "../../middlewares/rate-limit.middleware";
 import { requireActiveUser } from "../../middlewares/require-active-user.middleware";
 // CONFLICT-RESOLVED: Hợp nhất danh sách thư mục công khai an toàn (`allowedPublicUploadFolders` không chứa `verifications`) với endpoint tải tệp trực tiếp `uploadDirectFile` của `origin/develop`.
-import { createPresignedUploadUrl, uploadDirectFile } from "./uploads.controller";
+import { createPresignedUploadUrl, proxyPublicR2Object, uploadDirectFile } from "./uploads.controller";
 import { allowedPublicUploadFolders } from "./uploads.service";
 
 const router = express.Router();
@@ -22,6 +22,8 @@ const upload = multer({
         fileSize: 25 * 1024 * 1024,
     },
 });
+
+router.get("/public/*key", proxyPublicR2Object);
 
 router.use(authenticate, requireActiveUser);
 

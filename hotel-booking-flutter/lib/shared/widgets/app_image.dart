@@ -1,8 +1,11 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../app/theme/app_colors.dart';
 import '../../core/config/app_config.dart';
 import '../../core/security/url_security_validator.dart';
+import 'app_image_web_fallback_stub.dart'
+    if (dart.library.html) 'app_image_web_fallback_web.dart' as web_fallback;
 
 /// Unified image loader supporting:
 /// - Full HTTP/HTTPS URLs
@@ -80,7 +83,7 @@ class AppImage extends StatelessWidget {
       }
     }
 
-    if (lowerBase == 'villa_bien.jpg') {
+    if (lowerBase == 'villa_bien.jpg' || lowerBase == 'sample_villa.jpg') {
       return 'assets/images/NDT05929-HDR1.jpg';
     }
 
@@ -155,7 +158,19 @@ class AppImage extends StatelessWidget {
                 color: AppColors.surfaceMuted,
               );
             },
-            errorBuilder: (_, __, ___) => errorWidget ?? _buildPlaceholder(),
+            errorBuilder: (_, __, ___) {
+              final fallback = errorWidget ?? _buildPlaceholder();
+              if (kIsWeb) {
+                return web_fallback.buildWebHtmlImageFallback(
+                  url: resolvedUrl,
+                  fit: fit,
+                  width: width,
+                  height: height,
+                  errorWidget: fallback,
+                );
+              }
+              return fallback;
+            },
           );
         }
       }

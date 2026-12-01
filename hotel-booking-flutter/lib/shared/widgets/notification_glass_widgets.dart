@@ -3,10 +3,13 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../app/di/providers.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_typography.dart';
+import '../../features/host/domain/host_models.dart';
+import '../../features/host/presentation/view_models/host_sheet_sync_notifier.dart';
 import 'app_notification_bell.dart';
 
 /// Phân loại biểu tượng hình học nét mảnh và sắc thái kính mờ pastel cho từng nhóm thông báo nghiệp vụ.
@@ -322,6 +325,7 @@ Future<void> showGlassNotificationsOverlay({
   required BuildContext context,
   required String Function(String raw) formatTime,
   required void Function(AppNotificationItem item) onSelectNotification,
+  bool includeHostSheetWarnings = false,
 }) {
   final disableAnimations = MediaQuery.disableAnimationsOf(context);
 
@@ -335,6 +339,7 @@ Future<void> showGlassNotificationsOverlay({
     pageBuilder: (dialogContext, _, __) {
       return _GlassNotificationsModal(
         formatTime: formatTime,
+        includeHostSheetWarnings: includeHostSheetWarnings,
         onClose: () => Navigator.of(dialogContext).pop(),
         onSelectItem: (item) {
           Navigator.of(dialogContext).pop();
@@ -361,16 +366,25 @@ class _GlassNotificationsModal extends ConsumerWidget {
   final String Function(String raw) formatTime;
   final VoidCallback onClose;
   final ValueChanged<AppNotificationItem> onSelectItem;
+  final bool includeHostSheetWarnings;
 
   const _GlassNotificationsModal({
     required this.formatTime,
     required this.onClose,
     required this.onSelectItem,
+    this.includeHostSheetWarnings = false,
   });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final notifState = ref.watch(notificationsProvider);
+    final sheetSyncState = includeHostSheetWarnings
+        ? ref.watch(hostSheetSyncNotifierProvider)
+        : null;
+    final openWarnings =
+        sheetSyncState?.statusPayload.openWarnings ?? const <HostSheetWarningItem>[];
+    final isSheetBusy = sheetSyncState?.isBusy ?? false;
+    final totalUnreadCount = notifState.unreadCount + openWarnings.length;
     final locale = ref.watch(localeProvider);
     final formatter = ref.watch(moneyFormatterProvider);
     final isEn = locale.startsWith('en');
@@ -451,10 +465,10 @@ class _GlassNotificationsModal extends ConsumerWidget {
                               children: [
                                 Text(
                                   isEn
-                                      ? 'Notifications (${notifState.unreadCount} unread)'
+                                      ? 'Notifications ($totalUnreadCount unread)'
                                       : (isKo
-                                          ? '알림 (${notifState.unreadCount}개 안 읽음)'
-                                          : 'Thông báo (${notifState.unreadCount} chưa đọc)'),
+                                          ? '알림 ($totalUnreadCount개 안 읽음)'
+                                          : 'Thông báo ($totalUnreadCount chưa đọc)'),
                                   style: const TextStyle(
                                     fontFamily: AppTypography.primaryFontFamily,
                                     fontFamilyFallback:
@@ -482,7 +496,8 @@ class _GlassNotificationsModal extends ConsumerWidget {
 
                           // Floating frosted-glass capsule list (or empty capsule)
                           Flexible(
-                            child: notifState.items.isEmpty
+                            child: (notifState.items.isEmpty &&
+                                    openWarnings.isEmpty)
                                 ? Padding(
                                     padding: const EdgeInsets.fromLTRB(
                                         14, 8, 14, 14),
@@ -504,11 +519,32 @@ class _GlassNotificationsModal extends ConsumerWidget {
                                       18,
                                     ),
                                     physics: const BouncingScrollPhysics(),
-                                    itemCount: notifState.items.length,
+                                    itemCount: openWarnings.length +
+                                        notifState.items.length,
                                     separatorBuilder: (_, __) =>
                                         const SizedBox(height: 12),
                                     itemBuilder: (context, index) {
-                                      final item = notifState.items[index];
+                                      if (index < openWarnings.length) {
+                                        final warning = openWarnings[index];
+                                        return _SheetSyncWarningGlassCard(
+                                          warning: warning,
+                                          isBusy: isSheetBusy,
+                                          onResolve: (action) async {
+                                            await ref
+                                                .read(
+                                                  hostSheetSyncNotifierProvider
+                                                      .notifier,
+                                                )
+                                                .resolveConflict(
+                                                  conflictId:
+                                                      warning.conflictId,
+                                                  action: action,
+                                                );
+                                          },
+                                        );
+                                      }
+                                      final item = notifState
+                                          .items[index - openWarnings.length];
                                       return _NotificationGlassCapsuleCard(
                                         item: item,
                                         timeText: formatTime(item.createdAt),
@@ -539,7 +575,7 @@ class _GlassNotificationsModal extends ConsumerWidget {
                                   key: const Key(
                                     'notification_overlay_bell_close_btn',
                                   ),
-                                  unreadCount: notifState.unreadCount,
+                                  unreadCount: totalUnreadCount,
                                   isOverlayTop: false,
                                   discDiameter: 50,
                                   boxWidth: 54,
@@ -558,6 +594,167 @@ class _GlassNotificationsModal extends ConsumerWidget {
                 );
               },
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SheetSyncWarningGlassCard extends StatelessWidget {
+  final HostSheetWarningItem warning;
+  final bool isBusy;
+  final Future<void> Function(String action) onResolve;
+
+  const _SheetSyncWarningGlassCard({
+    required this.warning,
+    required this.isBusy,
+    required this.onResolve,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isHigh = warning.severity == 'critical' || warning.severity == 'high';
+    final accentColor = isHigh ? AppColors.warning : AppColors.textPrimary;
+    final titleText = warning.listingTitle != null
+        ? (warning.listingId != null
+            ? '${warning.listingTitle} (#${warning.listingId})'
+            : warning.listingTitle!)
+        : 'Cảnh báo đồng bộ Google Sheets';
+
+    return Container(
+      key: Key('notif_sheet_sync_warning_${warning.conflictId}'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: isHigh
+              ? const Color(0xFFFDE68A)
+              : Colors.white.withValues(alpha: 0.8),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.05),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: isHigh
+                      ? const Color(0xFFFFFBEB)
+                      : const Color(0xFFF3F4F6),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  LucideIcons.triangleAlert,
+                  size: 17,
+                  color: accentColor,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      titleText,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF111827),
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      warning.description,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        height: 1.4,
+                        color: Color(0xFF374151),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (warning.canUndoBulkChange)
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size(96, 36),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    shape: const StadiumBorder(),
+                  ),
+                  onPressed:
+                      isBusy ? null : () => onResolve('undo_bulk_change'),
+                  child: const Text('Hoàn tác',
+                      style:
+                          TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                ),
+              if (warning.isStructuralConflict)
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size(110, 36),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    shape: const StadiumBorder(),
+                  ),
+                  onPressed:
+                      isBusy ? null : () => onResolve('repair_structure'),
+                  child: const Text('Phục hồi cấu trúc',
+                      style:
+                          TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                ),
+              OutlinedButton(
+                key: Key('notif_sheet_keep_locked_${warning.conflictId}'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF111827),
+                  backgroundColor: Colors.white,
+                  side: const BorderSide(color: Color(0xFFD1D5DB)),
+                  minimumSize: const Size(88, 36),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  shape: const StadiumBorder(),
+                ),
+                onPressed: isBusy ? null : () => onResolve('keep_locked'),
+                child: const Text('Giữ khóa',
+                    style:
+                        TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+              ),
+              if (warning.canUnlockSingleDay)
+                OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF111827),
+                    backgroundColor: Colors.white,
+                    side: const BorderSide(color: Color(0xFFD1D5DB)),
+                    minimumSize: const Size(110, 36),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    shape: const StadiumBorder(),
+                  ),
+                  onPressed: isBusy ? null : () => onResolve('unlock_if_safe'),
+                  child: const Text('Mở khóa nếu trống',
+                      style:
+                          TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                ),
+            ],
           ),
         ],
       ),

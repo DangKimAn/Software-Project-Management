@@ -2273,4 +2273,97 @@ describe("Google Sheets Agency Mode — Bidirectional Sync, RBAC, Safety & Edge 
         assert.equal(calDay22Unlocked.isBlockedByHost, false);
         assert.equal(calDay22Unlocked.isAvailable, true);
     });
+
+    it("getHostSheetSyncStatus only counts failed jobs after lastSyncedAt for the active integration", async () => {
+        const connectRes = await request(app)
+            .post("/api/host/sheet-sync/connect")
+            .set(hostAAuth)
+            .send({ spreadsheetUrlOrId: sheetUrlA });
+        assert.equal(connectRes.status, 200);
+
+        const integration = integrationsStore.find((i) => Number(i.hostUserId) === 101);
+        assert.ok(integration);
+        const lastSynced = new Date("2026-12-01T10:00:00.000Z");
+        integration.lastSyncedAt = lastSynced;
+
+        // 1. Old failed job before lastSyncedAt -> should NOT be counted
+        jobsStore.push({
+            jobId: 9001,
+            hostUserId: 101,
+            integrationId: integration.integrationId,
+            status: "failed",
+            createdAt: new Date("2026-11-30T09:00:00.000Z"),
+            updatedAt: new Date("2026-11-30T09:05:00.000Z"),
+        });
+        // 2. Failed job from another integration -> should NOT be counted
+        jobsStore.push({
+            jobId: 9002,
+            hostUserId: 101,
+            integrationId: 999999,
+            status: "failed",
+            createdAt: new Date("2026-12-01T10:05:00.000Z"),
+            updatedAt: new Date("2026-12-01T10:05:00.000Z"),
+        });
+        // 3. Active failed job after lastSyncedAt on active integration -> SHOULD be counted (1)
+        jobsStore.push({
+            jobId: 9003,
+            hostUserId: 101,
+            integrationId: integration.integrationId,
+            status: "failed",
+            createdAt: new Date("2026-12-01T10:05:00.000Z"),
+            updatedAt: new Date("2026-12-01T10:06:00.000Z"),
+        });
+
+        const statusRes = await request(app)
+            .get("/api/host/sheet-sync/status")
+            .set(hostAAuth);
+        assert.equal(statusRes.status, 200);
+        assert.equal(statusRes.body.data.stats.syncErrorsCount, 1);
+    });
+
+    it("syncHostSpreadsheetNow auto-resolves stale open conflicts when a full sync succeeds", async () => {
+        const connectRes = await request(app)
+            .post("/api/host/sheet-sync/connect")
+            .set(hostAAuth)
+            .send({ spreadsheetUrlOrId: sheetUrlA });
+        assert.equal(connectRes.status, 200);
+
+        const integration = integrationsStore.find((i) => Number(i.hostUserId) === 101);
+        assert.ok(integration);
+
+        // Seed 2 stale open conflicts created in earlier failed cycles
+        conflictsStore.push(
+            {
+                conflictId: 8001,
+                hostUserId: 101,
+                integrationId: integration.integrationId,
+                conflictType: "sync_error",
+                severity: "warning",
+                status: "open",
+                description: "Lỗi tạm thời trước đó 1",
+                createdAt: new Date(Date.now() - 60_000),
+                updatedAt: new Date(Date.now() - 60_000),
+            },
+            {
+                conflictId: 8002,
+                hostUserId: 101,
+                integrationId: integration.integrationId,
+                conflictType: "quota_limited",
+                severity: "warning",
+                status: "open",
+                description: "Lỗi tạm thời trước đó 2",
+                createdAt: new Date(Date.now() - 30_000),
+                updatedAt: new Date(Date.now() - 30_000),
+            },
+        );
+
+        const syncRes = await request(app)
+            .post("/api/host/sheet-sync/sync-now")
+            .set(hostAAuth)
+            .send({});
+        assert.equal(syncRes.status, 200);
+        assert.equal(syncRes.body.data.stats.openConflictsCount, 0);
+        assert.equal(syncRes.body.data.stats.syncErrorsCount, 0);
+        assert.equal(conflictsStore.every((c) => c.status === "resolved"), true);
+    });
 });

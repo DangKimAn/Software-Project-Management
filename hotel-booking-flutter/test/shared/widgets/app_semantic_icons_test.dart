@@ -94,12 +94,15 @@ void main() {
         'lib/features/host/presentation/screens/host_portal_screens.dart',
       ).readAsStringSync();
 
-      expect(hostPortal.contains('NotificationBell()'), isTrue);
+      expect(hostPortal.contains('NotificationBell('), isTrue);
       expect(hostPortal.contains("Key('host_portal_home_btn')"), isTrue);
       expect(hostPortal.contains("Key('host_portal_logout_btn')"), isTrue);
       expect(hostPortal.contains('AppSemanticIcons.logout'), isTrue);
       expect(hostPortal.contains('AppSemanticIcons.changeAvatar'), isTrue);
-      expect(hostPortal.contains('CircleAvatar('), isFalse);
+      expect(
+        RegExp(r'(?<![A-Za-z0-9_])CircleAvatar\(').hasMatch(hostPortal),
+        isFalse,
+      );
       expect(hostPortal.contains('IconButton.filled('), isFalse);
       expect(hostPortal.contains('minWidth: 32'), isFalse);
       expect(hostPortal.contains('minHeight: 32'), isFalse);

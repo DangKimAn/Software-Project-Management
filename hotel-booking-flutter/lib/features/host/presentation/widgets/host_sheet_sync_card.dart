@@ -28,6 +28,8 @@ Future<bool> _defaultExternalSpreadsheetLauncher(Uri uri) {
 class HostSheetSyncCard extends ConsumerWidget {
   final VoidCallback? onCalendarChanged;
   final ExternalSpreadsheetLauncher externalLauncher;
+  final bool showInlineWarnings;
+  final bool compactBentoMode;
 
   static const Color _studioDark = Color(0xFF141416);
   static const Color _studioSoftSurface = Color(0xFFF8F9FB);
@@ -37,12 +39,95 @@ class HostSheetSyncCard extends ConsumerWidget {
     super.key,
     this.onCalendarChanged,
     this.externalLauncher = _defaultExternalSpreadsheetLauncher,
+    this.showInlineWarnings = true,
+    this.compactBentoMode = false,
   });
 
   static String _formatDateTimeVi(DateTime? dt) {
     if (dt == null) return 'Chưa có lượt đồng bộ';
     final local = dt.toLocal();
     return DateFormat('HH:mm · dd/MM/yyyy').format(local);
+  }
+
+  void _showCenterStatusPopup(
+    BuildContext context, {
+    required String message,
+    required bool isError,
+  }) {
+    final bgSoft = isError ? AppColors.errorSoft : _studioDark;
+    final fgColor = isError ? AppColors.error : Colors.white;
+    final icon = isError ? LucideIcons.triangleAlert : LucideIcons.check;
+    final title = isError ? 'Thông báo lỗi' : 'Thành công';
+
+    showDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      builder: (dialogCtx) => Dialog(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 380),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 24, 24, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 52,
+                  height: 52,
+                  decoration: BoxDecoration(
+                    color: bgSoft,
+                    shape: BoxShape.circle,
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(icon, size: 26, color: fgColor),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF111827),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  message,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    height: 1.45,
+                    color: Color(0xFF4B5563),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _studioDark,
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size(0, 44),
+                      shape: const StadiumBorder(),
+                    ),
+                    onPressed: () => Navigator.of(dialogCtx).pop(),
+                    child: const Text(
+                      'Đóng',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _copyText(
@@ -316,6 +401,29 @@ class HostSheetSyncCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (compactBentoMode) {
+      ref.listen<HostSheetSyncViewState>(
+        hostSheetSyncNotifierProvider,
+        (prev, next) {
+          final success = next.actionSuccessMessage;
+          final error = next.actionErrorMessage;
+          if (success != null && success != prev?.actionSuccessMessage) {
+            _showCenterStatusPopup(
+              context,
+              message: success,
+              isError: false,
+            );
+          } else if (error != null && error != prev?.actionErrorMessage) {
+            _showCenterStatusPopup(
+              context,
+              message: error,
+              isError: true,
+            );
+          }
+        },
+      );
+    }
+
     final viewState = ref.watch(hostSheetSyncNotifierProvider);
     final payload = viewState.statusPayload;
     final integration = payload.integration;
@@ -326,7 +434,7 @@ class HostSheetSyncCard extends ConsumerWidget {
       label: 'Thẻ quản lý đồng bộ lịch Google Sheets của Chủ nhà',
       child: Container(
         key: const Key('host_sheet_sync_card'),
-        padding: const EdgeInsets.all(18),
+        padding: EdgeInsets.all(compactBentoMode ? 14 : 18),
         decoration: BoxDecoration(
           color: AppColors.surfaceBase,
           borderRadius: BorderRadius.circular(24),
@@ -379,7 +487,8 @@ class HostSheetSyncCard extends ConsumerWidget {
                   color: AppColors.textSecondary,
                 ),
               ),
-              if (viewState.actionSuccessMessage != null) ...[
+              if (!compactBentoMode &&
+                  viewState.actionSuccessMessage != null) ...[
                 const SizedBox(height: 10),
                 _buildFeedbackBanner(
                   icon: LucideIcons.circleCheck,
@@ -388,7 +497,7 @@ class HostSheetSyncCard extends ConsumerWidget {
                   message: viewState.actionSuccessMessage!,
                 ),
               ],
-              if (viewState.actionErrorMessage != null) ...[
+              if (!compactBentoMode && viewState.actionErrorMessage != null) ...[
                 const SizedBox(height: 10),
                 _buildFeedbackBanner(
                   icon: LucideIcons.triangleAlert,
@@ -441,7 +550,7 @@ class HostSheetSyncCard extends ConsumerWidget {
               const SizedBox(height: 12),
               _buildConnectedSheetBanner(integration),
               const SizedBox(height: 12),
-              _buildKpiGrid(payload.stats),
+              _buildKpiGrid(context, payload),
               if (integration.status.hasError ||
                   (integration.lastErrorMessage != null &&
                       integration.lastErrorMessage!.trim().isNotEmpty)) ...[
@@ -454,7 +563,8 @@ class HostSheetSyncCard extends ConsumerWidget {
                   integration,
                 ),
               ],
-              if (viewState.actionSuccessMessage != null) ...[
+              if (!compactBentoMode &&
+                  viewState.actionSuccessMessage != null) ...[
                 const SizedBox(height: 12),
                 _buildFeedbackBanner(
                   icon: LucideIcons.circleCheck,
@@ -463,7 +573,7 @@ class HostSheetSyncCard extends ConsumerWidget {
                   message: viewState.actionSuccessMessage!,
                 ),
               ],
-              if (viewState.actionErrorMessage != null) ...[
+              if (!compactBentoMode && viewState.actionErrorMessage != null) ...[
                 const SizedBox(height: 12),
                 _buildFeedbackBanner(
                   icon: LucideIcons.triangleAlert,
@@ -472,7 +582,7 @@ class HostSheetSyncCard extends ConsumerWidget {
                   message: viewState.actionErrorMessage!,
                 ),
               ],
-              if (payload.openWarnings.isNotEmpty) ...[
+              if (showInlineWarnings && payload.openWarnings.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 ...payload.openWarnings.take(3).map(
                       (warning) => Padding(
@@ -486,16 +596,18 @@ class HostSheetSyncCard extends ConsumerWidget {
                       ),
                     ),
               ],
-              const SizedBox(height: 12),
+              SizedBox(height: compactBentoMode ? 10 : 12),
               _buildPrimarySyncActions(
                 context,
                 ref,
                 viewState,
                 integration,
               ),
-              const SizedBox(height: 14),
-              _buildTogglesSection(ref, viewState, integration),
-              const SizedBox(height: 12),
+              if (!compactBentoMode) ...[
+                const SizedBox(height: 14),
+                _buildTogglesSection(ref, viewState, integration),
+              ],
+              SizedBox(height: compactBentoMode ? 10 : 12),
               _buildConnectedActionsRow(
                 context,
                 ref,
@@ -683,7 +795,159 @@ class HostSheetSyncCard extends ConsumerWidget {
     );
   }
 
-  Widget _buildKpiGrid(HostSheetSyncStats stats) {
+  void _showSyncErrorsDetailDialog(
+    BuildContext context,
+    HostSheetSyncStatusPayload payload,
+  ) {
+    final integration = payload.integration;
+    final warnings = payload.openWarnings;
+    final lastError = integration?.lastErrorMessage?.trim() ?? '';
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        return Dialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480, maxHeight: 520),
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(
+                        LucideIcons.triangleAlert,
+                        color: AppColors.error,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Chi tiết lỗi đồng bộ (${payload.stats.syncErrorsCount})',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF111827),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        icon: const Icon(LucideIcons.x, size: 18),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  if (lastError.isNotEmpty) ...[
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.errorSoft,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        lastError,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: AppColors.error,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  if (warnings.isEmpty && lastError.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 16),
+                      child: Text(
+                        'Có tác vụ đồng bộ gặp lỗi ở lần chạy gần nhất. Vui lòng thử bấm "Đồng bộ ngay" hoặc "Khởi tạo lịch chuẩn".',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          color: Color(0xFF4B5563),
+                        ),
+                      ),
+                    )
+                  else if (warnings.isNotEmpty)
+                    Flexible(
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: warnings.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 8),
+                        itemBuilder: (_, idx) {
+                          final w = warnings[idx];
+                          final title = [
+                            if ((w.listingTitle ?? '').trim().isNotEmpty)
+                              w.listingTitle!.trim(),
+                            if ((w.conflictDate ?? '').trim().isNotEmpty)
+                              w.conflictDate!.trim(),
+                          ].join(' • ');
+                          return Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF9FAFB),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: _studioBorder),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (title.isNotEmpty) ...[
+                                  Text(
+                                    title,
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF111827),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                ],
+                                Text(
+                                  w.description,
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    color: Color(0xFF4B5563),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  const SizedBox(height: 16),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: ElevatedButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF111827),
+                        foregroundColor: Colors.white,
+                        shape: const StadiumBorder(),
+                      ),
+                      child: const Text('Đóng'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildKpiGrid(
+    BuildContext context,
+    HostSheetSyncStatusPayload payload,
+  ) {
+    final stats = payload.stats;
     final items = <({Key key, String label, String value, bool isAlert})>[
       (
         key: const Key('sheet_sync_kpi_total_listings'),
@@ -733,45 +997,50 @@ class HostSheetSyncCard extends ConsumerWidget {
                         color: _studioBorder,
                       ),
                     Expanded(
-                      child: Container(
-                        key: items[i].key,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 12,
-                        ),
-                        color: items[i].isAlert
-                            ? AppColors.errorSoft
-                            : Colors.transparent,
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Text(
-                              items[i].value,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.w800,
-                                height: 1.15,
-                                color: items[i].isAlert
-                                    ? AppColors.error
-                                    : AppColors.textPrimary,
+                      child: InkWell(
+                        onTap: items[i].isAlert
+                            ? () => _showSyncErrorsDetailDialog(context, payload)
+                            : null,
+                        child: Container(
+                          key: items[i].key,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 12,
+                          ),
+                          color: items[i].isAlert
+                              ? AppColors.errorSoft
+                              : Colors.transparent,
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(
+                                items[i].value,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w800,
+                                  height: 1.15,
+                                  color: items[i].isAlert
+                                      ? AppColors.error
+                                      : AppColors.textPrimary,
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              items[i].label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w500,
-                                color: items[i].isAlert
-                                    ? AppColors.error
-                                    : AppColors.textSecondary,
+                              const SizedBox(height: 4),
+                              Text(
+                                items[i].label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                  color: items[i].isAlert
+                                      ? AppColors.error
+                                      : AppColors.textSecondary,
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -1490,53 +1759,58 @@ class HostSheetSyncCard extends ConsumerWidget {
                       ? null
                       : () => _confirmInitializeCalendar(context, ref),
                 ),
-                const Divider(height: 1, indent: 44, color: _studioBorder),
-                buildUtilityRow(
-                  tileKey: const Key('sheet_sync_logs_btn'),
-                  icon: LucideIcons.history,
-                  title: 'Nhật ký đồng bộ',
-                  subtitle: 'Tra cứu lịch sử thay đổi trên trang tính',
-                  onTap: () => _showChangeLogsSheet(context, ref),
-                ),
-                const Divider(height: 1, indent: 44, color: _studioBorder),
-                buildUtilityRow(
-                  tileKey: const Key('sheet_sync_guide_btn'),
-                  icon: LucideIcons.info,
-                  title: 'Hướng dẫn màu lịch',
-                  subtitle: 'Ý nghĩa các màu trống, giữ chỗ & khóa lịch',
-                  tooltipMessage: 'Quy ước màu',
-                  onTap: () => _showGuideDialog(context),
-                ),
+                if (!compactBentoMode) ...[
+                  const Divider(height: 1, indent: 44, color: _studioBorder),
+                  buildUtilityRow(
+                    tileKey: const Key('sheet_sync_logs_btn'),
+                    icon: LucideIcons.history,
+                    title: 'Nhật ký đồng bộ',
+                    subtitle: 'Tra cứu lịch sử thay đổi trên trang tính',
+                    onTap: () => _showChangeLogsSheet(context, ref),
+                  ),
+                  const Divider(height: 1, indent: 44, color: _studioBorder),
+                  buildUtilityRow(
+                    tileKey: const Key('sheet_sync_guide_btn'),
+                    icon: LucideIcons.info,
+                    title: 'Hướng dẫn màu lịch',
+                    subtitle: 'Ý nghĩa các màu trống, giữ chỗ & khóa lịch',
+                    tooltipMessage: 'Quy ước màu',
+                    onTap: () => _showGuideDialog(context),
+                  ),
+                ],
               ],
             ),
           ),
         ),
-        const SizedBox(height: 6),
-        Center(
-          child: TextButton.icon(
-            key: const Key('sheet_sync_disconnect_btn'),
-            style: TextButton.styleFrom(
-              foregroundColor: AppColors.error,
-              minimumSize: const Size(120, 48),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              shape: const StadiumBorder(),
-            ),
-            onPressed: viewState.isBusy
-                ? null
-                : () => _confirmDisconnect(context, ref),
-            icon: const Icon(
-              LucideIcons.unlink,
-              size: 15,
-              color: AppColors.error,
-            ),
-            label: const Text(
-              'Ngắt kết nối Google Sheets',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        if (!compactBentoMode) ...[
+          const SizedBox(height: 6),
+          Center(
+            child: TextButton.icon(
+              key: const Key('sheet_sync_disconnect_btn'),
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.error,
+                minimumSize: const Size(120, 48),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                shape: const StadiumBorder(),
+              ),
+              onPressed: viewState.isBusy
+                  ? null
+                  : () => _confirmDisconnect(context, ref),
+              icon: const Icon(
+                LucideIcons.unlink,
+                size: 15,
+                color: AppColors.error,
+              ),
+              label: const Text(
+                'Ngắt kết nối Google Sheets',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              ),
             ),
           ),
-        ),
+        ],
       ],
     );
   }

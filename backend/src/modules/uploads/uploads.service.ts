@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import path from "path";
 
-import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 import { ApiError } from "../../common/api-error";
@@ -327,4 +327,52 @@ export const uploadBufferToR2 = async ({
         contentType,
         size: buffer.length,
     };
+};
+
+export const getPublicR2Object = async (rawObjectKey: string, rangeHeader?: string) => {
+    let decodedKey = rawObjectKey;
+    try {
+        decodedKey = decodeURIComponent(rawObjectKey);
+    } catch {
+        throw new ApiError(400, "Invalid object key");
+    }
+
+    const normalizedKey = decodedKey.replace(/^\/+/, "").trim();
+    if (!normalizedKey || normalizedKey.includes("..") || normalizedKey.includes("\\")) {
+        throw new ApiError(400, "Invalid object key");
+    }
+
+    const [folder] = normalizedKey.split("/");
+    if (!folder || !allowedFoldersSet.has(folder)) {
+        throw new ApiError(403, "Access to this upload folder is forbidden");
+    }
+
+    const r2Config = assertRequiredR2Env();
+    const client = createR2Client(r2Config);
+
+    try {
+        const result = await client.send(
+            new GetObjectCommand({
+                Bucket: r2Config.bucket,
+                Key: normalizedKey,
+                ...(rangeHeader ? { Range: rangeHeader } : {}),
+            }),
+        );
+
+        return {
+            body: result.Body,
+            contentType: result.ContentType || "application/octet-stream",
+            contentLength: result.ContentLength,
+            contentRange: result.ContentRange,
+            acceptRanges: result.AcceptRanges || "bytes",
+            etag: result.ETag,
+            statusCode: result.ContentRange ? 206 : 200,
+        };
+    } catch (error: unknown) {
+        const err = error as { name?: string; $metadata?: { httpStatusCode?: number } };
+        if (err?.name === "NoSuchKey" || err?.$metadata?.httpStatusCode === 404) {
+            throw new ApiError(404, "File not found");
+        }
+        throw error;
+    }
 };

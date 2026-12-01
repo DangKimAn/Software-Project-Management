@@ -12,6 +12,7 @@
   "scripts": {
     "dev": "nodemon --exec ts-node src/index.ts",
     "db:check": "ts-node src/scripts/check-db-connection.ts",
+    "r2:cors": "ts-node src/scripts/configure-r2-cors.ts",
     "db:seed": "ts-node src/scripts/seed.ts",
     "mock:upcoming": "ts-node src/scripts/mock-guest-upcoming-booking.ts",
     "db:ensure-runtime-schema": "ts-node src/scripts/ensure-runtime-schema.ts",

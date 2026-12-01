@@ -1822,6 +1822,23 @@ export const runHostSheetSyncCycle = async (
         integration.syncRevision = Number(integration.syncRevision ?? 0) + 1;
         await integration.save();
 
+        // Auto-resolve stale open conflicts from earlier cycles once this sync succeeds.
+        await HostSheetSyncConflict.update(
+            {
+                status: "resolved",
+                resolvedByUserId: hostUserId,
+                resolvedAt: now,
+            },
+            {
+                where: {
+                    hostUserId,
+                    integrationId: integration.integrationId,
+                    status: "open",
+                    createdAt: { [Op.lt]: now },
+                },
+            },
+        );
+
         return {
             importedBlocksCount,
             importedUnblocksCount,
@@ -2411,7 +2428,11 @@ export const getHostSheetSyncStatus = async (hostUserId: number) => {
             HostSheetSyncJob.count({
                 where: {
                     hostUserId,
+                    integrationId: integration.integrationId,
                     status: "failed",
+                    ...(integration.lastSyncedAt
+                        ? { updatedAt: { [Op.gt]: integration.lastSyncedAt } }
+                        : {}),
                 },
             }),
             HostSheetSyncJob.count({

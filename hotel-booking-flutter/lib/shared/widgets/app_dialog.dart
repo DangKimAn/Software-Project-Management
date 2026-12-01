@@ -333,7 +333,7 @@ class _AppActionSheet extends StatelessWidget {
                 ),
                 IconButton(
                   onPressed: onCancel,
-                  icon: const Icon(Icons.close, size: 20, color: Color(0xFF64748B)),
+                  icon: const Icon(LucideIcons.x, size: 20, color: Color(0xFF64748B)),
                   padding: EdgeInsets.zero,
                   constraints:
                       const BoxConstraints(minWidth: 36, minHeight: 36),

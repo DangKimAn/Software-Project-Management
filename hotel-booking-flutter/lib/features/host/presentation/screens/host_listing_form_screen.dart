@@ -1361,6 +1361,10 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
             ),
           )
         : SingleChildScrollView(
+            primary: false,
+            physics: widget.embedded
+                ? const NeverScrollableScrollPhysics()
+                : null,
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
             child: Center(
               child: ConstrainedBox(
