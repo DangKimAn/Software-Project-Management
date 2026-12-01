@@ -634,7 +634,7 @@ void main() {
             );
           }
           return ResponseBody.fromString(
-            jsonEncode({'items': []}),
+            jsonEncode({'items': <dynamic>[]}),
             200,
             headers: {
               Headers.contentTypeHeader: [Headers.jsonContentType],
@@ -736,7 +736,7 @@ void main() {
             );
           }
           return ResponseBody.fromString(
-            jsonEncode({'items': []}),
+            jsonEncode({'items': <dynamic>[]}),
             200,
             headers: {
               Headers.contentTypeHeader: [Headers.jsonContentType],
@@ -832,7 +832,7 @@ void main() {
             );
           }
           return ResponseBody.fromString(
-            jsonEncode({'items': []}),
+            jsonEncode({'items': <dynamic>[]}),
             200,
             headers: {
               Headers.contentTypeHeader: [Headers.jsonContentType],

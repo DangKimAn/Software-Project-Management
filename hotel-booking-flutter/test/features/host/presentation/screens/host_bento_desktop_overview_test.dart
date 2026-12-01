@@ -450,12 +450,12 @@ void main() {
           ..httpClientAdapter = _FakeAdapter(
             responder: (options) {
               if (options.path == '/api/host/listings/mine') {
-                return _jsonResponse({'items': []});
+                return _jsonResponse({'items': <dynamic>[]});
               }
               if (options.path == '/api/host/bookings') {
                 return _jsonResponse({'items': manyBookings});
               }
-              return _jsonResponse({'data': {}});
+              return _jsonResponse({'data': <String, dynamic>{}});
             },
           );
         final manyRepo = HostRepository(manyDio);
