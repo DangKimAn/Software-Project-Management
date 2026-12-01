@@ -228,10 +228,6 @@ const sanitizeIdentityVisionResult = (parsed: IdentityVisionResult): IdentityVis
 export const analyzeIdentityDocument = async (input: AnalyzeIdentityInput): Promise<IdentityVisionResult> => {
     const env = getEnv();
 
-    if (!env.openaiApiKey) {
-        throw new ApiError(503, "OPENAI_API_KEY is not configured on the server");
-    }
-
     let resolvedImageUrl: string;
 
     if (input.fileBuffer) {
@@ -253,6 +249,10 @@ export const analyzeIdentityDocument = async (input: AnalyzeIdentityInput): Prom
         resolvedImageUrl = await assertSafeExternalUrlResolved(input.imageUrl, "imageUrl");
     } else {
         throw new ApiError(400, "Vui lòng cung cấp tệp ảnh hoặc URL ảnh giấy tờ căn cước.");
+    }
+
+    if (!env.openaiApiKey) {
+        throw new ApiError(503, "OPENAI_API_KEY is not configured on the server");
     }
 
     const client = new OpenAI({ apiKey: env.openaiApiKey });
