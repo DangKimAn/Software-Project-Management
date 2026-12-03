@@ -72,17 +72,26 @@ class AdminStudioGroupCard extends StatelessWidget {
   /// Dựng khung nhóm thẻ Bento kèm thanh tiêu đề tự động xuống dòng khi không đủ chiều ngang.
   @override
   Widget build(BuildContext context) {
+    final isDesktop = MediaQuery.sizeOf(context).width >= 1024;
     return Container(
       width: double.infinity,
-      padding: padding,
+      padding: isDesktop ? const EdgeInsets.all(20) : padding,
       decoration: BoxDecoration(
-        color: AdminStudioTokens.groupSurface,
-        borderRadius: BorderRadius.circular(AdminStudioTokens.groupRadius),
-        border: Border.all(
-          color: AdminStudioTokens.groupBorder,
-          width: 1.2,
+        color: isDesktop ? Colors.white : AdminStudioTokens.groupSurface,
+        borderRadius: BorderRadius.circular(
+          isDesktop
+              ? AdminStudioTokens.bentoCardRadius
+              : AdminStudioTokens.groupRadius,
         ),
-        boxShadow: AdminStudioTokens.groupShadow,
+        border: Border.all(
+          color: isDesktop
+              ? AdminStudioTokens.bentoCardBorder
+              : AdminStudioTokens.groupBorder,
+          width: isDesktop ? 1.0 : 1.2,
+        ),
+        boxShadow: isDesktop
+            ? AdminStudioTokens.bentoCardShadow
+            : AdminStudioTokens.groupShadow,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -112,6 +121,92 @@ class AdminStudioGroupCard extends StatelessWidget {
           ],
           child,
         ],
+      ),
+    );
+  }
+}
+
+/// Thẻ Bento trắng phẳng đồng bộ phong cách Host Bento Studio (viền mảnh `#ECEEF2`, không blur).
+class AdminBentoCard extends StatelessWidget {
+  const AdminBentoCard({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(20),
+    this.borderRadius = AdminStudioTokens.bentoCardRadius,
+    this.backgroundColor = Colors.white,
+    this.borderColor = AdminStudioTokens.bentoCardBorder,
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final double borderRadius;
+  final Color backgroundColor;
+  final Color borderColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: backgroundColor,
+        borderRadius: BorderRadius.circular(borderRadius),
+        border: Border.all(color: borderColor, width: 1),
+        boxShadow: AdminStudioTokens.bentoCardShadow,
+      ),
+      child: child,
+    );
+  }
+}
+
+/// Huy hiệu trạng thái/vai trò nền đặc sắc nét, chữ trắng, không dấu chấm và không blur.
+class AdminSolidBadge extends StatelessWidget {
+  const AdminSolidBadge({
+    super.key,
+    required this.label,
+    required this.backgroundColor,
+    this.foregroundColor = Colors.white,
+    this.minWidth = 96,
+    this.padding = const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+  });
+
+  final String label;
+  final Color backgroundColor;
+  final Color foregroundColor;
+  final double minWidth;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    return ConstrainedBox(
+      constraints: BoxConstraints(minWidth: minWidth),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: backgroundColor,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Padding(
+          padding: padding,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: foregroundColor,
+                    height: 1.2,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -644,11 +739,15 @@ class AdminStudioPillDropdown<T> extends StatelessWidget {
     required this.value,
     required this.items,
     required this.onChanged,
+    this.selectedItemBuilder,
     this.minHeight = 40,
     this.width,
     this.maxWidth,
     this.isExpanded = true,
     this.fillColor = Colors.white,
+    this.dropdownColor = Colors.white,
+    this.menuBorderRadius = 18.0,
+    this.menuElevation = 6,
     this.border,
     this.boxShadow = AdminStudioTokens.cardShadow,
     this.padding = const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
@@ -658,11 +757,15 @@ class AdminStudioPillDropdown<T> extends StatelessWidget {
   final T value;
   final List<DropdownMenuItem<T>> items;
   final ValueChanged<T?>? onChanged;
+  final DropdownButtonBuilder? selectedItemBuilder;
   final double minHeight;
   final double? width;
   final double? maxWidth;
   final bool isExpanded;
   final Color fillColor;
+  final Color dropdownColor;
+  final double menuBorderRadius;
+  final int menuElevation;
   final BoxBorder? border;
   final List<BoxShadow>? boxShadow;
   final EdgeInsetsGeometry padding;
@@ -685,26 +788,41 @@ class AdminStudioPillDropdown<T> extends StatelessWidget {
         border: border,
         boxShadow: boxShadow,
       ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<T>(
-          value: value,
-          isExpanded: true,
-          isDense: true,
-          icon: Padding(
-            padding: EdgeInsets.only(left: isExpanded ? 0 : 5),
-            child: const Icon(
-              LucideIcons.chevronDown,
-              size: 14,
-              color: AdminStudioTokens.iconMuted,
-            ),
-          ),
-          style: textStyle ??
-              AdminStudioTokens.pillText.copyWith(
-                fontWeight: FontWeight.w400,
-                color: AdminStudioTokens.inkPrimary,
+      child: Theme(
+        data: Theme.of(context).copyWith(
+          focusColor: Colors.transparent,
+          hoverColor: Colors.transparent,
+          highlightColor: Colors.transparent,
+          splashColor: Colors.transparent,
+          canvasColor: dropdownColor,
+        ),
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<T>(
+            value: value,
+            isExpanded: true,
+            isDense: true,
+            dropdownColor: dropdownColor,
+            elevation: menuElevation,
+            borderRadius: BorderRadius.circular(menuBorderRadius),
+            selectedItemBuilder: selectedItemBuilder,
+            icon: Padding(
+              padding: EdgeInsets.only(left: isExpanded ? 4 : 6),
+              child: Icon(
+                LucideIcons.chevronDown,
+                size: 15,
+                color: onChanged == null
+                    ? AdminStudioTokens.inkSubtle
+                    : AdminStudioTokens.iconSecondary,
               ),
-          items: items,
-          onChanged: onChanged,
+            ),
+            style: textStyle ??
+                AdminStudioTokens.pillText.copyWith(
+                  fontWeight: FontWeight.w400,
+                  color: AdminStudioTokens.inkPrimary,
+                ),
+            items: items,
+            onChanged: onChanged,
+          ),
         ),
       ),
     );

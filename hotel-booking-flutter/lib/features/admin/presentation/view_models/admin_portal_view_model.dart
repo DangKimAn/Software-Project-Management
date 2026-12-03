@@ -8,6 +8,7 @@ import '../../data/admin_repository.dart';
 
 export '../../data/admin_api_client.dart'
     show
+        AdminLogsPageResult,
         AdminModerationPolicy,
         AdminOverviewStats,
         AdminPaginatedResult,
@@ -246,6 +247,11 @@ class AdminPortalViewModel {
     );
   }
 
+  /// Lấy số dư quỹ tiền mặt thực tế hệ thống đang giữ (`tiền thu - hoàn khách - chi trả Host`).
+  Future<int> getAdminTreasuryBalance() {
+    return _adminRepo.getAdminTreasuryBalance();
+  }
+
   /// Phê duyệt và kích hoạt lệnh giải ngân cho đơn rút tiền `payoutId` của Chủ nhà.
   Future<Map<String, dynamic>> disburseHostPayout(String payoutId) {
     return _adminRepo.disburseHostPayout(payoutId);
@@ -345,6 +351,23 @@ class AdminPortalViewModel {
     String reason,
   ) {
     return _adminRepo.rejectAdminReport(reportId, reason);
+  }
+
+  /// Truy vấn nhật ký hệ thống tập trung (`audit_logs`, `security_logs`, `notification_logs`).
+  Future<AdminLogsPageResult> getAdminLogsPaginated({
+    String type = 'all',
+    String search = '',
+    int page = 1,
+    int limit = 20,
+    String sort = 'desc',
+  }) {
+    return _adminRepo.getAdminLogsPaginated(
+      type: type,
+      search: search,
+      page: page,
+      limit: limit,
+      sort: sort,
+    );
   }
 
   // Giải thuật khởi tạo kênh trò chuyện hỗ trợ trực tiếp với người dùng và làm mới danh sách hội thoại.

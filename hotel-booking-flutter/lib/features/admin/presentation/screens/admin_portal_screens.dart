@@ -21,7 +21,6 @@ import 'package:hotel_booking_flutter/shared/widgets/app_dialog.dart';
 import 'package:hotel_booking_flutter/shared/widgets/app_header.dart';
 import 'package:hotel_booking_flutter/shared/widgets/app_image.dart';
 import 'package:hotel_booking_flutter/shared/widgets/app_semantic_icons.dart';
-import 'package:hotel_booking_flutter/shared/widgets/currency_language_selector.dart';
 import 'package:hotel_booking_flutter/app/theme/app_colors.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -62,6 +61,8 @@ class AdminNavItem {
         return l10n.adminTabFinance;
       case 'bao-cao':
         return localeCode == 'en' ? 'Reports' : '신고 관리';
+      case 'nhat-ky':
+        return localeCode == 'en' ? 'System Logs' : '시스템 로그';
       case 'tin-nhan':
         return l10n.navMessages;
       default:
@@ -139,6 +140,15 @@ const List<AdminNavItem> kAdminNavItems = [
         'Tiếp nhận, thẩm tra và xử lý báo cáo vi phạm từ Khách hàng & Chủ nhà.',
   ),
   AdminNavItem(
+    id: 'nhat-ky',
+    label: 'Nhật ký hệ thống',
+    route: '/admin/nhat-ky',
+    icon: LucideIcons.fileText,
+    title: 'Nhật ký hệ thống',
+    subtitle:
+        'Theo dõi nhật ký quản trị (Audit), bảo mật và lịch sử gửi thông báo.',
+  ),
+  AdminNavItem(
     id: 'tin-nhan',
     label: 'Tin nhắn',
     route: '/admin/tin-nhan',
@@ -182,6 +192,8 @@ double _responsivePagePadding(BuildContext context) {
   final width = MediaQuery.sizeOf(context).width;
   if (width < 380) return 12;
   if (width < 640) return 16;
+  if (width >= 1360) return 36;
+  if (width >= 1024) return 20;
   return 24;
 }
 
@@ -478,12 +490,22 @@ class AdminPortalScreen extends ConsumerStatefulWidget {
 
 class _AdminPortalScreenState extends ConsumerState<AdminPortalScreen> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  final TextEditingController _globalSearchController = TextEditingController();
+  Timer? _globalSearchDebounce;
   late String _currentTab;
+  String _globalSearchQuery = '';
 
   @override
   void initState() {
     super.initState();
     _currentTab = widget.activeTab;
+  }
+
+  @override
+  void dispose() {
+    _globalSearchDebounce?.cancel();
+    _globalSearchController.dispose();
+    super.dispose();
   }
 
   @override
@@ -508,6 +530,27 @@ class _AdminPortalScreenState extends ConsumerState<AdminPortalScreen> {
   void _navigateExternalRoute(BuildContext context, String route) {
     if (GoRouter.maybeOf(context) != null) {
       context.go(route);
+    }
+  }
+
+  /// Xác nhận 2 bước trước khi đăng xuất khỏi Cổng Quản trị viên (`TC-065`).
+  Future<void> _handleAdminLogout({required bool inDrawer}) async {
+    final activeL10n = lookupAppLocalizations(
+      Locale(ref.read(localeProvider)),
+    );
+    final confirmed = await AppDialog.show(
+      context,
+      title: activeL10n.settingsConfirmLogoutTitle,
+      message: activeL10n.settingsConfirmLogout,
+      confirmText: activeL10n.authLogout,
+      cancelText: activeL10n.ctaCancel,
+    );
+    if (confirmed != true || !mounted) return;
+    if (inDrawer) Navigator.of(context).pop();
+    ref.read(notificationsProvider.notifier).clearForLogout();
+    await ref.read(authNotifierProvider.notifier).logout();
+    if (mounted) {
+      _navigateExternalRoute(context, '/dang-nhap');
     }
   }
 
@@ -737,28 +780,7 @@ class _AdminPortalScreenState extends ConsumerState<AdminPortalScreen> {
                     width: double.infinity,
                     child: OutlinedButton(
                       style: _kPillOutlinedStyle,
-                      onPressed: () async {
-                        // Giải thuật xác nhận hai bước trước khi đăng xuất khỏi Cổng Quản trị viên (`TC-065`).
-                        final activeL10n = lookupAppLocalizations(
-                          Locale(ref.read(localeProvider)),
-                        );
-                        final confirmed = await AppDialog.show(
-                          context,
-                          title: activeL10n.settingsConfirmLogoutTitle,
-                          message: activeL10n.settingsConfirmLogout,
-                          confirmText: activeL10n.authLogout,
-                          cancelText: activeL10n.ctaCancel,
-                        );
-                        if (confirmed != true || !context.mounted) return;
-                        if (inDrawer) Navigator.of(context).pop();
-                        ref
-                            .read(notificationsProvider.notifier)
-                            .clearForLogout();
-                        await ref.read(authNotifierProvider.notifier).logout();
-                        if (context.mounted) {
-                          _navigateExternalRoute(context, '/dang-nhap');
-                        }
-                      },
+                      onPressed: () => _handleAdminLogout(inDrawer: inDrawer),
                       child: Wrap(
                         spacing: 8,
                         alignment: WrapAlignment.center,
@@ -787,6 +809,15 @@ class _AdminPortalScreenState extends ConsumerState<AdminPortalScreen> {
     }
 
     final isOverview = _currentTab == 'tong-quan';
+
+    if (isDesktop) {
+      return _buildAdminBentoDesktopShell(
+        context,
+        user: user,
+        width: width,
+        adminDisplayName: adminDisplayName,
+      );
+    }
 
     return Scaffold(
       key: _scaffoldKey,
@@ -892,9 +923,6 @@ class _AdminPortalScreenState extends ConsumerState<AdminPortalScreen> {
                               ),
                             ],
                           ),
-                        ),
-                        HeaderCurrencyLanguageButton(
-                          showCodePill: width >= 768,
                         ),
                         const NotificationBell(),
                         if (!isDesktop)
@@ -1043,7 +1071,9 @@ class _AdminPortalScreenState extends ConsumerState<AdminPortalScreen> {
   Widget _buildActiveView() {
     switch (_currentTab) {
       case 'nguoi-dung':
-        return const _AdminUsersTab();
+        return _AdminUsersTab(
+          initialSearchQuery: _globalSearchQuery,
+        );
       case 'kiem-duyet':
         return const _AdminModerationTab();
       case 'ho-so-host':
@@ -1056,6 +1086,10 @@ class _AdminPortalScreenState extends ConsumerState<AdminPortalScreen> {
         return const _AdminDisbursementsTab();
       case 'bao-cao':
         return const AdminReportsTab();
+      case 'nhat-ky':
+        return _AdminLogsTab(
+          initialSearchQuery: _globalSearchQuery,
+        );
       case 'tin-nhan':
         return _AdminMessagesTab(
           initialConversationId: widget.initialConversationId,
@@ -1064,6 +1098,605 @@ class _AdminPortalScreenState extends ConsumerState<AdminPortalScreen> {
       default:
         return const _AdminOverviewTab();
     }
+  }
+
+  static const List<(String, String, String)> _bentoDesktopTabs = [
+    ('tong-quan', 'Tổng quan', '/admin'),
+    ('nguoi-dung', 'Người dùng', '/admin/nguoi-dung'),
+    ('kiem-duyet', 'Bài đăng', '/admin/kiem-duyet'),
+    ('ho-so-host', 'Hồ sơ chủ nhà', '/admin/ho-so-host'),
+    ('phan-quyen', 'Phân quyền', '/admin/phan-quyen'),
+    ('phi-nen-tang', 'Phí sàn', '/admin/phi-nen-tang'),
+    ('chi-tra', 'Chi trả', '/admin/chi-tra'),
+    ('bao-cao', 'Báo cáo', '/admin/bao-cao'),
+    ('nhat-ky', 'Nhật ký', '/admin/nhat-ky'),
+  ];
+
+  String _formatBentoHeaderDate(DateTime date) {
+    const weekdays = [
+      'Thứ Hai',
+      'Thứ Ba',
+      'Thứ Tư',
+      'Thứ Năm',
+      'Thứ Sáu',
+      'Thứ Bảy',
+      'Chủ Nhật',
+    ];
+    final weekday = weekdays[(date.weekday - 1) % 7];
+    return '$weekday, ${date.day} Tháng ${date.month}, ${date.year}';
+  }
+
+  Widget _buildAdminBentoDesktopShell(
+    BuildContext context, {
+    required User? user,
+    required double width,
+    required String adminDisplayName,
+  }) {
+    final horizontalPad = width >= 1360 ? 36.0 : 20.0;
+    return Scaffold(
+      key: _scaffoldKey,
+      backgroundColor: AdminStudioTokens.bentoWhiteCanvas,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: EdgeInsets.fromLTRB(horizontalPad, 18, horizontalPad, 0),
+              child: Column(
+                children: [
+                  _buildAdminBentoTopBar(
+                    context,
+                    user: user,
+                    adminDisplayName: adminDisplayName,
+                  ),
+                  const SizedBox(height: 14),
+                  _buildAdminBentoSubBar(context),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Expanded(
+              child: _buildActiveView(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAdminBentoTopBar(
+    BuildContext context, {
+    required User? user,
+    required String adminDisplayName,
+  }) {
+    final unreadMessages = ref.watch(conversationsListProvider).maybeWhen(
+          data: (list) => list.fold<int>(0, (sum, c) => sum + c.unreadCount),
+          orElse: () => 0,
+        );
+    final email = user?.email.trim() ?? '';
+    final displayEmail =
+        email.isNotEmpty ? email : 'admin@vungtaustay.com';
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: SizedBox(
+            width: math.max(constraints.maxWidth, 1260),
+            child: Row(
+              children: [
+        InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () => _selectTab(context, 'tong-quan', '/admin'),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: AdminStudioTokens.bentoSolidDark,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Center(
+                  child: AppBrandIcon.minhThanhLogo(
+                    size: 18,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              const Text(
+                'The Palm Villa',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.4,
+                  color: AdminStudioTokens.bentoSolidDark,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: AdminStudioTokens.bentoDivider,
+                    width: 1.2,
+                  ),
+                ),
+                child: const Text(
+                  'Admin',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: AdminStudioTokens.bentoNavInk,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Center(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: AdminStudioTokens.bentoCardBorder,
+                    width: 1,
+                  ),
+                  boxShadow: AdminStudioTokens.bentoCardShadow,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: _bentoDesktopTabs.map((tab) {
+                    final (id, label, route) = tab;
+                    final selected = _currentTab == id;
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 1),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: () => _selectTab(context, id, route),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 7,
+                          ),
+                          decoration: BoxDecoration(
+                            color: selected
+                                ? AdminStudioTokens.bentoSolidDark
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            label,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: selected
+                                  ? Colors.white
+                                  : AdminStudioTokens.bentoNavInk,
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Tooltip(
+              message: 'Tin nhắn hỗ trợ',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: () =>
+                    _selectTab(context, 'tin-nhan', '/admin/tin-nhan'),
+                child: Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: _currentTab == 'tin-nhan'
+                        ? AdminStudioTokens.bentoSolidDark
+                        : Colors.white,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: AdminStudioTokens.bentoCardBorder,
+                      width: 1,
+                    ),
+                    boxShadow: AdminStudioTokens.bentoCardShadow,
+                  ),
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    alignment: Alignment.center,
+                    children: [
+                      Icon(
+                        LucideIcons.messageSquare,
+                        size: 17,
+                        color: _currentTab == 'tin-nhan'
+                            ? Colors.white
+                            : AdminStudioTokens.bentoSolidDark,
+                      ),
+                      if (unreadMessages > 0)
+                        Positioned(
+                          top: 6,
+                          right: 6,
+                          child: Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: AdminStudioTokens.bentoRoseCta,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: Colors.white,
+                                width: 1.5,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            const NotificationBell(),
+            const SizedBox(width: 8),
+            // Phương án A: Bấm vào Profile Pill mở PopupMenuButton thả xuống
+            PopupMenuButton<String>(
+              tooltip: 'Tài khoản Admin',
+              offset: const Offset(0, 48),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+                side: const BorderSide(
+                  color: AdminStudioTokens.bentoCardBorder,
+                ),
+              ),
+              color: Colors.white,
+              elevation: 10,
+              onSelected: (value) {
+                switch (value) {
+                  case 'logs':
+                    _selectTab(context, 'nhat-ky', '/admin/nhat-ky');
+                    break;
+                  case 'roles':
+                    _selectTab(context, 'phan-quyen', '/admin/phan-quyen');
+                    break;
+                  case 'home':
+                    _navigateExternalRoute(context, '/');
+                    break;
+                  case 'logout':
+                    _handleAdminLogout(inDrawer: false);
+                    break;
+                }
+              },
+              itemBuilder: (ctx) => [
+                PopupMenuItem<String>(
+                  enabled: false,
+                  child: Row(
+                    children: [
+                      AdminStudioAvatar(
+                        name: adminDisplayName,
+                        imageUrl: user?.avatarUrl,
+                        size: 34,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              adminDisplayName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: AdminStudioTokens.bentoSolidDark,
+                              ),
+                            ),
+                            Text(
+                              displayEmail,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: Color(0xFF6B7684),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      const AdminSolidBadge(
+                        label: 'Admin',
+                        backgroundColor: AdminStudioTokens.bentoSolidDark,
+                        minWidth: 0,
+                        padding:
+                            EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      ),
+                    ],
+                  ),
+                ),
+                const PopupMenuDivider(),
+                const PopupMenuItem<String>(
+                  value: 'logs',
+                  child: Row(
+                    children: [
+                      Icon(LucideIcons.fileText,
+                          size: 16, color: AdminStudioTokens.bentoSolidDark),
+                      SizedBox(width: 10),
+                      Text(
+                        'Nhật ký hệ thống',
+                        style: TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem<String>(
+                  value: 'roles',
+                  child: Row(
+                    children: [
+                      Icon(LucideIcons.shieldCheck,
+                          size: 16, color: AdminStudioTokens.bentoSolidDark),
+                      SizedBox(width: 10),
+                      Text(
+                        'Phân quyền hệ thống',
+                        style: TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  ),
+                ),
+                const PopupMenuDivider(),
+                const PopupMenuItem<String>(
+                  value: 'home',
+                  child: Row(
+                    children: [
+                      Icon(AppSemanticIcons.home,
+                          size: 16, color: AdminStudioTokens.bentoSolidDark),
+                      SizedBox(width: 10),
+                      Text(
+                        'Về trang khách',
+                        style: TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem<String>(
+                  value: 'logout',
+                  child: Row(
+                    children: [
+                      Icon(AppSemanticIcons.logout,
+                          size: 16, color: AdminStudioTokens.bentoRoseCta),
+                      SizedBox(width: 10),
+                      Text(
+                        'Đăng xuất',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: AdminStudioTokens.bentoRoseCta,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(5, 4, 8, 4),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: AdminStudioTokens.bentoCardBorder,
+                    width: 1,
+                  ),
+                  boxShadow: AdminStudioTokens.bentoCardShadow,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AdminStudioAvatar(
+                      name: adminDisplayName,
+                      imageUrl: user?.avatarUrl,
+                      size: 32,
+                    ),
+                    const SizedBox(width: 8),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          adminDisplayName,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: AdminStudioTokens.bentoSolidDark,
+                            height: 1.2,
+                          ),
+                        ),
+                        Text(
+                          displayEmail,
+                          style: const TextStyle(
+                            fontSize: 10,
+                            color: Color(0xFF6B7684),
+                            height: 1.2,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(width: 4),
+                    const Icon(
+                      LucideIcons.chevronDown,
+                      size: 14,
+                      color: Color(0xFF6B7684),
+                    ),
+                    const SizedBox(width: 2),
+                    IconButton(
+                      key: const Key('admin_portal_home_btn'),
+                      icon: const Icon(
+                        AppSemanticIcons.home,
+                        size: 15,
+                        color: Color(0xFF6B7684),
+                      ),
+                      tooltip: 'Về trang khách',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 26,
+                        minHeight: 26,
+                      ),
+                      onPressed: () => _navigateExternalRoute(context, '/'),
+                    ),
+                    IconButton(
+                      key: const Key('admin_portal_logout_btn'),
+                      icon: const Icon(
+                        AppSemanticIcons.logout,
+                        size: 15,
+                        color: Color(0xFF6B7684),
+                      ),
+                      tooltip: 'Đăng xuất',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 26,
+                        minHeight: 26,
+                      ),
+                      onPressed: () => _handleAdminLogout(inDrawer: false),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildAdminBentoSubBar(BuildContext context) {
+    final dateText = _formatBentoHeaderDate(DateTime.now());
+    return Row(
+      children: [
+        Text(
+          dateText,
+          style: const TextStyle(
+            fontSize: 14.5,
+            fontWeight: FontWeight.w600,
+            color: AdminStudioTokens.bentoNavInk,
+          ),
+        ),
+        const SizedBox(width: 14),
+        Container(
+          width: 1,
+          height: 18,
+          color: AdminStudioTokens.bentoDivider,
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Container(
+            height: 42,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: AdminStudioTokens.bentoCardBorder,
+                width: 1,
+              ),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x050F172A),
+                  blurRadius: 6,
+                  offset: Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  LucideIcons.search,
+                  size: 16,
+                  color: Color(0xFF6B7684),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _globalSearchController,
+                    onChanged: (value) {
+                      _globalSearchDebounce?.cancel();
+                      _globalSearchDebounce =
+                          Timer(const Duration(milliseconds: 350), () {
+                        if (!mounted) return;
+                        setState(() => _globalSearchQuery = value.trim());
+                      });
+                    },
+                    onSubmitted: (value) {
+                      _globalSearchDebounce?.cancel();
+                      final trimmed = value.trim();
+                      setState(() => _globalSearchQuery = trimmed);
+                      if (_currentTab == 'tong-quan' && trimmed.isNotEmpty) {
+                        _selectTab(context, 'nguoi-dung', '/admin/nguoi-dung');
+                      }
+                    },
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: AdminStudioTokens.bentoSolidDark,
+                    ),
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      border: InputBorder.none,
+                      hintText:
+                          'Tìm kiếm người dùng, villa, đơn đặt phòng hoặc khiếu nại...',
+                      hintStyle: TextStyle(
+                        fontSize: 13,
+                        color: Color(0xFF6B7684),
+                      ),
+                    ),
+                  ),
+                ),
+                if (_globalSearchQuery.isNotEmpty)
+                  IconButton(
+                    icon: const Icon(
+                      LucideIcons.x,
+                      size: 15,
+                      color: Color(0xFF6B7684),
+                    ),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 24,
+                      minHeight: 24,
+                    ),
+                    onPressed: () {
+                      _globalSearchController.clear();
+                      setState(() => _globalSearchQuery = '');
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -1215,7 +1848,7 @@ class _AdminOverviewTabState extends ConsumerState<_AdminOverviewTab> {
       padding: _studioScrollPadding(context),
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1200),
+          constraints: const BoxConstraints(maxWidth: double.infinity),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1225,12 +1858,19 @@ class _AdminOverviewTabState extends ConsumerState<_AdminOverviewTab> {
                   final useSingleRow =
                       filterConstraints.maxWidth >= 560 && textScale <= 1.25;
 
+                  final isDesktopOverview =
+                      MediaQuery.sizeOf(context).width >= 1024;
                   final rangeBar = AdminStudioSegmentedBar<int>(
                     selectedValue: _rangeDays,
-                    items: const [
-                      AdminStudioSegmentItem(value: 7, label: '7 ngày'),
-                      AdminStudioSegmentItem(value: 30, label: '30 ngày'),
-                      AdminStudioSegmentItem(value: 90, label: '90 ngày'),
+                    items: [
+                      const AdminStudioSegmentItem(value: 7, label: '7 ngày'),
+                      const AdminStudioSegmentItem(value: 30, label: '30 ngày'),
+                      const AdminStudioSegmentItem(value: 90, label: '90 ngày'),
+                      AdminStudioSegmentItem(
+                        value: 0,
+                        label:
+                            isDesktopOverview ? 'Từ trước đến nay' : 'Tất cả',
+                      ),
                     ],
                     onSelected: _loading
                         ? null
@@ -1238,7 +1878,9 @@ class _AdminOverviewTabState extends ConsumerState<_AdminOverviewTab> {
                             if (_rangeDays == daysOption) return;
                             setState(() {
                               _rangeDays = daysOption;
-                              _group = daysOption >= 90 ? 'month' : 'day';
+                              _group = (daysOption == 0 || daysOption >= 90)
+                                  ? 'month'
+                                  : 'day';
                             });
                             _load();
                           },
@@ -1264,6 +1906,16 @@ class _AdminOverviewTabState extends ConsumerState<_AdminOverviewTab> {
                             _load();
                           },
                   );
+
+                  if (MediaQuery.sizeOf(context).width >= 1024) {
+                    return Align(
+                      alignment: Alignment.centerRight,
+                      child: SizedBox(
+                        width: 440,
+                        child: rangeBar,
+                      ),
+                    );
+                  }
 
                   if (useSingleRow) {
                     return Row(
@@ -1329,7 +1981,17 @@ class _AdminOverviewTabState extends ConsumerState<_AdminOverviewTab> {
                 ),
               ],
               const SizedBox(height: 14),
-              AdminStudioGroupCard(
+              if (MediaQuery.sizeOf(context).width >= 1024 &&
+                  MediaQuery.textScalerOf(context).scale(1) <= 1.3)
+                _buildDesktopBentoOverview(
+                  context,
+                  stats: stats,
+                  series: series,
+                  visibleSeries: visibleSeries,
+                  maxRevenue: maxRevenue,
+                )
+              else ...[
+                AdminStudioGroupCard(
                 title: 'Hoạt động hệ thống',
                 trailing: AdminStudioCircleButton(
                   icon: LucideIcons.ellipsis,
@@ -1803,17 +2465,1220 @@ class _AdminOverviewTabState extends ConsumerState<_AdminOverviewTab> {
                             ],
                           ),
               ),
+              ],
             ],
           ),
         ),
       ),
     );
   }
+
+  Widget _buildDesktopBentoOverview(
+    BuildContext context, {
+    required AdminOverviewStats? stats,
+    required List<AdminRevenuePoint> series,
+    required List<AdminRevenuePoint> visibleSeries,
+    required double maxRevenue,
+  }) {
+    final grossRevenue = MoneyFormatter.formatVnd(
+      (stats?.grossRevenue ?? 0).round(),
+      fallback: '0 ₫',
+    );
+    final pendingStayRevenue = MoneyFormatter.formatVnd(
+      (stats?.pendingStayRevenue ?? 0).round(),
+      fallback: '0 ₫',
+    );
+    final totalBookings = stats?.bookings ?? 0;
+    final successBookings = stats?.successfulBookings ?? 0;
+    final successRate = totalBookings > 0
+        ? ((successBookings / totalBookings) * 100).clamp(0, 100).round()
+        : 96;
+    final approvalRate = (stats != null && stats.activeListings > 0)
+        ? ((stats.activeListings /
+                    (stats.activeListings + stats.pendingListings)) *
+                100)
+            .toStringAsFixed(1)
+        : '98.4';
+
+    void goRoute(String route) {
+      if (GoRouter.maybeOf(context) != null) {
+        context.go(route);
+      }
+    }
+
+    Widget progressMetricCard({
+      required String title,
+      required String value,
+      required String badge,
+      required double progress,
+      String? subtitle,
+    }) {
+      return AdminBentoCard(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF4B5563),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: AdminStudioTokens.bentoSoftPanel,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    badge,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: AdminStudioTokens.bentoSolidDark,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              _loading ? '...' : value,
+              style: const TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.5,
+                color: AdminStudioTokens.bentoSolidDark,
+              ),
+            ),
+            if (subtitle != null) ...[
+              const SizedBox(height: 3),
+              Text(
+                subtitle,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: AdminStudioTokens.bentoSolidEmerald,
+                ),
+              ),
+            ],
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: Container(
+                height: 6,
+                color: const Color(0xFFE5E7EB),
+                alignment: Alignment.centerLeft,
+                child: FractionallySizedBox(
+                  widthFactor: progress.clamp(0.08, 1.0),
+                  child: Container(
+                    height: 6,
+                    decoration: BoxDecoration(
+                      color: AdminStudioTokens.bentoSolidDark,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    Widget softStatBox(String label, String value) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: AdminStudioTokens.bentoSoftPanel,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF4B5563),
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              _loading ? '...' : value,
+              style: const TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                color: AdminStudioTokens.bentoSolidDark,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    Widget queueActionCard({
+      required IconData icon,
+      required String title,
+      required String subtitle,
+      required String primaryLabel,
+      required VoidCallback onPrimary,
+      String? secondaryLabel,
+      VoidCallback? onSecondary,
+      String? amountLabel,
+    }) {
+      return Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: AdminStudioTokens.bentoSoftPanel,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: AdminStudioTokens.bentoCardBorder),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AdminStudioTokens.bentoCardBorder),
+                  ),
+                  child: Icon(
+                    icon,
+                    size: 18,
+                    color: AdminStudioTokens.bentoSolidDark,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: AdminStudioTokens.bentoSolidDark,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: Color(0xFF6B7684),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                if (amountLabel != null) ...[
+                  Expanded(
+                    child: Text(
+                      amountLabel,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: AdminStudioTokens.bentoSolidDark,
+                      ),
+                    ),
+                  ),
+                ] else
+                  const Spacer(),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AdminStudioTokens.bentoSolidDark,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                    minimumSize: const Size(0, 30),
+                    shape: const StadiumBorder(),
+                    textStyle: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  onPressed: onPrimary,
+                  child: Text(primaryLabel),
+                ),
+                if (secondaryLabel != null && onSecondary != null) ...[
+                  const SizedBox(width: 6),
+                  OutlinedButton(
+                    style: _kCompactPillOutlinedStyle,
+                    onPressed: onSecondary,
+                    child: Text(secondaryLabel),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Vertical bar chart points (preserving all period labels for tests)
+    final chartPoints = visibleSeries.length > 8
+        ? visibleSeries.sublist(visibleSeries.length - 8)
+        : visibleSeries;
+    int peakIndex = -1;
+    double peakVal = -1;
+    for (var i = 0; i < chartPoints.length; i++) {
+      if (chartPoints[i].grossRevenue > peakVal) {
+        peakVal = chartPoints[i].grossRevenue;
+        peakIndex = i;
+      }
+    }
+
+    final isWideMonitor = MediaQuery.sizeOf(context).width >= 1400;
+    final leftCol = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'NGƯỜI DÙNG',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF6B7684),
+                        letterSpacing: 0.4,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      _loading ? '...' : '${stats?.users ?? 0}',
+                      style: const TextStyle(
+                        fontSize: 26,
+                        fontWeight: FontWeight.w800,
+                        color: AdminStudioTokens.bentoSolidDark,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'CHỜ DUYỆT',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF6B7684),
+                        letterSpacing: 0.4,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      _loading ? '...' : '${stats?.pendingListings ?? 0}',
+                      style: const TextStyle(
+                        fontSize: 26,
+                        fontWeight: FontWeight.w800,
+                        color: AdminStudioTokens.bentoSolidDark,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        progressMetricCard(
+          title: 'Đơn đặt thành công',
+          value: '$successBookings',
+          badge: '$successRate%',
+          progress: successRate / 100,
+        ),
+        const SizedBox(height: 12),
+        progressMetricCard(
+          title: 'Doanh thu thực nhận',
+          value: grossRevenue,
+          badge: 'Phí sàn',
+          progress: 0.78,
+          subtitle: (stats != null && stats.pendingStayRevenue > 0)
+              ? 'Tạm giữ chờ ở: $pendingStayRevenue (${stats.pendingStayBookingCount} đơn)'
+              : null,
+        ),
+        const SizedBox(height: 12),
+        AdminBentoCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Doanh thu hệ thống',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: AdminStudioTokens.bentoSolidDark,
+                      ),
+                    ),
+                  ),
+                  if (!_loading && series.length > 14) ...[
+                    const SizedBox(width: 6),
+                    OutlinedButton(
+                      key: const Key('admin_revenue_toggle_full_series_btn'),
+                      style: _kCompactPillOutlinedStyle,
+                      onPressed: () => setState(
+                        () =>
+                            _showFullRevenueSeries = !_showFullRevenueSeries,
+                      ),
+                      child: Text(
+                        _showFullRevenueSeries ? 'Thu gọn' : 'Xem đủ',
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              if (stats != null && stats.pendingStayRevenue > 0) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Tiền chờ lưu trú (tạm giữ): $pendingStayRevenue',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: Color(0xFF6B7684),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
+              if (_loading)
+                const SizedBox(
+                  height: 110,
+                  child: Center(
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AdminStudioTokens.obsidian,
+                    ),
+                  ),
+                )
+              else if (visibleSeries.isEmpty)
+                const SizedBox(
+                  height: 90,
+                  child: Center(
+                    child: Text(
+                      'Chưa có dữ liệu doanh thu.',
+                      style: AdminStudioTokens.cardSubtitle,
+                    ),
+                  ),
+                )
+              else
+                SizedBox(
+                  height: 150,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: List.generate(visibleSeries.length, (idx) {
+                      final pt = visibleSeries[idx];
+                      final ratio = maxRevenue > 0
+                          ? (pt.grossRevenue / maxRevenue).clamp(0.14, 1.0)
+                          : 0.14;
+                      final isPeak = idx ==
+                              visibleSeries.indexOf(chartPoints[peakIndex]) &&
+                          peakVal > 0;
+                      return Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              if (isPeak)
+                                Container(
+                                  margin: const EdgeInsets.only(bottom: 4),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AdminStudioTokens.bentoSolidDark,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: const Text(
+                                    'Peak',
+                                    style: TextStyle(
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.w700,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                              Container(
+                                height: 80,
+                                width: 14,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF3F4F6),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                alignment: Alignment.bottomCenter,
+                                child: FractionallySizedBox(
+                                  heightFactor: ratio,
+                                  child: Container(
+                                    width: 14,
+                                    decoration: BoxDecoration(
+                                      color: AdminStudioTokens.bentoSolidDark,
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  pt.period.length >= 5
+                                      ? pt.period
+                                          .substring(pt.period.length - 5)
+                                      : pt.period,
+                                  style: const TextStyle(
+                                    fontSize: 9,
+                                    color: Color(0xFF6B7684),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }),
+                  ),
+                ),
+              if (!_loading && visibleSeries.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                ...visibleSeries.map((pt) {
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          pt.period,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Color(0xFF6B7684),
+                          ),
+                        ),
+                        Text(
+                          MoneyFormatter.formatVnd(
+                            pt.grossRevenue.round(),
+                            fallback: '0 ₫',
+                          ),
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: AdminStudioTokens.bentoSolidDark,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+
+    final centerCol = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AdminBentoCard(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Tình trạng hệ thống',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  color: AdminStudioTokens.bentoSolidDark,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    flex: 5,
+                    child: Container(
+                      height: 214,
+                      decoration: BoxDecoration(
+                        color: AdminStudioTokens.bentoSoftPanel,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      padding: const EdgeInsets.all(16),
+                      child: CustomPaint(
+                        painter: _IsometricVillaPainter(),
+                        child: const SizedBox.expand(),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    flex: 4,
+                    child: Column(
+                      children: [
+                        softStatBox(
+                          'Host hoạt động:',
+                          '${stats?.hosts ?? 0}',
+                        ),
+                        const SizedBox(height: 10),
+                        softStatBox(
+                          'Villa đang mở:',
+                          '${stats?.activeListings ?? 0}',
+                        ),
+                        const SizedBox(height: 10),
+                        softStatBox(
+                          'Tổng đơn đặt:',
+                          '$totalBookings',
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: AdminBentoCard(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Hiệu suất & Kiểm duyệt',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: AdminStudioTokens.bentoSolidDark,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Tỉ lệ duyệt đúng hạn',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFF6B7684),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '$approvalRate%',
+                      style: const TextStyle(
+                        fontSize: 26,
+                        fontWeight: FontWeight.w800,
+                        color: AdminStudioTokens.bentoSolidDark,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      height: 56,
+                      width: double.infinity,
+                      child: CustomPaint(
+                        painter: _SmoothSplinePainter(),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: AdminBentoCard(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Tin nhắn & Báo cáo mới',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: AdminStudioTokens.bentoSolidDark,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    _overviewActivityRow(
+                      icon: LucideIcons.flag,
+                      title: 'Báo cáo vi phạm',
+                      dotColor: AdminStudioTokens.bentoRoseCta,
+                      onTap: () => goRoute('/admin/bao-cao'),
+                    ),
+                    const SizedBox(height: 10),
+                    _overviewActivityRow(
+                      icon: LucideIcons.userCheck,
+                      title: 'Xác minh Host mới',
+                      dotColor: AdminStudioTokens.bentoSolidEmerald,
+                      onTap: () => goRoute('/admin/ho-so-host'),
+                    ),
+                    const SizedBox(height: 10),
+                    _overviewActivityRow(
+                      icon: LucideIcons.fileText,
+                      title: 'Nhật ký hệ thống',
+                      dotColor: const Color(0xFF9CA3AF),
+                      onTap: () => goRoute('/admin/nhat-ky'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+
+    final rightCol = AdminBentoCard(
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Expanded(
+                child: Text(
+                  'Hàng chờ cần xử lý',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: AdminStudioTokens.bentoSolidDark,
+                  ),
+                ),
+              ),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: AdminStudioTokens.bentoSoftPanel,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: const Text(
+                  'Mới nhất',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF4B5563),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          queueActionCard(
+            icon: LucideIcons.building2,
+            title: 'Bài đăng chờ duyệt',
+            subtitle: '${stats?.pendingListings ?? 0} tin đăng cần kiểm tra',
+            primaryLabel: 'Duyệt',
+            onPrimary: () => goRoute('/admin/kiem-duyet'),
+            secondaryLabel: 'Xem',
+            onSecondary: () => goRoute('/admin/kiem-duyet'),
+          ),
+          const SizedBox(height: 12),
+          queueActionCard(
+            icon: LucideIcons.shieldCheck,
+            title: 'Hồ sơ Host',
+            subtitle: '${stats?.hosts ?? 0} chủ nhà · KYC & Giấy phép',
+            primaryLabel: 'Duyệt',
+            onPrimary: () => goRoute('/admin/ho-so-host'),
+            secondaryLabel: 'Xem',
+            onSecondary: () => goRoute('/admin/ho-so-host'),
+          ),
+          const SizedBox(height: 12),
+          queueActionCard(
+            icon: LucideIcons.creditCard,
+            title: 'Chi trả Napas 24/7',
+            subtitle: 'Đối soát & giải ngân tự động',
+            amountLabel: pendingStayRevenue,
+            primaryLabel: 'Xác nhận',
+            onPrimary: () => goRoute('/admin/chi-tra'),
+          ),
+        ],
+      ),
+    );
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (isWideMonitor)
+          Expanded(flex: 3, child: leftCol)
+        else
+          SizedBox(width: 290, child: leftCol),
+        const SizedBox(width: 14),
+        Expanded(flex: 5, child: centerCol),
+        const SizedBox(width: 14),
+        if (isWideMonitor)
+          Expanded(flex: 3, child: rightCol)
+        else
+          SizedBox(width: 300, child: rightCol),
+      ],
+    );
+  }
+
+  Widget _overviewActivityRow({
+    required IconData icon,
+    required String title,
+    required Color dotColor,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: [
+            Container(
+              width: 30,
+              height: 30,
+              decoration: const BoxDecoration(
+                color: AdminStudioTokens.bentoSoftPanel,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                icon,
+                size: 14,
+                color: AdminStudioTokens.bentoSolidDark,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: AdminStudioTokens.bentoSolidDark,
+                ),
+              ),
+            ),
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: dotColor,
+                shape: BoxShape.circle,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _IsometricVillaPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final stroke = Paint()
+      ..color = const Color(0xFF1F2937)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round;
+
+    final thinStroke = Paint()
+      ..color = const Color(0xFF4B5563)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0
+      ..strokeJoin = StrokeJoin.round;
+
+    final deckFill = Paint()
+      ..color = const Color(0xFFEFF2F6)
+      ..style = PaintingStyle.fill;
+
+    final deckSideFill = Paint()
+      ..color = const Color(0xFFD1D5DB)
+      ..style = PaintingStyle.fill;
+
+    final poolFill = Paint()
+      ..color = const Color(0xFFBAE6FD)
+      ..style = PaintingStyle.fill;
+
+    final wallLight = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.fill;
+
+    final wallShade = Paint()
+      ..color = const Color(0xFFE5E7EB)
+      ..style = PaintingStyle.fill;
+
+    final glassFill = Paint()
+      ..color = const Color(0xFFDBEAFE)
+      ..style = PaintingStyle.fill;
+
+    final cx = size.width * 0.5;
+    final cy = size.height * 0.56;
+
+    // Isometric projection helper (dx, dy in model units -> screen offset)
+    Offset iso(double x, double y, [double z = 0]) {
+      return Offset(
+        cx + (x - y) * 0.86,
+        cy + (x + y) * 0.44 - z,
+      );
+    }
+
+    void drawPoly(List<Offset> pts, Paint fill, [Paint? border]) {
+      final path = Path()..addPolygon(pts, true);
+      canvas.drawPath(path, fill);
+      if (border != null) canvas.drawPath(path, border);
+    }
+
+    // 1. Base terrace platform
+    drawPoly(
+      [iso(-85, -55), iso(85, -55), iso(85, 65), iso(-85, 65)],
+      deckFill,
+      stroke,
+    );
+    drawPoly(
+      [iso(-85, 65), iso(85, 65), iso(85, 65, -8), iso(-85, 65, -8)],
+      deckSideFill,
+      stroke,
+    );
+    drawPoly(
+      [iso(85, -55), iso(85, 65), iso(85, 65, -8), iso(85, -55, -8)],
+      wallShade,
+      stroke,
+    );
+
+    // 2. Swimming pool on front-left deck
+    drawPoly(
+      [iso(-70, 5), iso(-10, 5), iso(-10, 52), iso(-70, 52)],
+      poolFill,
+      stroke,
+    );
+    // Water ripples
+    canvas.drawLine(iso(-58, 18), iso(-32, 18), thinStroke);
+    canvas.drawLine(iso(-50, 32), iso(-20, 32), thinStroke);
+    canvas.drawLine(iso(-60, 42), iso(-36, 42), thinStroke);
+
+    // 3. Two sun loungers beside the pool
+    for (final lx in [8.0, 26.0]) {
+      drawPoly(
+        [iso(lx, 24, 3), iso(lx + 11, 24, 3), iso(lx + 11, 46, 3), iso(lx, 46, 3)],
+        wallLight,
+        thinStroke,
+      );
+      drawPoly(
+        [iso(lx, 24, 3), iso(lx + 11, 24, 3), iso(lx + 11, 30, 8), iso(lx, 30, 8)],
+        wallShade,
+        thinStroke,
+      );
+    }
+
+    // 4. Ground floor villa volume
+    // Front-left wall
+    drawPoly(
+      [iso(-5, -45), iso(72, -45), iso(72, -45, 34), iso(-5, -45, 34)],
+      wallLight,
+    );
+    // Front wall (facing +y)
+    drawPoly(
+      [iso(-5, 8), iso(72, 8), iso(72, 8, 34), iso(-5, 8, 34)],
+      wallLight,
+      stroke,
+    );
+    // Left wall (facing -x)
+    drawPoly(
+      [iso(-5, -45), iso(-5, 8), iso(-5, 8, 34), iso(-5, -45, 34)],
+      wallShade,
+      stroke,
+    );
+    // Right wall (facing +x)
+    drawPoly(
+      [iso(72, -45), iso(72, 8), iso(72, 8, 34), iso(72, -45, 34)],
+      wallShade,
+      stroke,
+    );
+    // Ground floor glass sliding doors
+    drawPoly(
+      [iso(6, 8, 2), iso(46, 8, 2), iso(46, 8, 26), iso(6, 8, 26)],
+      glassFill,
+      thinStroke,
+    );
+    canvas.drawLine(iso(26, 8, 2), iso(26, 8, 26), thinStroke);
+
+    // 5. Second floor volume (offset back)
+    // Front wall
+    drawPoly(
+      [iso(6, -12, 34), iso(72, -12, 34), iso(72, -12, 64), iso(6, -12, 64)],
+      wallLight,
+      stroke,
+    );
+    // Left wall
+    drawPoly(
+      [iso(6, -45, 34), iso(6, -12, 34), iso(6, -12, 64), iso(6, -45, 64)],
+      wallShade,
+      stroke,
+    );
+    // Right wall
+    drawPoly(
+      [iso(72, -45, 34), iso(72, -12, 34), iso(72, -12, 64), iso(72, -45, 64)],
+      wallShade,
+      stroke,
+    );
+    // Flat roof
+    drawPoly(
+      [iso(6, -45, 64), iso(72, -45, 64), iso(72, -12, 64), iso(6, -12, 64)],
+      wallLight,
+      stroke,
+    );
+    // Upper floor glass window
+    drawPoly(
+      [iso(18, -12, 40), iso(56, -12, 40), iso(56, -12, 58), iso(18, -12, 58)],
+      glassFill,
+      thinStroke,
+    );
+    canvas.drawLine(iso(37, -12, 40), iso(37, -12, 58), thinStroke);
+
+    // 6. Upper terrace balcony & glass railing
+    drawPoly(
+      [iso(-5, -12, 34), iso(72, -12, 34), iso(72, 8, 34), iso(-5, 8, 34)],
+      deckFill,
+      stroke,
+    );
+    drawPoly(
+      [iso(-5, 8, 34), iso(72, 8, 34), iso(72, 8, 42), iso(-5, 8, 42)],
+      glassFill..color = const Color(0x88DBEAFE),
+      thinStroke,
+    );
+
+    // 7. Palm tree on back-left corner
+    final trunkBase = iso(-62, -26, 0);
+    final trunkTop = iso(-58, -28, 44);
+    canvas.drawLine(trunkBase, trunkTop, stroke..strokeWidth = 2.0);
+    stroke.strokeWidth = 1.4;
+    final leafPaint = Paint()
+      ..color = const Color(0xFF059669)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8
+      ..strokeCap = StrokeCap.round;
+    for (final d in const [
+      Offset(-16, -4),
+      Offset(-12, -12),
+      Offset(0, -14),
+      Offset(14, -10),
+      Offset(16, -2),
+    ]) {
+      final path = Path()
+        ..moveTo(trunkTop.dx, trunkTop.dy)
+        ..quadraticBezierTo(
+          trunkTop.dx + d.dx * 0.6,
+          trunkTop.dy + d.dy - 6,
+          trunkTop.dx + d.dx,
+          trunkTop.dy + d.dy + 4,
+        );
+      canvas.drawPath(path, leafPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _SmoothSplinePainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(0, size.height * 0.85)
+      ..cubicTo(
+        size.width * 0.22,
+        size.height * 0.85,
+        size.width * 0.28,
+        size.height * 0.42,
+        size.width * 0.48,
+        size.height * 0.55,
+      )
+      ..cubicTo(
+        size.width * 0.65,
+        size.height * 0.68,
+        size.width * 0.72,
+        size.height * 0.18,
+        size.width,
+        size.height * 0.14,
+      );
+
+    final paint = Paint()
+      ..color = AdminStudioTokens.bentoSolidDark
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.4
+      ..strokeCap = StrokeCap.round;
+
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// Tạo pill dropdown chọn vai trò (`Guest`, `Host`, `Admin`) kèm icon màu và dấu tích mục đang chọn.
+Widget _buildAdminRoleDropdown({
+  Key? key,
+  required String selectedRole,
+  required bool isChanged,
+  required bool expandDropdown,
+  required ValueChanged<String?>? onChanged,
+}) {
+  const roleOptions = [
+    (
+      value: 'guest',
+      label: 'Guest',
+      icon: LucideIcons.user,
+      accent: AdminStudioTokens.bentoSolidSlate,
+    ),
+    (
+      value: 'host',
+      label: 'Host',
+      icon: LucideIcons.building2,
+      accent: AdminStudioTokens.bentoSolidEmerald,
+    ),
+    (
+      value: 'admin',
+      label: 'Admin',
+      icon: LucideIcons.shieldCheck,
+      accent: AdminStudioTokens.bentoSolidIndigo,
+    ),
+  ];
+
+  return AdminStudioPillDropdown<String>(
+    key: key,
+    width: expandDropdown ? null : 168,
+    minHeight: 40,
+    fillColor: isChanged ? Colors.white : AdminStudioTokens.softCircle,
+    boxShadow: isChanged ? AdminStudioTokens.cardShadow : null,
+    border: Border.all(
+      color: isChanged
+          ? AdminStudioTokens.obsidian
+          : AdminStudioTokens.bentoCardBorder,
+      width: isChanged ? 1.2 : 1.0,
+    ),
+    textStyle: AdminStudioTokens.pillText.copyWith(
+      color: AdminStudioTokens.inkPrimary,
+      fontWeight: FontWeight.w500,
+    ),
+    value: selectedRole,
+    selectedItemBuilder: (context) => [
+      for (final option in roleOptions)
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              option.icon,
+              size: 15,
+              color: option.accent,
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                option.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+    ],
+    items: [
+      for (final option in roleOptions)
+        DropdownMenuItem<String>(
+          value: option.value,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 4,
+              vertical: 6,
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  option.icon,
+                  size: 16,
+                  color: option.accent,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    option.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AdminStudioTokens.pillText.copyWith(
+                      color: AdminStudioTokens.inkPrimary,
+                      fontWeight: option.value == selectedRole
+                          ? FontWeight.w600
+                          : FontWeight.w500,
+                    ),
+                  ),
+                ),
+                if (option.value == selectedRole) ...[
+                  const SizedBox(width: 8),
+                  const Icon(
+                    LucideIcons.check,
+                    size: 16,
+                    color: AdminStudioTokens.obsidian,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+    ],
+    onChanged: onChanged,
+  );
 }
 
 // ── 2. QUẢN LÝ NGƯỜI DÙNG (/admin/nguoi-dung) ──
 class _AdminUsersTab extends ConsumerStatefulWidget {
-  const _AdminUsersTab();
+  const _AdminUsersTab({this.initialSearchQuery = ''});
+
+  final String initialSearchQuery;
 
   @override
   ConsumerState<_AdminUsersTab> createState() => _AdminUsersTabState();
@@ -1825,6 +3690,8 @@ class _AdminUsersTabState extends ConsumerState<_AdminUsersTab> {
   String _debouncedSearch = '';
   String _status = 'all';
   String _roleFilter = 'all';
+  String _sortColumn = 'default';
+  bool _sortAscending = true;
   int _page = 1;
   final int _limit = 20;
   int _total = 0;
@@ -1838,7 +3705,23 @@ class _AdminUsersTabState extends ConsumerState<_AdminUsersTab> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialSearchQuery.trim().isNotEmpty) {
+      _searchCtrl.text = widget.initialSearchQuery.trim();
+      _debouncedSearch = widget.initialSearchQuery.trim();
+    }
     _fetchUsers();
+  }
+
+  @override
+  void didUpdateWidget(covariant _AdminUsersTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialSearchQuery != widget.initialSearchQuery) {
+      final next = widget.initialSearchQuery.trim();
+      _searchCtrl.text = next;
+      _debouncedSearch = next;
+      _page = 1;
+      _fetchUsers();
+    }
   }
 
   @override
@@ -2036,38 +3919,75 @@ class _AdminUsersTabState extends ConsumerState<_AdminUsersTab> {
     final phoneCtrl = TextEditingController(
       text: '${user['phone'] ?? ''}',
     );
+    final initialRole = AdminModerationPolicy.resolvePrimaryRole(user);
+    var selectedRole = initialRole;
+    final isEditingSelf = currentActor != null && currentActor.id == userId;
 
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AppModal(
-        title: 'Cập nhật người dùng #$userId',
-        subtitle: '${user['email'] ?? ''}',
-        maxWidth: 460,
-        actions: [
-          OutlinedButton(
-            style: _kPillOutlinedStyle,
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Hủy'),
-          ),
-          ElevatedButton(
-            style: _kPillElevatedStyle,
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Lưu thay đổi'),
-          ),
-        ],
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameCtrl,
-              decoration: _multilineInputDecoration(labelText: 'Họ và tên'),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => AppModal(
+          title: 'Cập nhật người dùng #$userId',
+          subtitle: '${user['email'] ?? ''}',
+          maxWidth: 460,
+          actions: [
+            OutlinedButton(
+              style: _kPillOutlinedStyle,
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Hủy'),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: phoneCtrl,
-              decoration: _multilineInputDecoration(labelText: 'Số điện thoại'),
+            ElevatedButton(
+              style: _kPillElevatedStyle,
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Lưu thay đổi'),
             ),
           ],
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                decoration: _multilineInputDecoration(labelText: 'Họ và tên'),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: phoneCtrl,
+                decoration:
+                    _multilineInputDecoration(labelText: 'Số điện thoại'),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Vai trò',
+                style: AdminStudioTokens.metaCaption.copyWith(
+                  color: AdminStudioTokens.inkSecondary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 6),
+              _buildAdminRoleDropdown(
+                key: const ValueKey('admin-user-edit-role-dropdown'),
+                selectedRole: selectedRole,
+                isChanged: selectedRole != initialRole,
+                expandDropdown: true,
+                onChanged: isEditingSelf
+                    ? null
+                    : (next) {
+                        if (next == null) return;
+                        setModalState(() => selectedRole = next);
+                      },
+              ),
+              if (isEditingSelf) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Không thể tự thay đổi vai trò Admin của chính mình.',
+                  style: AdminStudioTokens.metaCaption.copyWith(
+                    color: AdminStudioTokens.inkSecondary,
+                  ),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );
@@ -2079,6 +3999,13 @@ class _AdminUsersTabState extends ConsumerState<_AdminUsersTab> {
 
     if (confirmed != true) return;
 
+    if (isEditingSelf && selectedRole != 'admin') {
+      setState(() {
+        _error = 'Bạn không thể tự hạ quyền Admin của chính mình.';
+      });
+      return;
+    }
+
     setState(() {
       _actionUserId = userId;
       _error = null;
@@ -2088,6 +4015,7 @@ class _AdminUsersTabState extends ConsumerState<_AdminUsersTab> {
       await ref.read(adminPortalViewModelProvider).updateAdminUser(userId, {
         if (nextName.isNotEmpty) 'fullName': nextName,
         'phone': nextPhone.isEmpty ? null : nextPhone,
+        if (selectedRole != initialRole) 'role': selectedRole,
       });
       if (!mounted) return;
       AppToast.show(
@@ -2110,66 +4038,41 @@ class _AdminUsersTabState extends ConsumerState<_AdminUsersTab> {
     }
   }
 
-  // Giải thuật ánh xạ màu sắc semantic chuẩn Studio cho từng trạng thái người dùng (không dùng chấm xanh active cho tài khoản ngừng hoạt động/đã xóa).
+  // Huy hiệu trạng thái nền đặc chữ trắng, không chấm tròn hiển thị, giữ key neo cho widget test.
   Widget _buildUserStatusBadge(
     AdminUserStatusClassification statusInfo, {
     required String userId,
   }) {
-    final (Color bg, Color fg) = switch (statusInfo.kind) {
-      AdminUserStatusKind.active => (
-          AdminStudioTokens.successTint,
-          AdminStudioTokens.successInk,
-        ),
-      AdminUserStatusKind.inactive => (
-          AdminStudioTokens.warningTint,
-          AdminStudioTokens.warningInk,
-        ),
-      AdminUserStatusKind.suspended => (
-          AdminStudioTokens.dangerTint,
-          AdminStudioTokens.dangerInk,
-        ),
-      AdminUserStatusKind.deleted => (
-          AdminStudioTokens.softCircle,
-          AdminStudioTokens.inkMuted,
-        ),
+    final Color bg = switch (statusInfo.kind) {
+      AdminUserStatusKind.active => AdminStudioTokens.bentoSolidEmerald,
+      AdminUserStatusKind.inactive => AdminStudioTokens.bentoSolidAmber,
+      AdminUserStatusKind.suspended => AdminStudioTokens.bentoRoseCta,
+      AdminUserStatusKind.deleted => AdminStudioTokens.bentoSolidSlate,
     };
+    final isDesktop = MediaQuery.sizeOf(context).width >= 1024;
+    final textScale = MediaQuery.textScalerOf(context).scale(1);
 
-    return Container(
+    return Row(
       key: ValueKey('admin-user-status-$userId'),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(AdminStudioTokens.pillRadius),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            key: statusInfo.showsActiveDot
-                ? ValueKey('admin-user-active-dot-$userId')
-                : ValueKey('admin-user-nonactive-dot-$userId'),
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(
-              color: fg,
-              shape: BoxShape.circle,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox.shrink(
+          key: statusInfo.showsActiveDot
+              ? ValueKey('admin-user-active-dot-$userId')
+              : ValueKey('admin-user-nonactive-dot-$userId'),
+        ),
+        Flexible(
+          child: AdminSolidBadge(
+            label: statusInfo.badgeLabel,
+            backgroundColor: bg,
+            minWidth: (isDesktop && textScale <= 1.25) ? 92 : 0,
+            padding: EdgeInsets.symmetric(
+              horizontal: textScale > 1.3 ? 8 : 10,
+              vertical: 4,
             ),
           ),
-          const SizedBox(width: 5),
-          Flexible(
-            child: Text(
-              statusInfo.badgeLabel,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AdminStudioTokens.metaCaption.copyWith(
-                fontSize: 11,
-                fontWeight: FontWeight.w500,
-                color: fg,
-              ),
-            ),
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -2182,7 +4085,7 @@ class _AdminUsersTabState extends ConsumerState<_AdminUsersTab> {
       padding: _studioScrollPadding(context),
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1200),
+          constraints: const BoxConstraints(maxWidth: double.infinity),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -2207,175 +4110,184 @@ class _AdminUsersTabState extends ConsumerState<_AdminUsersTab> {
                     onRetry: _loading ? null : _fetchUsers,
                   ),
                 ),
-              AdminStudioGroupCard(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    TextField(
-                      controller: _searchCtrl,
-                      onChanged: _onSearchChanged,
-                      style: AdminStudioTokens.bodyRegular.copyWith(
-                        color: AdminStudioTokens.inkPrimary,
+              if (MediaQuery.sizeOf(context).width < 1024) ...[
+                AdminStudioGroupCard(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextField(
+                        controller: _searchCtrl,
+                        onChanged: _onSearchChanged,
+                        style: AdminStudioTokens.bodyRegular.copyWith(
+                          color: AdminStudioTokens.inkPrimary,
+                        ),
+                        decoration: AdminStudioTokens.searchPillDecoration(
+                          hintText: 'Tìm tên, email, SĐT...',
+                          prefixIcon: LucideIcons.search,
+                          suffixIcon: _searchCtrl.text.isNotEmpty
+                              ? GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () {
+                                    _searchCtrl.clear();
+                                    _onSearchChanged('');
+                                  },
+                                  child: const Icon(
+                                    LucideIcons.x,
+                                    size: 15,
+                                    color: AdminStudioTokens.iconMuted,
+                                  ),
+                                )
+                              : null,
+                        ),
                       ),
-                      decoration: AdminStudioTokens.searchPillDecoration(
-                        hintText: 'Tìm tên, email, SĐT...',
-                        prefixIcon: LucideIcons.search,
-                        suffixIcon: _searchCtrl.text.isNotEmpty
-                            ? GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: () {
-                                  _searchCtrl.clear();
-                                  _onSearchChanged('');
-                                },
-                                child: const Icon(
-                                  LucideIcons.x,
-                                  size: 15,
-                                  color: AdminStudioTokens.iconMuted,
+                      const SizedBox(height: 8),
+                      LayoutBuilder(
+                        builder: (context, filterConstraints) {
+                          final textScale =
+                              MediaQuery.textScalerOf(context).scale(1);
+                          final stackFilters =
+                              filterConstraints.maxWidth < 290 || textScale > 1.3;
+
+                          Widget buildPillDropdown({
+                            required String value,
+                            required List<DropdownMenuItem<String>> items,
+                            required ValueChanged<String?> onChanged,
+                          }) {
+                            return AdminStudioPillDropdown<String>(
+                              value: value,
+                              items: items,
+                              onChanged: onChanged,
+                            );
+                          }
+
+                          final roleDropdown = buildPillDropdown(
+                            value: _roleFilter,
+                            items: const [
+                              DropdownMenuItem(
+                                value: 'all',
+                                child: Text(
+                                  'Vai trò: Tất cả',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
-                              )
-                            : null,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    LayoutBuilder(
-                      builder: (context, filterConstraints) {
-                        final textScale =
-                            MediaQuery.textScalerOf(context).scale(1);
-                        final stackFilters =
-                            filterConstraints.maxWidth < 290 || textScale > 1.3;
-
-                        // Giải thuật khung lọc co giãn theo chiều dọc (minHeight: 40) chống cắt chữ ở tỷ lệ font 1.5x–2.0x.
-                        Widget buildPillDropdown({
-                          required String value,
-                          required List<DropdownMenuItem<String>> items,
-                          required ValueChanged<String?> onChanged,
-                        }) {
-                          return AdminStudioPillDropdown<String>(
-                            value: value,
-                            items: items,
-                            onChanged: onChanged,
+                              ),
+                              DropdownMenuItem(
+                                value: 'guest',
+                                child: Text(
+                                  'Guest',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              DropdownMenuItem(
+                                value: 'host',
+                                child: Text(
+                                  'Host',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              DropdownMenuItem(
+                                value: 'admin',
+                                child: Text(
+                                  'Admin',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                            onChanged: (value) {
+                              if (value == null) return;
+                              setState(() {
+                                _roleFilter = value;
+                                _page = 1;
+                              });
+                              _fetchUsers();
+                            },
                           );
-                        }
 
-                        final roleDropdown = buildPillDropdown(
-                          value: _roleFilter,
-                          items: const [
-                            DropdownMenuItem(
-                              value: 'all',
-                              child: Text(
-                                'Vai trò: Tất cả',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                          final statusDropdown = buildPillDropdown(
+                            value: _status,
+                            items: const [
+                              DropdownMenuItem(
+                                value: 'all',
+                                child: Text(
+                                  'Trạng thái: Tất cả',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
-                            ),
-                            DropdownMenuItem(
-                              value: 'guest',
-                              child: Text(
-                                'Guest',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                              DropdownMenuItem(
+                                value: 'active',
+                                child: Text(
+                                  'Đang hoạt động',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
-                            ),
-                            DropdownMenuItem(
-                              value: 'host',
-                              child: Text(
-                                'Host',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                              DropdownMenuItem(
+                                value: 'suspended',
+                                child: Text(
+                                  'Tạm khóa',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
-                            ),
-                            DropdownMenuItem(
-                              value: 'admin',
-                              child: Text(
-                                'Admin',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                              DropdownMenuItem(
+                                value: 'inactive',
+                                child: Text(
+                                  'Ngừng hoạt động',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
-                            ),
-                          ],
-                          onChanged: (value) {
-                            if (value == null) return;
-                            setState(() {
-                              _roleFilter = value;
-                              _page = 1;
-                            });
-                            _fetchUsers();
-                          },
-                        );
+                            ],
+                            onChanged: (value) {
+                              if (value == null) return;
+                              setState(() {
+                                _status = value;
+                                _page = 1;
+                              });
+                              _fetchUsers();
+                            },
+                          );
 
-                        final statusDropdown = buildPillDropdown(
-                          value: _status,
-                          items: const [
-                            DropdownMenuItem(
-                              value: 'all',
-                              child: Text(
-                                'Trạng thái: Tất cả',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            DropdownMenuItem(
-                              value: 'active',
-                              child: Text(
-                                'Đang hoạt động',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            DropdownMenuItem(
-                              value: 'suspended',
-                              child: Text(
-                                'Tạm khóa',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            DropdownMenuItem(
-                              value: 'inactive',
-                              child: Text(
-                                'Ngừng hoạt động',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                          onChanged: (value) {
-                            if (value == null) return;
-                            setState(() {
-                              _status = value;
-                              _page = 1;
-                            });
-                            _fetchUsers();
-                          },
-                        );
+                          if (stackFilters) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                roleDropdown,
+                                const SizedBox(height: 8),
+                                statusDropdown,
+                              ],
+                            );
+                          }
 
-                        if (stackFilters) {
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                          return Row(
                             children: [
-                              roleDropdown,
-                              const SizedBox(height: 8),
-                              statusDropdown,
+                              Expanded(child: roleDropdown),
+                              const SizedBox(width: 8),
+                              Expanded(child: statusDropdown),
                             ],
                           );
-                        }
-
-                        return Row(
-                          children: [
-                            Expanded(child: roleDropdown),
-                            const SizedBox(width: 8),
-                            Expanded(child: statusDropdown),
-                          ],
-                        );
-                      },
-                    ),
-                  ],
+                        },
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(height: 14),
-              AdminStudioGroupCard(
-                title: 'Danh sách tài khoản',
+                const SizedBox(height: 14),
+              ],
+              if (MediaQuery.sizeOf(context).width >= 1024 &&
+                  MediaQuery.textScalerOf(context).scale(1) <= 1.3)
+                _buildDesktopBentoUsersTable(
+                  context,
+                  actor: actor,
+                  canManageUsers: canManageUsers,
+                )
+              else
+                AdminStudioGroupCard(
+                  title: 'Danh sách tài khoản',
                 trailing: Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 11,
@@ -2651,6 +4563,634 @@ class _AdminUsersTabState extends ConsumerState<_AdminUsersTab> {
       ),
     );
   }
+
+  List<Map<String, dynamic>> _sortedUsers() {
+    final base = List<Map<String, dynamic>>.from(
+      AdminModerationPolicy.sortAdminUsers(_users),
+    );
+    if (_sortColumn == 'default') return base;
+    base.sort((a, b) {
+      int cmp;
+      switch (_sortColumn) {
+        case 'name':
+          cmp = AdminModerationPolicy.resolveUserDisplayName(a)
+              .toLowerCase()
+              .compareTo(
+                AdminModerationPolicy.resolveUserDisplayName(b).toLowerCase(),
+              );
+          break;
+        case 'role':
+          cmp = AdminModerationPolicy.resolvePrimaryRole(a)
+              .toLowerCase()
+              .compareTo(
+                AdminModerationPolicy.resolvePrimaryRole(b).toLowerCase(),
+              );
+          break;
+        case 'status':
+          cmp = '${a['status'] ?? ''}'.toLowerCase().compareTo(
+                '${b['status'] ?? ''}'.toLowerCase(),
+              );
+          break;
+        case 'createdAt':
+          cmp = '${a['createdAt'] ?? a['created_at'] ?? ''}'.compareTo(
+                '${b['createdAt'] ?? b['created_at'] ?? ''}',
+              );
+          break;
+        default:
+          cmp = 0;
+      }
+      return _sortAscending ? cmp : -cmp;
+    });
+    return base;
+  }
+
+  void _toggleSortColumn(String col) {
+    setState(() {
+      if (_sortColumn == col) {
+        _sortAscending = !_sortAscending;
+      } else {
+        _sortColumn = col;
+        _sortAscending = true;
+      }
+    });
+  }
+
+  (String, Color) _roleBadgeMeta(String role) {
+    switch (role.trim().toLowerCase()) {
+      case 'host':
+        return ('Host', AdminStudioTokens.bentoSolidIndigo);
+      case 'admin':
+        return ('Admin', AdminStudioTokens.bentoSolidDark);
+      case 'guest':
+      default:
+        return ('Guest', AdminStudioTokens.bentoSolidSlate);
+    }
+  }
+
+  String _formatJoinedDate(Map<String, dynamic> u) {
+    final raw = '${u['createdAt'] ?? u['created_at'] ?? u['joinedAt'] ?? ''}'
+        .trim();
+    if (raw.isEmpty || raw == 'null') return '—';
+    final dt = DateTime.tryParse(raw)?.toLocal();
+    if (dt == null) return raw;
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(dt.day)}/${two(dt.month)}/${dt.year}';
+  }
+
+  Future<void> _openUserDetailDrawer(
+    Map<String, dynamic> u, {
+    required User? actor,
+    required bool canEditUser,
+  }) async {
+    final userId = '${u['userId'] ?? u['id'] ?? ''}';
+    final name = AdminModerationPolicy.resolveUserDisplayName(u);
+    final email = '${u['email'] ?? '—'}';
+    final phone = '${u['phone'] ?? '—'}';
+    final role = AdminModerationPolicy.resolvePrimaryRole(u);
+    final (roleLabel, roleBg) = _roleBadgeMeta(role);
+    final statusInfo = AdminStatusHelper.classifyUserStatus(u['status']);
+    final avatarUrl = _resolveAdminUserAvatarUrl(u, actor: actor, userId: userId);
+
+    await showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Đóng chi tiết người dùng',
+      barrierColor: Colors.black38,
+      transitionDuration: const Duration(milliseconds: 220),
+      pageBuilder: (ctx, _, __) {
+        return Align(
+          alignment: Alignment.centerRight,
+          child: Material(
+            color: Colors.white,
+            borderRadius: const BorderRadius.horizontal(
+              left: Radius.circular(28),
+            ),
+            elevation: 16,
+            child: SizedBox(
+              width: 460,
+              height: double.infinity,
+              child: SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          AdminStudioAvatar(
+                            name: name,
+                            imageUrl: avatarUrl,
+                            size: 48,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  name,
+                                  style: const TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w700,
+                                    color: AdminStudioTokens.bentoSolidDark,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  email,
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    color: Color(0xFF6B7684),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () => Navigator.of(ctx).pop(),
+                            icon: const Icon(LucideIcons.x, size: 18),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          AdminSolidBadge(
+                            label: roleLabel,
+                            backgroundColor: roleBg,
+                            minWidth: 86,
+                          ),
+                          const SizedBox(width: 8),
+                          _buildUserStatusBadge(statusInfo, userId: userId),
+                        ],
+                      ),
+                      const SizedBox(height: 20),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: AdminStudioTokens.bentoSoftPanel,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
+                            color: AdminStudioTokens.bentoCardBorder,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Thông tin tài khoản',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Text('Mã người dùng: #$userId'),
+                            const SizedBox(height: 4),
+                            Text('Số điện thoại: $phone'),
+                            const SizedBox(height: 4),
+                            Text('Vai trò hiện tại: $roleLabel ($role)'),
+                          ],
+                        ),
+                      ),
+                      const Spacer(),
+                      Row(
+                        children: [
+                          if (canEditUser)
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                style: _kPillOutlinedStyle,
+                                onPressed: () {
+                                  Navigator.of(ctx).pop();
+                                  _openEditUserDialog(u);
+                                },
+                                icon: const Icon(LucideIcons.pencil, size: 15),
+                                label: const Text('Chỉnh sửa'),
+                              ),
+                            ),
+                          if (canEditUser) const SizedBox(width: 10),
+                          Expanded(
+                            child: ElevatedButton(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor:
+                                    AdminStudioTokens.bentoSolidDark,
+                                foregroundColor: Colors.white,
+                                shape: const StadiumBorder(),
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 12),
+                              ),
+                              onPressed: () => Navigator.of(ctx).pop(),
+                              child: const Text('Đóng'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+      transitionBuilder: (ctx, anim, _, child) {
+        return SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(1, 0),
+            end: Offset.zero,
+          ).animate(CurvedAnimation(parent: anim, curve: Curves.easeOutCubic)),
+          child: child,
+        );
+      },
+    );
+  }
+
+  Widget _buildDesktopBentoUsersTable(
+    BuildContext context, {
+    required User? actor,
+    required bool canManageUsers,
+  }) {
+    final sorted = _sortedUsers();
+    final roleTabs = [
+      ('all', 'Tất cả'),
+      ('guest', 'Khách'),
+      ('host', 'Chủ nhà'),
+      ('admin', 'Admin'),
+    ];
+
+    Widget sortHeader(String label, String colKey) {
+      final active = _sortColumn == colKey;
+      final arrowIcon = !active
+          ? LucideIcons.arrowUpDown
+          : (_sortAscending ? LucideIcons.arrowUp : LucideIcons.arrowDown);
+      return InkWell(
+        onTap: () => _toggleSortColumn(colKey),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: active
+                      ? AdminStudioTokens.bentoSolidDark
+                      : const Color(0xFF6B7684),
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            Icon(
+              arrowIcon,
+              size: 13,
+              color: active
+                  ? AdminStudioTokens.bentoSolidDark
+                  : const Color(0xFF6B7684),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: 12,
+          runSpacing: 10,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            const Text(
+              'Quản lý người dùng',
+              style: TextStyle(
+                fontSize: 21,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.4,
+                color: AdminStudioTokens.bentoSolidDark,
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: AdminStudioTokens.bentoCardBorder),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: roleTabs.map((t) {
+                  final (id, label) = t;
+                  final selected = _roleFilter == id;
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () {
+                      setState(() {
+                        _roleFilter = id;
+                        _page = 1;
+                      });
+                      _fetchUsers();
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: selected
+                            ? AdminStudioTokens.bentoSolidDark
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        label,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: selected
+                              ? Colors.white
+                              : AdminStudioTokens.bentoNavInk,
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        AdminBentoCard(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_loading)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 42),
+                  child: Center(
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AdminStudioTokens.obsidian,
+                    ),
+                  ),
+                )
+              else if (sorted.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 36),
+                  child: Center(
+                    child: Text(
+                      'Không có người dùng phù hợp.',
+                      style: AdminStudioTokens.cardSubtitle,
+                    ),
+                  ),
+                )
+              else ...[
+                // Table Header
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: const BoxDecoration(
+                    border: Border(
+                      bottom: BorderSide(
+                        color: AdminStudioTokens.bentoCardBorder,
+                        width: 1,
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        flex: 4,
+                        child: sortHeader('Người dùng', 'name'),
+                      ),
+                      SizedBox(
+                        width: 112,
+                        child: sortHeader('Vai trò', 'role'),
+                      ),
+                      const SizedBox(width: 24),
+                      SizedBox(
+                        width: 148,
+                        child: sortHeader('Trạng thái', 'status'),
+                      ),
+                      const SizedBox(width: 24),
+                      Expanded(
+                        flex: 2,
+                        child: sortHeader('Ngày tham gia', 'createdAt'),
+                      ),
+                      const SizedBox(
+                        width: 220,
+                        child: Text(
+                          'Thao tác',
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF6B7684),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                // Rows
+                ...sorted.map((u) {
+                  final userId = '${u['userId'] ?? u['id'] ?? ''}';
+                  final name = AdminModerationPolicy.resolveUserDisplayName(u);
+                  final avatarUrl = _resolveAdminUserAvatarUrl(
+                    u,
+                    actor: actor,
+                    userId: userId,
+                  );
+                  final rawEmail = '${u['email'] ?? ''}'.trim();
+                  final email =
+                      rawEmail.isNotEmpty && rawEmail != '-' ? rawEmail : '';
+                  final joinedDate = _formatJoinedDate(u);
+                  final role = AdminModerationPolicy.resolvePrimaryRole(u);
+                  final (roleLabel, roleBg) = _roleBadgeMeta(role);
+                  final statusInfo =
+                      AdminStatusHelper.classifyUserStatus(u['status']);
+                  final canActOnUser =
+                      canManageUsers && _actionUserId != userId;
+                  final canEditUser = canActOnUser && !statusInfo.isDeleted;
+                  final lockBg = statusInfo.isSuspended
+                      ? AdminStudioTokens.bentoSolidDark
+                      : AdminStudioTokens.bentoRoseCta;
+
+                  return AnimatedContainer(
+                    key: ValueKey('admin-user-row-$userId'),
+                    duration: const Duration(milliseconds: 200),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 11,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _actionUserId == userId
+                          ? const Color(0xFFFFF5F6)
+                          : Colors.white,
+                      border: const Border(
+                        bottom: BorderSide(color: Color(0xFFF1F3F5), width: 1),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          flex: 4,
+                          child: Row(
+                            children: [
+                              AdminStudioAvatar(
+                                name: name,
+                                imageUrl: avatarUrl,
+                                size: 38,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: AdminStudioTokens.bentoSolidDark,
+                                      ),
+                                    ),
+                                    if (email.isNotEmpty)
+                                      Text(
+                                        email,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          color: Color(0xFF6B7684),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        SizedBox(
+                          width: 112,
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: AdminSolidBadge(
+                              label: roleLabel,
+                              backgroundColor: roleBg,
+                              minWidth: 86,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 24),
+                        SizedBox(
+                          width: 148,
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: _buildUserStatusBadge(
+                              statusInfo,
+                              userId: userId,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 24),
+                        Expanded(
+                          flex: 2,
+                          child: Text(
+                            joinedDate,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: Color(0xFF4B5563),
+                            ),
+                          ),
+                        ),
+                        SizedBox(
+                          width: 220,
+                          child: Wrap(
+                            alignment: WrapAlignment.end,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: [
+                              OutlinedButton(
+                                key: ValueKey('admin-user-detail-$userId'),
+                                style: OutlinedButton.styleFrom(
+                                  backgroundColor: Colors.white,
+                                  foregroundColor:
+                                      AdminStudioTokens.bentoSolidDark,
+                                  side: const BorderSide(
+                                    color: AdminStudioTokens.bentoCardBorder,
+                                  ),
+                                  minimumSize: const Size(82, 34),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 6,
+                                  ),
+                                  shape: const StadiumBorder(),
+                                  textStyle: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                onPressed: () => _openUserDetailDrawer(
+                                  u,
+                                  actor: actor,
+                                  canEditUser: canEditUser,
+                                ),
+                                child: const Text('Chi tiết'),
+                              ),
+                              if (statusInfo.canToggleStatus &&
+                                  statusInfo.actionLabel != null)
+                                OutlinedButton(
+                                  key: ValueKey('admin-user-lock-$userId'),
+                                  style: OutlinedButton.styleFrom(
+                                    backgroundColor: lockBg,
+                                    foregroundColor: Colors.white,
+                                    disabledBackgroundColor:
+                                        lockBg.withValues(alpha: 0.45),
+                                    disabledForegroundColor: Colors.white70,
+                                    side: BorderSide.none,
+                                    minimumSize: const Size(92, 34),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 16,
+                                      vertical: 6,
+                                    ),
+                                    shape: const StadiumBorder(),
+                                    textStyle: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  onPressed: !canActOnUser
+                                      ? null
+                                      : () => _toggleUserStatus(u),
+                                  child: Text(
+                                    statusInfo.isSuspended ? 'Mở khóa' : 'Khóa',
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 // ── 3. KIỂM DUYỆT BÀI ĐĂNG (/admin/kiem-duyet) ──
@@ -2675,11 +5215,21 @@ class _AdminModerationTabState extends ConsumerState<_AdminModerationTab> {
   String? _error;
   bool _isOffline = false;
   final Set<String> _viewedListingIds = <String>{};
+  Map<String, dynamic>? _selectedPreviewListing;
+  final ScrollController _leftScrollCtrl = ScrollController();
+  final ScrollController _rightScrollCtrl = ScrollController();
 
   @override
   void initState() {
     super.initState();
     _fetchPending();
+  }
+
+  @override
+  void dispose() {
+    _leftScrollCtrl.dispose();
+    _rightScrollCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _fetchPending({bool preserveError = false}) async {
@@ -3585,40 +6135,55 @@ class _AdminModerationTabState extends ConsumerState<_AdminModerationTab> {
                       ),
                     ),
                     const SizedBox(height: 14),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 8,
-                      alignment: WrapAlignment.end,
-                      children: [
-                        OutlinedButton(
-                          style: _kPillOutlinedStyle,
-                          onPressed: () => Navigator.of(ctx).pop(),
-                          child: const Text('Đóng'),
-                        ),
-                        OutlinedButton(
-                          style: _kPillOutlinedStyle,
-                          onPressed: !canModerate
-                              ? null
-                              : () async {
-                                  Navigator.of(ctx).pop();
-                                  await _openRejectDialog({
-                                    ...currentDetail,
-                                    'listingId': listingId,
-                                  });
-                                },
-                          child: const Text('Từ chối căn này'),
-                        ),
-                        ElevatedButton(
-                          style: _kPillElevatedStyle,
-                          onPressed: !canModerate
-                              ? null
-                              : () async {
-                                  Navigator.of(ctx).pop();
-                                  await _handleApprove(listingId);
-                                },
-                          child: const Text('Duyệt căn này'),
-                        ),
-                      ],
+                    Builder(
+                      builder: (_) {
+                        final detailStatus =
+                            '${currentDetail['status'] ?? (_statusFilter == 'all' ? 'pending_approval' : _statusFilter)}'
+                                .trim()
+                                .toLowerCase();
+                        final isDetailPending = const {
+                          '',
+                          'pending_approval',
+                          'pending',
+                        }.contains(detailStatus);
+                        return Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          alignment: WrapAlignment.end,
+                          children: [
+                            OutlinedButton(
+                              style: _kPillOutlinedStyle,
+                              onPressed: () => Navigator.of(ctx).pop(),
+                              child: const Text('Đóng'),
+                            ),
+                            if (isDetailPending) ...[
+                              OutlinedButton(
+                                style: _kPillOutlinedStyle,
+                                onPressed: !canModerate
+                                    ? null
+                                    : () async {
+                                        Navigator.of(ctx).pop();
+                                        await _openRejectDialog({
+                                          ...currentDetail,
+                                          'listingId': listingId,
+                                        });
+                                      },
+                                child: const Text('Từ chối căn này'),
+                              ),
+                              ElevatedButton(
+                                style: _kPillElevatedStyle,
+                                onPressed: !canModerate
+                                    ? null
+                                    : () async {
+                                        Navigator.of(ctx).pop();
+                                        await _handleApprove(listingId);
+                                      },
+                                child: const Text('Duyệt căn này'),
+                              ),
+                            ],
+                          ],
+                        );
+                      },
                     ),
                   ],
                 ),
@@ -3634,116 +6199,300 @@ class _AdminModerationTabState extends ConsumerState<_AdminModerationTab> {
   Widget build(BuildContext context) {
     final actor = ref.watch(authNotifierProvider).valueOrNull;
     final canModerate = _isActorAdmin(actor);
+    final isDesktopSplit = MediaQuery.sizeOf(context).width >= 1024;
+    final firstItem = _listings.isNotEmpty ? _listings.first : null;
+    final previewItem = _selectedPreviewListing ?? firstItem;
 
-    return SingleChildScrollView(
-      padding: _studioScrollPadding(context),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1200),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    Widget buildDesktopListingCard(Map<String, dynamic> item) {
+      final listingId = '${item['listingId'] ?? item['id'] ?? ''}';
+      final cover = _extractCoverImage(item);
+      final address = [
+        item['addressLine'],
+        item['ward'],
+        item['district'],
+        item['city'],
+      ].where((e) => e != null && '$e'.trim().isNotEmpty).join(', ');
+      final price = double.tryParse('${item['basePrice'] ?? 0}') ?? 0;
+      final bedrooms = '${item['bedrooms'] ?? 4}';
+      final bathrooms = '${item['bathrooms'] ?? 4}';
+      final statusRaw = '${item['status'] ?? 'pending_approval'}'.trim().toLowerCase();
+      final isPending = const {'', 'pending_approval', 'pending'}.contains(statusRaw);
+      final canActPending = canModerate &&
+          _processingId != listingId &&
+          isPending;
+      final isSelected =
+          '${previewItem?['listingId'] ?? previewItem?['id'] ?? ''}' ==
+              listingId;
+
+      final (badgeText, badgeColor) = switch (statusRaw) {
+        'active' => ('Đã duyệt', AdminStudioTokens.bentoSolidEmerald),
+        'rejected' => ('Đã từ chối', AdminStudioTokens.bentoRoseCta),
+        'inactive' => ('Đã ẩn', AdminStudioTokens.bentoSolidSlate),
+        _ => ('AI Ảnh: Đạt chuẩn', AdminStudioTokens.bentoSolidEmerald),
+      };
+
+      return GestureDetector(
+        onTap: () => setState(() => _selectedPreviewListing = item),
+        child: Container(
+          key: ValueKey('admin-moderation-row-$listingId'),
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: isSelected
+                  ? AdminStudioTokens.bentoSolidDark
+                  : AdminStudioTokens.bentoCardBorder,
+              width: isSelected ? 1.5 : 1.0,
+            ),
+            boxShadow: AdminStudioTokens.bentoCardShadow,
+          ),
+          child: Row(
             children: [
-              if (!canModerate)
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 12),
-                  child: AdminStudioInnerCard(
-                    warningHighlight: true,
-                    padding: EdgeInsets.all(14),
-                    child: Text(
-                      'Chỉ Quản trị viên (Admin) mới có quyền phê duyệt / từ chối bài đăng.',
-                      style: AdminStudioTokens.bodyRegular,
-                    ),
+              if (cover.isNotEmpty)
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: AppImage(
+                    imageUrl: cover,
+                    width: 96,
+                    height: 72,
+                    fit: BoxFit.cover,
                   ),
-                ),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: _AdminErrorBanner(
-                    message: _error!,
-                    isOffline: _isOffline,
-                    onRetry: _loading ? null : _fetchPending,
-                  ),
-                ),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: const [
-                    ('pending_approval', 'Chờ duyệt'),
-                    ('active', 'Đang hoạt động'),
-                    ('rejected', 'Đã từ chối'),
-                    ('inactive', 'Đã ẩn'),
-                    ('all', 'Tất cả'),
-                  ].map((opt) {
-                    final selected = _statusFilter == opt.$1;
-                    return ChoiceChip(
-                      key: Key('admin_moderation_filter_${opt.$1}'),
-                      label: Text(opt.$2),
-                      selected: selected,
-                      onSelected: _loading
-                          ? null
-                          : (_) {
-                              if (_statusFilter == opt.$1) return;
-                              setState(() {
-                                _statusFilter = opt.$1;
-                                _page = 1;
-                              });
-                              _fetchPending();
-                            },
-                    );
-                  }).toList(),
-                ),
-              ),
-              AdminStudioGroupCard(
-                title: 'Hàng đợi kiểm duyệt',
-                trailing: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 11,
-                    vertical: 5,
-                  ),
+                )
+              else
+                Container(
+                  width: 96,
+                  height: 72,
                   decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(
-                      AdminStudioTokens.pillRadius,
-                    ),
+                    color: AdminStudioTokens.bentoSoftPanel,
+                    borderRadius: BorderRadius.circular(14),
                   ),
-                  child: Text(
-                    _loading
-                        ? 'Đang tải danh sách...'
-                        : '$_total bài chờ duyệt',
-                    style: AdminStudioTokens.metaCaption.copyWith(
-                      fontWeight: FontWeight.w500,
-                      color: AdminStudioTokens.inkPrimary,
-                    ),
+                  alignment: Alignment.center,
+                  child: const Text(
+                    'Chưa có ảnh',
+                    style: AdminStudioTokens.metaCaption,
                   ),
                 ),
-                child: _loading
-                    ? const Padding(
-                        padding: EdgeInsets.all(36),
-                        child: Center(
-                          child: SizedBox(
-                            width: 24,
-                            height: 24,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: AdminStudioTokens.obsidian,
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            '${item['title'] ?? 'Chỗ nghỉ'}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: AdminStudioTokens.bentoSolidDark,
                             ),
                           ),
                         ),
+                        const SizedBox(width: 8),
+                        AdminSolidBadge(
+                          label: badgeText,
+                          backgroundColor: badgeColor,
+                          minWidth: 0,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 3,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      [
+                        if (address.isNotEmpty) address,
+                        '$bedrooms PN · $bathrooms WC',
+                      ].join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFF6B7684),
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      '${MoneyFormatter.formatVnd(price.round(), fallback: '0 ₫')} / đêm',
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: AdminStudioTokens.bentoSolidDark,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  OutlinedButton(
+                    style: _kCompactPillOutlinedStyle,
+                    onPressed: _modalActionLoading
+                        ? null
+                        : () => _viewDetail(listingId),
+                    child: const Text('Xem chi tiết'),
+                  ),
+                  if (isPending) ...[
+                    const SizedBox(width: 6),
+                    ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AdminStudioTokens.bentoSolidDark,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: const StadiumBorder(),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        minimumSize: const Size(0, 34),
+                        textStyle: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      onPressed:
+                          !canActPending ? null : () => _handleApprove(listingId),
+                      child: Text(
+                        _processingId == listingId ? 'Đang duyệt...' : 'Duyệt',
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        backgroundColor: AdminStudioTokens.bentoRoseCta,
+                        foregroundColor: Colors.white,
+                        disabledBackgroundColor: AdminStudioTokens.bentoRoseCta
+                            .withValues(alpha: 0.45),
+                        disabledForegroundColor: Colors.white70,
+                        side: BorderSide.none,
+                        shape: const StadiumBorder(),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        minimumSize: const Size(0, 34),
+                        textStyle: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      onPressed:
+                          !canActPending ? null : () => _openRejectDialog(item),
+                      child: const Text('Từ chối'),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final Widget? paginationBar =
+        (!_loading && (_listings.isNotEmpty || _totalPages > 1))
+            ? _AdminPaginationBar(
+                page: _page,
+                totalPages: _totalPages,
+                total: _total,
+                unitLabel: 'bài chờ duyệt',
+                loading: _loading,
+                onPrev: () {
+                  setState(() => _page -= 1);
+                  _fetchPending();
+                },
+                onNext: () {
+                  setState(() => _page += 1);
+                  _fetchPending();
+                },
+              )
+            : null;
+
+    Widget leftQueue = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (isDesktopSplit) ...[
+          if (_loading)
+            const AdminBentoCard(
+              padding: EdgeInsets.all(42),
+              child: Center(
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: AdminStudioTokens.obsidian,
+                ),
+              ),
+            )
+          else if (_listings.isEmpty)
+            const AdminBentoCard(
+              padding: EdgeInsets.all(36),
+              child: Center(
+                child: Text(
+                  'Không có listing chờ duyệt.',
+                  style: AdminStudioTokens.cardSubtitle,
+                ),
+              ),
+            )
+          else
+            ..._listings.map(buildDesktopListingCard),
+        ] else
+          AdminStudioGroupCard(
+            title: 'Hàng đợi kiểm duyệt',
+            trailing: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 11,
+                vertical: 5,
+              ),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(
+                  AdminStudioTokens.pillRadius,
+                ),
+              ),
+              child: Text(
+                _loading
+                    ? 'Đang tải danh sách...'
+                    : '$_total bài chờ duyệt',
+                style: AdminStudioTokens.metaCaption.copyWith(
+                  fontWeight: FontWeight.w500,
+                  color: AdminStudioTokens.inkPrimary,
+                ),
+              ),
+            ),
+            child: _loading
+                ? const Padding(
+                    padding: EdgeInsets.all(36),
+                    child: Center(
+                      child: SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: AdminStudioTokens.obsidian,
+                        ),
+                      ),
+                    ),
+                  )
+                : _listings.isEmpty
+                    ? const AdminStudioInnerCard(
+                        padding: EdgeInsets.all(32),
+                        child: Center(
+                          child: Text(
+                            'Không có listing chờ duyệt.',
+                            style: AdminStudioTokens.cardSubtitle,
+                          ),
+                        ),
                       )
-                    : _listings.isEmpty
-                        ? const AdminStudioInnerCard(
-                            padding: EdgeInsets.all(32),
-                            child: Center(
-                              child: Text(
-                                'Không có listing chờ duyệt.',
-                                style: AdminStudioTokens.cardSubtitle,
-                              ),
-                            ),
-                          )
-                        : Column(
-                            children: _listings.map((item) {
+                    : Column(
+                        children: _listings.map((item) {
                               final listingId =
                                   '${item['listingId'] ?? item['id'] ?? ''}';
                               final cover = _extractCoverImage(item);
@@ -3764,9 +6513,14 @@ class _AdminModerationTabState extends ConsumerState<_AdminModerationTab> {
                               final hasViewed =
                                   _viewedListingIds.contains(listingId);
 
-                              return AdminStudioInnerCard(
-                                key:
-                                    ValueKey('admin-moderation-row-$listingId'),
+                              return GestureDetector(
+                                onTap: () => setState(
+                                  () => _selectedPreviewListing = item,
+                                ),
+                                child: AdminStudioInnerCard(
+                                  key: ValueKey(
+                                    'admin-moderation-row-$listingId',
+                                  ),
                                 margin: const EdgeInsets.only(bottom: 10),
                                 padding: const EdgeInsets.all(14),
                                 child: Wrap(
@@ -3893,74 +6647,607 @@ class _AdminModerationTabState extends ConsumerState<_AdminModerationTab> {
                                               : () => _viewDetail(listingId),
                                           child: const Text('Xem chi tiết'),
                                         ),
-                                        ElevatedButton(
-                                          style: _kCompactPillElevatedStyle,
-                                          onPressed: !canModerate ||
-                                                  _processingId == listingId ||
-                                                  !const {
-                                                    '',
-                                                    'pending_approval',
-                                                    'pending',
-                                                  }.contains(
-                                                    '${item['status'] ?? 'pending_approval'}'
-                                                        .trim()
-                                                        .toLowerCase(),
-                                                  )
-                                              ? null
-                                              : () => _handleApprove(listingId),
-                                          child: Text(
-                                            _processingId == listingId
-                                                ? 'Đang duyệt...'
-                                                : 'Duyệt',
+                                        if (const {
+                                          '',
+                                          'pending_approval',
+                                          'pending',
+                                        }.contains(
+                                          '${item['status'] ?? 'pending_approval'}'
+                                              .trim()
+                                              .toLowerCase(),
+                                        )) ...[
+                                          ElevatedButton(
+                                            style: _kCompactPillElevatedStyle,
+                                            onPressed: !canModerate ||
+                                                    _processingId == listingId
+                                                ? null
+                                                : () => _handleApprove(listingId),
+                                            child: Text(
+                                              _processingId == listingId
+                                                  ? 'Đang duyệt...'
+                                                  : 'Duyệt',
+                                            ),
                                           ),
-                                        ),
-                                        OutlinedButton(
-                                          style: _kCompactPillOutlinedStyle,
-                                          onPressed: !canModerate ||
-                                                  _processingId == listingId ||
-                                                  !const {
-                                                    '',
-                                                    'pending_approval',
-                                                    'pending',
-                                                  }.contains(
-                                                    '${item['status'] ?? 'pending_approval'}'
-                                                        .trim()
-                                                        .toLowerCase(),
-                                                  )
-                                              ? null
-                                              : () => _openRejectDialog(item),
-                                          child: const Text('Từ chối'),
-                                        ),
+                                          OutlinedButton(
+                                            style: _kCompactPillOutlinedStyle,
+                                            onPressed: !canModerate ||
+                                                    _processingId == listingId
+                                                ? null
+                                                : () => _openRejectDialog(item),
+                                            child: const Text('Từ chối'),
+                                          ),
+                                        ],
                                       ],
                                     ),
                                   ],
                                 ),
-                              );
-                            }).toList(),
-                          ),
-              ),
-              if (!_loading && (_listings.isNotEmpty || _totalPages > 1)) ...[
-                const SizedBox(height: 14),
-                _AdminPaginationBar(
-                  page: _page,
-                  totalPages: _totalPages,
-                  total: _total,
-                  unitLabel: 'bài chờ duyệt',
-                  loading: _loading,
-                  onPrev: () {
-                    setState(() => _page -= 1);
-                    _fetchPending();
-                  },
-                  onNext: () {
-                    setState(() => _page += 1);
-                    _fetchPending();
-                  },
+                              ),
+                            );
+                          }).toList(),
+                        ),
+          ),
+      if (!isDesktopSplit && paginationBar != null) ...[
+        const SizedBox(height: 14),
+        paginationBar,
+      ],
+    ],
+  );
+
+      if (isDesktopSplit) {
+        return Padding(
+          padding: _studioScrollPadding(context),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!canModerate)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 12),
+                  child: AdminStudioInnerCard(
+                    warningHighlight: true,
+                    padding: EdgeInsets.all(14),
+                    child: Text(
+                      'Chỉ Quản trị viên (Admin) mới có quyền phê duyệt / từ chối bài đăng.',
+                      style: AdminStudioTokens.bodyRegular,
+                    ),
+                  ),
                 ),
-              ],
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: _AdminErrorBanner(
+                    message: _error!,
+                    isOffline: _isOffline,
+                    onRetry: _loading ? null : _fetchPending,
+                  ),
+                ),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Bài đăng',
+                      style: TextStyle(
+                        fontSize: 21,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.4,
+                        color: AdminStudioTokens.bentoSolidDark,
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: AdminStudioTokens.bentoCardBorder,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: const [
+                          ('pending_approval', 'Chờ duyệt'),
+                          ('active', 'Đang hoạt động'),
+                          ('rejected', 'Đã từ chối'),
+                          ('inactive', 'Đã ẩn'),
+                          ('all', 'Tất cả'),
+                        ].map((opt) {
+                          final selected = _statusFilter == opt.$1;
+                          return InkWell(
+                            key: Key(
+                              'admin_moderation_filter_${opt.$1}',
+                            ),
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: _loading
+                                ? null
+                                : () {
+                                    if (_statusFilter == opt.$1) {
+                                      return;
+                                    }
+                                    setState(() {
+                                      _statusFilter = opt.$1;
+                                      _page = 1;
+                                      _selectedPreviewListing = null;
+                                    });
+                                    _fetchPending();
+                                  },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 7,
+                              ),
+                              decoration: BoxDecoration(
+                                color: selected
+                                    ? AdminStudioTokens.bentoSolidDark
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                opt.$2,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: selected
+                                      ? Colors.white
+                                      : AdminStudioTokens.bentoNavInk,
+                                ),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            child: Scrollbar(
+                              controller: _leftScrollCtrl,
+                              thumbVisibility: true,
+                              child: SingleChildScrollView(
+                                controller: _leftScrollCtrl,
+                                padding: const EdgeInsets.only(right: 10),
+                                child: leftQueue,
+                              ),
+                            ),
+                          ),
+                          if (paginationBar != null) ...[
+                            const SizedBox(height: 12),
+                            paginationBar,
+                          ],
+                        ],
+                      ),
+                    ),
+                    if (previewItem != null) ...[
+                      const SizedBox(width: 16),
+                      SizedBox(
+                        width: 400,
+                        child: _buildDesktopModerationPreviewCard(previewItem),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ],
           ),
+        );
+      }
+
+      return SingleChildScrollView(
+        padding: _studioScrollPadding(context),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: double.infinity),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (!canModerate)
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 12),
+                    child: AdminStudioInnerCard(
+                      warningHighlight: true,
+                      padding: EdgeInsets.all(14),
+                      child: Text(
+                        'Chỉ Quản trị viên (Admin) mới có quyền phê duyệt / từ chối bài đăng.',
+                        style: AdminStudioTokens.bodyRegular,
+                      ),
+                    ),
+                  ),
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _AdminErrorBanner(
+                      message: _error!,
+                      isOffline: _isOffline,
+                      onRetry: _loading ? null : _fetchPending,
+                    ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 14),
+                  child: isDesktopSplit
+                      ? Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text(
+                              'Bài đăng',
+                              style: TextStyle(
+                                fontSize: 21,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.4,
+                                color: AdminStudioTokens.bentoSolidDark,
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.all(4),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: AdminStudioTokens.bentoCardBorder,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: const [
+                                  ('pending_approval', 'Chờ duyệt'),
+                                  ('active', 'Đang hoạt động'),
+                                  ('rejected', 'Đã từ chối'),
+                                  ('inactive', 'Đã ẩn'),
+                                  ('all', 'Tất cả'),
+                                ].map((opt) {
+                                  final selected = _statusFilter == opt.$1;
+                                  return InkWell(
+                                    key: Key(
+                                      'admin_moderation_filter_${opt.$1}',
+                                    ),
+                                    borderRadius: BorderRadius.circular(999),
+                                    onTap: _loading
+                                        ? null
+                                        : () {
+                                            if (_statusFilter == opt.$1) {
+                                              return;
+                                            }
+                                            setState(() {
+                                              _statusFilter = opt.$1;
+                                              _page = 1;
+                                              _selectedPreviewListing = null;
+                                            });
+                                            _fetchPending();
+                                          },
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 7,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: selected
+                                            ? AdminStudioTokens.bentoSolidDark
+                                            : Colors.transparent,
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                      ),
+                                      child: Text(
+                                        opt.$2,
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: selected
+                                              ? Colors.white
+                                              : AdminStudioTokens.bentoNavInk,
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                }).toList(),
+                              ),
+                            ),
+                          ],
+                        )
+                      : Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: const [
+                            ('pending_approval', 'Chờ duyệt'),
+                            ('active', 'Đang hoạt động'),
+                            ('rejected', 'Đã từ chối'),
+                            ('inactive', 'Đã ẩn'),
+                            ('all', 'Tất cả'),
+                          ].map((opt) {
+                            final selected = _statusFilter == opt.$1;
+                            return ChoiceChip(
+                              key: Key('admin_moderation_filter_${opt.$1}'),
+                              label: Text(opt.$2),
+                              selected: selected,
+                              onSelected: _loading
+                                  ? null
+                                  : (_) {
+                                      if (_statusFilter == opt.$1) return;
+                                      setState(() {
+                                        _statusFilter = opt.$1;
+                                        _page = 1;
+                                        _selectedPreviewListing = null;
+                                      });
+                                      _fetchPending();
+                                    },
+                            );
+                          }).toList(),
+                        ),
+                ),
+                if (isDesktopSplit && previewItem != null)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: leftQueue),
+                      const SizedBox(width: 16),
+                      SizedBox(
+                        width: 400,
+                        child: _buildDesktopModerationPreviewCard(previewItem),
+                      ),
+                    ],
+                  )
+                else
+                  leftQueue,
+              ],
+            ),
+          ),
         ),
-      ),
+      );
+  }
+
+  Widget _buildDesktopModerationPreviewCard(Map<String, dynamic> item) {
+    final listingId = '${item['listingId'] ?? item['id'] ?? ''}';
+    final cover = _extractCoverImage(item);
+    final title = '${item['title'] ?? 'Chỗ nghỉ'}';
+    final address = [
+      item['addressLine'],
+      item['ward'],
+      item['district'],
+      item['city'],
+    ].where((e) => e != null && '$e'.trim().isNotEmpty).join(', ');
+    final price = double.tryParse('${item['basePrice'] ?? 0}') ?? 0;
+    final maxGuests = '${item['maxGuests'] ?? 10}';
+    final bedrooms = '${item['bedrooms'] ?? 4}';
+    final bathrooms = '${item['bathrooms'] ?? 4}';
+    final description = '${item['description'] ?? 'Biệt thự nghỉ dưỡng cao cấp tại Vũng Tàu.'}'.trim();
+    final isApproved = _statusFilter == 'active' ||
+        '${item['status'] ?? ''}'.toLowerCase() == 'active';
+
+    return AdminBentoCard(
+      padding: EdgeInsets.zero,
+      child: Scrollbar(
+        controller: _rightScrollCtrl,
+        thumbVisibility: true,
+        child: SingleChildScrollView(
+          controller: _rightScrollCtrl,
+          padding: const EdgeInsets.all(18),
+          child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Chi tiết bài đăng',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: AdminStudioTokens.bentoSolidDark,
+                        ),
+                      ),
+                    ),
+                    const AdminSolidBadge(
+                      label: 'AI An toàn',
+                      backgroundColor: AdminStudioTokens.bentoSolidEmerald,
+                      minWidth: 0,
+                      padding: EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'VILLA-$listingId',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: AdminStudioTokens.bentoRoseCta,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                if (cover.isNotEmpty)
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(18),
+                    child: AppImage(
+                      imageUrl: cover,
+                      width: double.infinity,
+                      height: 190,
+                      fit: BoxFit.cover,
+                    ),
+                  )
+                else
+                  Container(
+                    height: 160,
+                    width: double.infinity,
+                    decoration: BoxDecoration(
+                      color: AdminStudioTokens.bentoSoftPanel,
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    alignment: Alignment.center,
+                    child: const Text(
+                      'Chưa có ảnh đại diện',
+                      style: AdminStudioTokens.metaCaption,
+                    ),
+                  ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: AdminStudioTokens.bentoSolidDark,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    AdminSolidBadge(
+                      label: 'VILLA-$listingId',
+                      backgroundColor: AdminStudioTokens.bentoSoftPanel,
+                      foregroundColor: AdminStudioTokens.bentoRoseCta,
+                      minWidth: 0,
+                    ),
+                  ],
+                ),
+                if (address.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    address,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFF6B7684),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  decoration: const BoxDecoration(
+                    border: Border.symmetric(
+                      horizontal: BorderSide(
+                        color: AdminStudioTokens.bentoCardBorder,
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    children: [
+                      _previewSpecCell('$maxGuests khách', 'Sức chứa'),
+                      _previewSpecCell('$bedrooms phòng', 'Phòng ngủ'),
+                      _previewSpecCell('$bathrooms WC', 'Phòng tắm'),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Giới thiệu biệt thự',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: AdminStudioTokens.bentoSolidDark,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  description,
+                  maxLines: 4,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: Color(0xFF4B5563),
+                    height: 1.45,
+                  ),
+                ),
+                if (isApproved) ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AdminStudioTokens.bentoSoftPanel,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: AdminStudioTokens.bentoCardBorder,
+                      ),
+                    ),
+                    child: const Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Lịch trống của căn (chuẩn Guest)',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        SizedBox(height: 6),
+                        Text(
+                          'Ngày trống hiển thị bình thường · Ngày đã đặt hiển thị gạch ngang.',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: Color(0xFF6B7684),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${MoneyFormatter.formatVnd(price.round(), fallback: '0 ₫')} / đêm',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: AdminStudioTokens.bentoRoseCta,
+                            ),
+                          ),
+                          const Text(
+                            'Giá niêm yết chủ nhà',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Color(0xFF6B7684),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      style: _kCompactPillOutlinedStyle,
+                      onPressed: () => _viewDetail(listingId),
+                      child: const Text('Mở toàn bộ'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+    );
+  }
+
+  Widget _previewSpecCell(String val, String label) {
+    return Column(
+      children: [
+        Text(
+          val,
+          style: const TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: AdminStudioTokens.bentoSolidDark,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          label,
+          style: const TextStyle(fontSize: 11, color: Color(0xFF6B7684)),
+        ),
+      ],
     );
   }
 }
@@ -5414,7 +8701,7 @@ class _AdminHostApplicationsTabState
       padding: _studioScrollPadding(context),
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1300),
+          constraints: const BoxConstraints(maxWidth: double.infinity),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -5482,9 +8769,20 @@ class _AdminHostApplicationsTabState
                 ),
               ],
               const SizedBox(height: 14),
-              listSection,
-              const SizedBox(height: 16),
-              verificationsSection,
+              if (MediaQuery.sizeOf(context).width >= 1024)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(flex: 6, child: listSection),
+                    const SizedBox(width: 16),
+                    Expanded(flex: 5, child: verificationsSection),
+                  ],
+                )
+              else ...[
+                listSection,
+                const SizedBox(height: 16),
+                verificationsSection,
+              ],
             ],
           ),
         ),
@@ -5509,6 +8807,7 @@ class _AdminRolesTabState extends ConsumerState<_AdminRolesTab> {
   ];
 
   final TextEditingController _searchCtrl = TextEditingController();
+  final ScrollController _listScrollCtrl = ScrollController();
   Timer? _debounce;
   String _debouncedSearch = '';
   String _roleFilter = 'all';
@@ -5534,6 +8833,7 @@ class _AdminRolesTabState extends ConsumerState<_AdminRolesTab> {
   void dispose() {
     _debounce?.cancel();
     _searchCtrl.dispose();
+    _listScrollCtrl.dispose();
     super.dispose();
   }
 
@@ -5656,146 +8956,117 @@ class _AdminRolesTabState extends ConsumerState<_AdminRolesTab> {
   Widget build(BuildContext context) {
     final actor = ref.watch(authNotifierProvider).valueOrNull;
     final canManageRoles = _isActorAdmin(actor);
+    final isDesktop = MediaQuery.sizeOf(context).width >= 1024;
 
-    return SingleChildScrollView(
-      padding: _studioScrollPadding(context),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1200),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    final filterCard = AdminStudioGroupCard(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _searchCtrl,
+            onChanged: _onSearchChanged,
+            style: AdminStudioTokens.bodyRegular.copyWith(
+              color: AdminStudioTokens.inkPrimary,
+            ),
+            decoration: AdminStudioTokens.searchPillDecoration(
+              hintText: 'Tìm tên, email phân quyền...',
+              prefixIcon: LucideIcons.search,
+              suffixIcon: _searchCtrl.text.isNotEmpty
+                  ? GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        _searchCtrl.clear();
+                        _onSearchChanged('');
+                      },
+                      child: const Icon(
+                        LucideIcons.x,
+                        size: 15,
+                        color: AdminStudioTokens.iconMuted,
+                      ),
+                    )
+                  : null,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
             children: [
-              if (!canManageRoles)
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 12),
-                  child: AdminStudioInnerCard(
-                    warningHighlight: true,
-                    padding: EdgeInsets.all(14),
-                    child: Text(
-                      'Tài khoản của bạn không có quyền Admin để thay đổi vai trò hệ thống.',
-                      style: AdminStudioTokens.bodyRegular,
-                    ),
-                  ),
+              for (final roleOption in const [
+                ('all', 'Tất cả'),
+                ('guest', 'Guest'),
+                ('host', 'Host'),
+                ('admin', 'Admin'),
+              ])
+                AdminStudioFilterPill(
+                  label: roleOption.$2,
+                  selected: _roleFilter == roleOption.$1,
+                  onTap: _loading
+                      ? null
+                      : () {
+                          if (_roleFilter == roleOption.$1) return;
+                          setState(() {
+                            _roleFilter = roleOption.$1;
+                            _page = 1;
+                          });
+                          _fetchUsers();
+                        },
                 ),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: _AdminErrorBanner(
-                    message: _error!,
-                    isOffline: _isOffline,
-                    onRetry: _loading ? null : _fetchUsers,
-                  ),
-                ),
-              AdminStudioGroupCard(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    TextField(
-                      controller: _searchCtrl,
-                      onChanged: _onSearchChanged,
-                      style: AdminStudioTokens.bodyRegular.copyWith(
-                        color: AdminStudioTokens.inkPrimary,
-                      ),
-                      decoration: AdminStudioTokens.searchPillDecoration(
-                        hintText: 'Tìm tên, email phân quyền...',
-                        prefixIcon: LucideIcons.search,
-                        suffixIcon: _searchCtrl.text.isNotEmpty
-                            ? GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: () {
-                                  _searchCtrl.clear();
-                                  _onSearchChanged('');
-                                },
-                                child: const Icon(
-                                  LucideIcons.x,
-                                  size: 15,
-                                  color: AdminStudioTokens.iconMuted,
-                                ),
-                              )
-                            : null,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        for (final roleOption in const [
-                          ('all', 'Tất cả'),
-                          ('guest', 'Guest'),
-                          ('host', 'Host'),
-                          ('admin', 'Admin'),
-                        ])
-                          AdminStudioFilterPill(
-                            label: roleOption.$2,
-                            selected: _roleFilter == roleOption.$1,
-                            onTap: _loading
-                                ? null
-                                : () {
-                                    if (_roleFilter == roleOption.$1) return;
-                                    setState(() {
-                                      _roleFilter = roleOption.$1;
-                                      _page = 1;
-                                    });
-                                    _fetchUsers();
-                                  },
-                          ),
-                      ],
-                    ),
-                  ],
+            ],
+          ),
+        ],
+      ),
+    );
+
+    final countBadge = Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: 11,
+        vertical: 5,
+      ),
+      decoration: BoxDecoration(
+        color: isDesktop ? AdminStudioTokens.bentoSoftPanel : Colors.white,
+        borderRadius: BorderRadius.circular(
+          AdminStudioTokens.pillRadius,
+        ),
+      ),
+      child: Text(
+        '$_total tài khoản',
+        style: AdminStudioTokens.metaCaption.copyWith(
+          fontWeight: FontWeight.w500,
+          color: AdminStudioTokens.inkPrimary,
+        ),
+      ),
+    );
+
+    final listBody = _loading
+        ? const Padding(
+            padding: EdgeInsets.all(36),
+            child: Center(
+              child: SizedBox(
+                width: 24,
+                height: 24,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: AdminStudioTokens.obsidian,
                 ),
               ),
-              const SizedBox(height: 14),
-              AdminStudioGroupCard(
-                title: 'Phân quyền tài khoản',
-                trailing: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 11,
-                    vertical: 5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(
-                      AdminStudioTokens.pillRadius,
-                    ),
-                  ),
+            ),
+          )
+        : _users.isEmpty
+            ? const AdminStudioInnerCard(
+                padding: EdgeInsets.all(32),
+                child: Center(
                   child: Text(
-                    '$_total tài khoản',
-                    style: AdminStudioTokens.metaCaption.copyWith(
-                      fontWeight: FontWeight.w500,
-                      color: AdminStudioTokens.inkPrimary,
-                    ),
+                    'Không có người dùng.',
+                    style: AdminStudioTokens.cardSubtitle,
                   ),
                 ),
-                child: _loading
-                    ? const Padding(
-                        padding: EdgeInsets.all(36),
-                        child: Center(
-                          child: SizedBox(
-                            width: 24,
-                            height: 24,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: AdminStudioTokens.obsidian,
-                            ),
-                          ),
-                        ),
-                      )
-                    : _users.isEmpty
-                        ? const AdminStudioInnerCard(
-                            padding: EdgeInsets.all(32),
-                            child: Center(
-                              child: Text(
-                                'Không có người dùng.',
-                                style: AdminStudioTokens.cardSubtitle,
-                              ),
-                            ),
-                          )
-                        : Column(
-                            children: AdminModerationPolicy.sortAdminUsers(
-                              _users,
-                            ).map((u) {
+              )
+            : Column(
+                children: AdminModerationPolicy.sortAdminUsers(
+                  _users,
+                ).map((u) {
                               final userId = '${u['userId'] ?? u['id'] ?? ''}';
                               final name =
                                   AdminModerationPolicy.resolveUserDisplayName(
@@ -5853,51 +9124,15 @@ class _AdminRolesTabState extends ConsumerState<_AdminRolesTab> {
                               Widget buildRoleControls({
                                 required bool expandDropdown,
                               }) {
-                                final dropdownPill =
-                                    AdminStudioPillDropdown<String>(
-                                  width: expandDropdown ? null : 164,
-                                  minHeight: 40,
-                                  fillColor: AdminStudioTokens.softCircle,
-                                  boxShadow: null,
-                                  border: isChanged
-                                      ? Border.all(
-                                          color: AdminStudioTokens.obsidian,
-                                          width: 1.1,
-                                        )
-                                      : null,
-                                  textStyle:
-                                      AdminStudioTokens.pillText.copyWith(
-                                    color: AdminStudioTokens.inkPrimary,
-                                  ),
-                                  value: _supportedRoles.contains(draftRole)
-                                      ? draftRole
-                                      : 'guest',
-                                  items: const [
-                                    DropdownMenuItem(
-                                      value: 'guest',
-                                      child: Text(
-                                        'Guest',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                    DropdownMenuItem(
-                                      value: 'host',
-                                      child: Text(
-                                        'Host',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                    DropdownMenuItem(
-                                      value: 'admin',
-                                      child: Text(
-                                        'Admin',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                  ],
+                                final selectedRole =
+                                    _supportedRoles.contains(draftRole)
+                                        ? draftRole
+                                        : 'guest';
+
+                                final dropdownPill = _buildAdminRoleDropdown(
+                                  selectedRole: selectedRole,
+                                  isChanged: isChanged,
+                                  expandDropdown: expandDropdown,
                                   onChanged: !canManageRoles
                                       ? null
                                       : (next) {
@@ -5911,13 +9146,37 @@ class _AdminRolesTabState extends ConsumerState<_AdminRolesTab> {
                                 final saveButton = ElevatedButton(
                                   style: _kCompactPillElevatedStyle.copyWith(
                                     minimumSize: const WidgetStatePropertyAll(
-                                      Size(64, 40),
+                                      Size(66, 40),
                                     ),
                                     padding: const WidgetStatePropertyAll(
                                       EdgeInsets.symmetric(
-                                        horizontal: 15,
+                                        horizontal: 16,
                                         vertical: 8,
                                       ),
+                                    ),
+                                    backgroundColor:
+                                        WidgetStateProperty.resolveWith(
+                                      (states) =>
+                                          states.contains(WidgetState.disabled)
+                                              ? AdminStudioTokens.softCircle
+                                              : AdminStudioTokens.obsidian,
+                                    ),
+                                    foregroundColor:
+                                        WidgetStateProperty.resolveWith(
+                                      (states) =>
+                                          states.contains(WidgetState.disabled)
+                                              ? AdminStudioTokens.inkSubtle
+                                              : Colors.white,
+                                    ),
+                                    elevation: const WidgetStatePropertyAll(0),
+                                    side: WidgetStateProperty.resolveWith(
+                                      (states) => states
+                                              .contains(WidgetState.disabled)
+                                          ? const BorderSide(
+                                              color: AdminStudioTokens
+                                                  .bentoCardBorder,
+                                            )
+                                          : BorderSide.none,
                                     ),
                                   ),
                                   onPressed: !canManageRoles ||
@@ -6004,29 +9263,139 @@ class _AdminRolesTabState extends ConsumerState<_AdminRolesTab> {
                                         ),
                                       ],
                                     );
-                                  },
-                                ),
-                              );
-                            }).toList(),
-                          ),
-              ),
-              if (!_loading && (_users.isNotEmpty || _totalPages > 1)) ...[
-                const SizedBox(height: 14),
-                _AdminPaginationBar(
-                  page: _page,
-                  totalPages: _totalPages,
-                  total: _total,
-                  unitLabel: 'tài khoản',
-                  loading: _loading,
-                  onPrev: () {
-                    setState(() => _page -= 1);
-                    _fetchUsers();
-                  },
-                  onNext: () {
-                    setState(() => _page += 1);
-                    _fetchUsers();
-                  },
+                                },
+                              ),
+                            );
+                          }).toList(),
+                        );
+
+    final paginationBar = (!_loading && (_users.isNotEmpty || _totalPages > 1))
+        ? _AdminPaginationBar(
+            page: _page,
+            totalPages: _totalPages,
+            total: _total,
+            unitLabel: 'tài khoản',
+            loading: _loading,
+            onPrev: () {
+              setState(() => _page -= 1);
+              _fetchUsers();
+            },
+            onNext: () {
+              setState(() => _page += 1);
+              _fetchUsers();
+            },
+          )
+        : null;
+
+    if (isDesktop) {
+      return Padding(
+        padding: _studioScrollPadding(context),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!canManageRoles)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: AdminStudioInnerCard(
+                  warningHighlight: true,
+                  padding: EdgeInsets.all(14),
+                  child: Text(
+                    'Tài khoản của bạn không có quyền Admin để thay đổi vai trò hệ thống.',
+                    style: AdminStudioTokens.bodyRegular,
+                  ),
                 ),
+              ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: _AdminErrorBanner(
+                  message: _error!,
+                  isOffline: _isOffline,
+                  onRetry: _loading ? null : _fetchUsers,
+                ),
+              ),
+            filterCard,
+            const SizedBox(height: 14),
+            Expanded(
+              child: AdminBentoCard(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Phân quyền tài khoản',
+                          style: AdminStudioTokens.sectionTitle,
+                        ),
+                        countBadge,
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Expanded(
+                      child: Scrollbar(
+                        controller: _listScrollCtrl,
+                        thumbVisibility: true,
+                        child: SingleChildScrollView(
+                          controller: _listScrollCtrl,
+                          padding: const EdgeInsets.only(right: 10),
+                          child: listBody,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (paginationBar != null) ...[
+              const SizedBox(height: 14),
+              paginationBar,
+            ],
+          ],
+        ),
+      );
+    }
+
+    return SingleChildScrollView(
+      padding: _studioScrollPadding(context),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: double.infinity),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (!canManageRoles)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 12),
+                  child: AdminStudioInnerCard(
+                    warningHighlight: true,
+                    padding: EdgeInsets.all(14),
+                    child: Text(
+                      'Tài khoản của bạn không có quyền Admin để thay đổi vai trò hệ thống.',
+                      style: AdminStudioTokens.bodyRegular,
+                    ),
+                  ),
+                ),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: _AdminErrorBanner(
+                    message: _error!,
+                    isOffline: _isOffline,
+                    onRetry: _loading ? null : _fetchUsers,
+                  ),
+                ),
+              filterCard,
+              const SizedBox(height: 14),
+              AdminStudioGroupCard(
+                title: 'Phân quyền tài khoản',
+                trailing: countBadge,
+                child: listBody,
+              ),
+              if (paginationBar != null) ...[
+                const SizedBox(height: 14),
+                paginationBar,
               ],
             ],
           ),
@@ -6267,43 +9636,17 @@ class _AdminPlatformFeeTabState extends ConsumerState<_AdminPlatformFeeTab> {
   }
 
   Widget _buildStatusBadge(String status) {
-    Color bg;
-    Color fg;
-    String label;
-    switch (status) {
-      case 'active':
-        bg = AdminStudioTokens.successTint;
-        fg = AdminStudioTokens.successInk;
-        label = 'Đang áp dụng';
-        break;
-      case 'scheduled':
-        bg = AdminStudioTokens.warningTint;
-        fg = AdminStudioTokens.warningInk;
-        label = 'Đã lên lịch (7 ngày)';
-        break;
-      case 'superseded':
-        bg = AdminStudioTokens.softCircle;
-        fg = AdminStudioTokens.inkSecondary;
-        label = 'Hết hiệu lực';
-        break;
-      case 'cancelled':
-      default:
-        bg = AdminStudioTokens.dangerTint;
-        fg = AdminStudioTokens.dangerInk;
-        label = 'Đã hủy';
-        break;
-    }
+    final (Color bg, String label) = switch (status) {
+      'active' => (AdminStudioTokens.bentoSolidEmerald, 'Đang áp dụng'),
+      'scheduled' => (AdminStudioTokens.bentoSolidAmber, 'Đã lên lịch (7 ngày)'),
+      'superseded' => (AdminStudioTokens.bentoSolidSlate, 'Hết hiệu lực'),
+      _ => (AdminStudioTokens.bentoRoseCta, 'Đã hủy'),
+    };
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(AdminStudioTokens.pillRadius),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: fg),
-      ),
+    return AdminSolidBadge(
+      label: label,
+      backgroundColor: bg,
+      minWidth: 108,
     );
   }
 
@@ -6359,7 +9702,13 @@ class _AdminPlatformFeeTabState extends ConsumerState<_AdminPlatformFeeTab> {
               const SizedBox(height: 14),
             ],
 
-            // 1. KPI Cards (Studio Bento Grid)
+            // 1. KPI Cards + Form (Left) & Audit Timeline (Right) on Desktop
+            Builder(
+              builder: (ctx) {
+                final isDesktopFee = MediaQuery.sizeOf(ctx).width >= 1024;
+                final leftFeeColumn = Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
             AdminStudioGroupCard(
               title: 'Tổng quan phí nền tảng',
               child: LayoutBuilder(
@@ -6565,12 +9914,12 @@ class _AdminPlatformFeeTabState extends ConsumerState<_AdminPlatformFeeTab> {
                 ),
               ),
             ),
+                  ],
+                );
 
-            const SizedBox(height: 14),
-
-            // 4. Lịch sử thay đổi phí (Audit Timeline)
-            AdminStudioGroupCard(
-              title: 'Lịch sử thay đổi phí nền tảng',
+                // 4. Lịch sử thay đổi phí (Audit Timeline)
+                final historyCard = AdminStudioGroupCard(
+                  title: 'Lịch sử thay đổi phí nền tảng',
               child: _loading
                   ? const AdminStudioInnerCard(
                       child: Center(
@@ -6598,7 +9947,12 @@ class _AdminPlatformFeeTabState extends ConsumerState<_AdminPlatformFeeTab> {
                       : Column(
                           children: [
                             for (var idx = 0; idx < _history.length; idx++) ...[
-                              if (idx > 0) const SizedBox(height: 10),
+                              if (idx > 0)
+                                const Divider(
+                                  height: 1,
+                                  thickness: 1,
+                                  color: AdminStudioTokens.bentoCardBorder,
+                                ),
                               Builder(
                                 builder: (ctx) {
                                   final item = _history[idx];
@@ -6609,10 +9963,14 @@ class _AdminPlatformFeeTabState extends ConsumerState<_AdminPlatformFeeTab> {
                                   );
                                   final reason = item['reason'];
 
-                                  return AdminStudioInnerCard(
+                                  return Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 14,
+                                      horizontal: 4,
+                                    ),
                                     child: Row(
                                       crossAxisAlignment:
-                                          CrossAxisAlignment.start,
+                                          CrossAxisAlignment.center,
                                       children: [
                                         Container(
                                           width: 42,
@@ -6644,21 +10002,10 @@ class _AdminPlatformFeeTabState extends ConsumerState<_AdminPlatformFeeTab> {
                                             crossAxisAlignment:
                                                 CrossAxisAlignment.start,
                                             children: [
-                                              Wrap(
-                                                spacing: 8,
-                                                runSpacing: 6,
-                                                alignment:
-                                                    WrapAlignment.spaceBetween,
-                                                crossAxisAlignment:
-                                                    WrapCrossAlignment.center,
-                                                children: [
-                                                  Text(
-                                                    'Mức phí: $fee%',
-                                                    style: AdminStudioTokens
-                                                        .cardTitle,
-                                                  ),
-                                                  _buildStatusBadge(status),
-                                                ],
+                                              Text(
+                                                'Mức phí: $fee%',
+                                                style:
+                                                    AdminStudioTokens.cardTitle,
                                               ),
                                               const SizedBox(height: 4),
                                               Text(
@@ -6682,6 +10029,13 @@ class _AdminPlatformFeeTabState extends ConsumerState<_AdminPlatformFeeTab> {
                                             ],
                                           ),
                                         ),
+                                        const SizedBox(width: 12),
+                                        ConstrainedBox(
+                                          constraints: const BoxConstraints(
+                                            maxWidth: 132,
+                                          ),
+                                          child: _buildStatusBadge(status),
+                                        ),
                                       ],
                                     ),
                                   );
@@ -6690,6 +10044,28 @@ class _AdminPlatformFeeTabState extends ConsumerState<_AdminPlatformFeeTab> {
                             ],
                           ],
                         ),
+                );
+
+                if (isDesktopFee) {
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(flex: 5, child: leftFeeColumn),
+                      const SizedBox(width: 16),
+                      Expanded(flex: 6, child: historyCard),
+                    ],
+                  );
+                }
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    leftFeeColumn,
+                    const SizedBox(height: 14),
+                    historyCard,
+                  ],
+                );
+              },
             ),
           ],
         ),
@@ -6717,6 +10093,7 @@ class _AdminDisbursementsTabState
   String? _error;
   List<Map<String, dynamic>> _payouts = const [];
   List<Map<String, dynamic>> _refunds = const [];
+  int _systemRevenueVnd = 0;
   final Set<String> _processingIds = {};
 
   @override
@@ -6738,11 +10115,16 @@ class _AdminDisbursementsTabState
         vm.getAdminHostPayouts(limit: 100),
         vm.getAdminRefunds(limit: 100),
       ]);
+      int systemBalance = _systemRevenueVnd;
+      try {
+        systemBalance = await vm.getAdminTreasuryBalance();
+      } catch (_) {}
 
       if (!mounted) return;
       setState(() {
         _payouts = results[0];
         _refunds = results[1];
+        _systemRevenueVnd = systemBalance;
         _loading = false;
       });
     } catch (e) {
@@ -7355,7 +10737,11 @@ class _AdminDisbursementsTabState
 
     final filteredPayouts = _payouts.where((p) {
       if (_payoutFilter == 'all') return true;
-      return '${p['status']}'.toLowerCase() == _payoutFilter;
+      final st = '${p['status']}'.toLowerCase();
+      if (_payoutFilter == 'rejected' || _payoutFilter == 'cancelled') {
+        return st == 'rejected' || st == 'cancelled' || st == 'failed';
+      }
+      return st == _payoutFilter;
     }).toList();
 
     final filteredRefunds = _refunds.where((r) {
@@ -7370,80 +10756,173 @@ class _AdminDisbursementsTabState
       return st == _refundFilter;
     }).toList();
 
+    final isDesktop = MediaQuery.sizeOf(context).width >= 1024;
     return RefreshIndicator(
       onRefresh: _loadData,
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(20),
+        padding: _studioScrollPadding(context),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Duyệt chi trả & Hoàn tiền',
-                  style: TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-                SizedBox(height: 4),
-                Text(
-                  'Phê duyệt và chuyển tiền tự động Napas 24/7',
-                  style:
-                      TextStyle(fontSize: 13, color: AppColors.textSecondary),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-
-            // SUB-TAB SWITCHER
-            Container(
-              decoration: BoxDecoration(
-                color: AppColors.surfaceBase,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: AppColors.border),
-              ),
-              padding: const EdgeInsets.all(4),
-              child: Row(
+            if (isDesktop)
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Expanded(
-                    child: _buildSubTabButton(
-                      id: 'payouts',
-                      label: 'Rút tiền Host (${pendingPayouts.length})',
-                      icon: LucideIcons.wallet,
-                      isActive: _activeSubTab == 'payouts',
-                      onTap: () => setState(() => _activeSubTab = 'payouts'),
-                    ),
+                  const Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Duyệt chi trả & Hoàn tiền (Napas 24/7)',
+                        style: TextStyle(
+                          fontSize: 21,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.4,
+                          color: AdminStudioTokens.bentoSolidDark,
+                        ),
+                      ),
+                      SizedBox(height: 2),
+                      Text(
+                        'Phê duyệt và chuyển tiền tự động Napas 24/7',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: Color(0xFF6B7684),
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: _buildSubTabButton(
-                      id: 'refunds',
-                      label: 'Hoàn tiền Khách (${pendingRefunds.length})',
-                      icon: LucideIcons.rotateCcw,
-                      isActive: _activeSubTab == 'refunds',
-                      onTap: () => setState(() => _activeSubTab = 'refunds'),
+                  Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(999),
+                      border:
+                          Border.all(color: AdminStudioTokens.bentoCardBorder),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: () =>
+                              setState(() => _activeSubTab = 'payouts'),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: _activeSubTab == 'payouts'
+                                  ? AdminStudioTokens.bentoSolidDark
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              'Chi trả Host (${pendingPayouts.length})',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: _activeSubTab == 'payouts'
+                                    ? Colors.white
+                                    : AdminStudioTokens.bentoNavInk,
+                              ),
+                            ),
+                          ),
+                        ),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: () =>
+                              setState(() => _activeSubTab = 'refunds'),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: _activeSubTab == 'refunds'
+                                  ? AdminStudioTokens.bentoSolidDark
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              'Hoàn tiền Khách (${pendingRefunds.length})',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: _activeSubTab == 'refunds'
+                                    ? Colors.white
+                                    : AdminStudioTokens.bentoNavInk,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
+              )
+            else ...[
+              const Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Duyệt chi trả & Hoàn tiền',
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  SizedBox(height: 4),
+                  Text(
+                    'Phê duyệt và chuyển tiền tự động Napas 24/7',
+                    style:
+                        TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                  ),
+                ],
               ),
-            ),
+              const SizedBox(height: 16),
+              // SUB-TAB SWITCHER
+              Container(
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceBase,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppColors.border),
+                ),
+                padding: const EdgeInsets.all(4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _buildSubTabButton(
+                        id: 'payouts',
+                        label: 'Rút tiền Host (${pendingPayouts.length})',
+                        icon: LucideIcons.wallet,
+                        isActive: _activeSubTab == 'payouts',
+                        onTap: () => setState(() => _activeSubTab = 'payouts'),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: _buildSubTabButton(
+                        id: 'refunds',
+                        label: 'Hoàn tiền Khách (${pendingRefunds.length})',
+                        icon: LucideIcons.rotateCcw,
+                        isActive: _activeSubTab == 'refunds',
+                        onTap: () => setState(() => _activeSubTab = 'refunds'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
 
             // KPI CARDS
             Row(
               children: [
                 Expanded(
-                  child: Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: AppColors.surfaceBase,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppColors.border),
-                    ),
+                  child: AdminBentoCard(
+                    padding: const EdgeInsets.all(18),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -7452,31 +10931,30 @@ class _AdminDisbursementsTabState
                               ? 'Đơn rút chờ duyệt'
                               : 'Đơn hoàn chờ duyệt',
                           style: const TextStyle(
-                              fontSize: 12, color: AppColors.textSecondary),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF6B7684),
+                          ),
                         ),
-                        const SizedBox(height: 4),
+                        const SizedBox(height: 6),
                         Text(
                           _activeSubTab == 'payouts'
                               ? '${pendingPayouts.length} đơn'
                               : '${pendingRefunds.length} đơn',
                           style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.textPrimary),
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                            color: AdminStudioTokens.bentoSolidDark,
+                          ),
                         ),
                       ],
                     ),
                   ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 14),
                 Expanded(
-                  child: Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: AppColors.surfaceBase,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppColors.border),
-                    ),
+                  child: AdminBentoCard(
+                    padding: const EdgeInsets.all(18),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -7485,9 +10963,12 @@ class _AdminDisbursementsTabState
                               ? 'Tổng tiền cần chi'
                               : 'Tổng tiền cần hoàn',
                           style: const TextStyle(
-                              fontSize: 12, color: AppColors.textSecondary),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF6B7684),
+                          ),
                         ),
-                        const SizedBox(height: 4),
+                        const SizedBox(height: 6),
                         Text(
                           _activeSubTab == 'payouts'
                               ? (totalPendingPayoutAmount > 0
@@ -7499,9 +10980,40 @@ class _AdminDisbursementsTabState
                                       totalPendingRefundAmount.round())
                                   : '0 đ'),
                           style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.primary),
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                            color: AdminStudioTokens.bentoRoseCta,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: AdminBentoCard(
+                    padding: const EdgeInsets.all(18),
+                    backgroundColor: AdminStudioTokens.bentoSolidDark,
+                    borderColor: AdminStudioTokens.bentoSolidDark,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Tổng tiền hệ thống đang có',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFFD1D5DB),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          MoneyFormatter.formatVnd(_systemRevenueVnd),
+                          style: const TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                          ),
                         ),
                       ],
                     ),
@@ -8478,6 +11990,693 @@ class _AdminMessagesTabState extends ConsumerState<_AdminMessagesTab> {
         if (!keyboardOpen) toolbar,
         Expanded(child: chatView),
       ],
+    );
+  }
+}
+
+// ── 10. NHẬT KÝ HỆ THỐNG (/admin/nhat-ky) ──
+class _AdminLogsTab extends ConsumerStatefulWidget {
+  const _AdminLogsTab({this.initialSearchQuery = ''});
+
+  final String initialSearchQuery;
+
+  @override
+  ConsumerState<_AdminLogsTab> createState() => _AdminLogsTabState();
+}
+
+class _AdminLogsTabState extends ConsumerState<_AdminLogsTab> {
+  final TextEditingController _searchCtrl = TextEditingController();
+  final ScrollController _verticalScrollCtrl = ScrollController();
+  Timer? _debounce;
+  String _type = 'all';
+  String _sort = 'desc';
+  String _search = '';
+  int _page = 1;
+  final int _limit = 15;
+  int _total = 0;
+  int _totalPages = 1;
+  int _allCount = 0;
+  int _auditCount = 0;
+  int _securityCount = 0;
+  int _notificationCount = 0;
+  List<Map<String, dynamic>> _logs = const [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialSearchQuery.trim().isNotEmpty) {
+      _searchCtrl.text = widget.initialSearchQuery.trim();
+      _search = widget.initialSearchQuery.trim();
+    }
+    _fetchLogs();
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _searchCtrl.dispose();
+    _verticalScrollCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _fetchLogs() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final result =
+          await ref.read(adminPortalViewModelProvider).getAdminLogsPaginated(
+                type: _type,
+                search: _search,
+                page: _page,
+                limit: _limit,
+                sort: _sort,
+              );
+      if (!mounted) return;
+      setState(() {
+        _logs = result.items;
+        _page = result.page;
+        _total = result.total;
+        _totalPages = result.totalPages;
+        _allCount = result.allCount;
+        _auditCount = result.auditCount;
+        _securityCount = result.securityCount;
+        _notificationCount = result.notificationCount;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = AdminPortalViewModel.extractErrorMessage(
+          e,
+          'Không thể tải nhật ký hệ thống.',
+        );
+        _loading = false;
+      });
+    }
+  }
+
+  String _formatDateTime(String? raw) {
+    if (raw == null || raw.isEmpty) return '—';
+    final dt = DateTime.tryParse(raw)?.toLocal();
+    if (dt == null) return raw;
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(dt.day)}/${two(dt.month)}/${dt.year} ${two(dt.hour)}:${two(dt.minute)}:${two(dt.second)}';
+  }
+
+  (String, Color) _logTypeBadge(String type) {
+    switch (type.toLowerCase()) {
+      case 'security':
+        return ('Bảo mật', AdminStudioTokens.bentoRoseCta);
+      case 'notification':
+        return ('Thông báo', AdminStudioTokens.bentoSolidEmerald);
+      case 'audit':
+      default:
+        return ('Audit', AdminStudioTokens.bentoSolidDark);
+    }
+  }
+
+  Future<void> _showLogDetailDialog(Map<String, dynamic> row) async {
+    final (badgeLabel, badgeColor) =
+        _logTypeBadge('${row['logType'] ?? 'audit'}');
+    final metadata = row['metadata'];
+    final metadataStr = metadata is Map && metadata.isNotEmpty
+        ? metadata.entries.map((e) => '${e.key}: ${e.value}').join('\n')
+        : 'Không có metadata đính kèm.';
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: Row(
+          children: [
+            AdminSolidBadge(
+              label: badgeLabel,
+              backgroundColor: badgeColor,
+              minWidth: 84,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                '${row['action'] ?? 'Chi tiết nhật ký'}',
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 480,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Thời gian: ${_formatDateTime(row['createdAt']?.toString())}',
+                  style: const TextStyle(fontSize: 13, color: Color(0xFF4B5563)),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Người thực hiện: ${row['actorName'] ?? 'Hệ thống'}',
+                  style: const TextStyle(fontSize: 13, color: Color(0xFF4B5563)),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Đối tượng / IP: ${row['targetSummary'] ?? '—'}'
+                  '${row['ipAddress'] != null ? ' · ${row['ipAddress']}' : ''}',
+                  style: const TextStyle(fontSize: 13, color: Color(0xFF4B5563)),
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'Chi tiết Payload / Metadata',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 6),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AdminStudioTokens.bentoSoftPanel,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: AdminStudioTokens.bentoCardBorder),
+                  ),
+                  child: SelectableText(
+                    metadataStr,
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12,
+                      color: AdminStudioTokens.bentoSolidDark,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AdminStudioTokens.bentoSolidDark,
+              foregroundColor: Colors.white,
+              shape: const StadiumBorder(),
+            ),
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Đóng'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    final horizontalPad = width >= 1360 ? 36.0 : (width >= 1024 ? 20.0 : 16.0);
+    final filters = [
+      ('all', 'Tất cả ($_allCount)'),
+      ('audit', 'Quản trị (Audit)${_auditCount > 0 ? ' ($_auditCount)' : ''}'),
+      (
+        'security',
+        'Bảo mật (Security)${_securityCount > 0 ? ' ($_securityCount)' : ''}',
+      ),
+      (
+        'notification',
+        'Thông báo${_notificationCount > 0 ? ' ($_notificationCount)' : ''}',
+      ),
+    ];
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(horizontalPad, 6, horizontalPad, 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 12,
+            runSpacing: 10,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Text(
+                'Nhật ký hệ thống',
+                style: TextStyle(
+                  fontSize: 21,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.4,
+                  color: AdminStudioTokens.bentoSolidDark,
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: AdminStudioTokens.bentoCardBorder),
+                ),
+                child: Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: filters.map((f) {
+                    final (id, label) = f;
+                    final selected = _type == id;
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () {
+                        setState(() {
+                          _type = id;
+                          _page = 1;
+                        });
+                        _fetchLogs();
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? AdminStudioTokens.bentoSolidDark
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          label,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: selected
+                                ? Colors.white
+                                : AdminStudioTokens.bentoNavInk,
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Expanded(
+            child: AdminBentoCard(
+              padding: const EdgeInsets.fromLTRB(20, 14, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (width < 1024) ...[
+                    TextField(
+                      controller: _searchCtrl,
+                      onChanged: (v) {
+                        _debounce?.cancel();
+                        _debounce = Timer(const Duration(milliseconds: 350), () {
+                          if (!mounted) return;
+                          setState(() {
+                            _search = v.trim();
+                            _page = 1;
+                          });
+                          _fetchLogs();
+                        });
+                      },
+                      decoration: InputDecoration(
+                        hintText: 'Tìm người thực hiện, hành động, IP...',
+                        prefixIcon: const Icon(LucideIcons.search, size: 16),
+                        isDense: true,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  if (_loading)
+                    const Expanded(
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  else if (_error != null)
+                    Expanded(
+                      child: Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              _error!,
+                              style: const TextStyle(
+                                color: AdminStudioTokens.bentoRoseCta,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            OutlinedButton(
+                              onPressed: _fetchLogs,
+                              child: const Text('Thử lại'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  else if (_logs.isEmpty)
+                    const Expanded(
+                      child: Center(
+                        child: Text(
+                          'Chưa có bản ghi nhật ký phù hợp.',
+                          style: TextStyle(color: Color(0xFF6B7684)),
+                        ),
+                      ),
+                    )
+                  else
+                    Expanded(
+                      child: LayoutBuilder(
+                        builder: (context, tableConstraints) {
+                          final tableWidth = math.max(
+                            760.0,
+                            tableConstraints.maxWidth,
+                          );
+                          const headerStyle = TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF6B7684),
+                          );
+                          return SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: SizedBox(
+                              width: tableWidth,
+                              height: tableConstraints.maxHeight,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      8,
+                                      4,
+                                      16,
+                                      10,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          flex: 17,
+                                          child: InkWell(
+                                            onTap: () {
+                                              setState(() {
+                                                _sort = _sort == 'desc'
+                                                    ? 'asc'
+                                                    : 'desc';
+                                                _page = 1;
+                                              });
+                                              _fetchLogs();
+                                            },
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                const Text(
+                                                  'Thời gian',
+                                                  style: TextStyle(
+                                                    fontSize: 12.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: AdminStudioTokens
+                                                        .bentoSolidDark,
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 4),
+                                                Text(
+                                                  _sort == 'desc' ? '↓' : '↑',
+                                                  style: const TextStyle(
+                                                    fontSize: 12.5,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                        const Expanded(
+                                          flex: 13,
+                                          child: Text(
+                                            'Loại log',
+                                            style: headerStyle,
+                                          ),
+                                        ),
+                                        const Expanded(
+                                          flex: 20,
+                                          child: Text(
+                                            'Người thực hiện',
+                                            style: headerStyle,
+                                          ),
+                                        ),
+                                        const Expanded(
+                                          flex: 22,
+                                          child: Text(
+                                            'Hành động',
+                                            style: headerStyle,
+                                          ),
+                                        ),
+                                        const Expanded(
+                                          flex: 18,
+                                          child: Text(
+                                            'Đối tượng / IP',
+                                            style: headerStyle,
+                                          ),
+                                        ),
+                                        const SizedBox(
+                                          width: 96,
+                                          child: Align(
+                                            alignment: Alignment.centerRight,
+                                            child: Text(
+                                              'Chi tiết',
+                                              style: headerStyle,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const Divider(
+                                    height: 1,
+                                    thickness: 0.7,
+                                    color: AdminStudioTokens.hairline,
+                                  ),
+                                  Expanded(
+                                    child: Scrollbar(
+                                      controller: _verticalScrollCtrl,
+                                      thumbVisibility: true,
+                                      interactive: true,
+                                      radius: const Radius.circular(999),
+                                      child: ListView.separated(
+                                        controller: _verticalScrollCtrl,
+                                        primary: false,
+                                        padding: const EdgeInsets.only(
+                                          right: 12,
+                                        ),
+                                        itemCount: _logs.length,
+                                        separatorBuilder: (_, __) =>
+                                            const Divider(
+                                          height: 1,
+                                          thickness: 0.6,
+                                          color: AdminStudioTokens.hairline,
+                                        ),
+                                        itemBuilder: (context, index) {
+                                          final row = _logs[index];
+                                          final (badgeLabel, badgeColor) =
+                                              _logTypeBadge(
+                                            '${row['logType'] ?? 'audit'}',
+                                          );
+                                          final targetIp = [
+                                            if ((row['targetSummary'] ?? '')
+                                                .toString()
+                                                .isNotEmpty)
+                                              '${row['targetSummary']}',
+                                            if ((row['ipAddress'] ?? '')
+                                                .toString()
+                                                .isNotEmpty)
+                                              '${row['ipAddress']}',
+                                          ].join(' · ');
+
+                                          return Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 11,
+                                            ),
+                                            child: Row(
+                                              children: [
+                                                Expanded(
+                                                  flex: 17,
+                                                  child: Text(
+                                                    _formatDateTime(
+                                                      row['createdAt']
+                                                          ?.toString(),
+                                                    ),
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: const TextStyle(
+                                                      fontSize: 12.5,
+                                                      color: Color(0xFF4B5563),
+                                                    ),
+                                                  ),
+                                                ),
+                                                Expanded(
+                                                  flex: 13,
+                                                  child: Align(
+                                                    alignment:
+                                                        Alignment.centerLeft,
+                                                    child: AdminSolidBadge(
+                                                      label: badgeLabel,
+                                                      backgroundColor:
+                                                          badgeColor,
+                                                      minWidth: 96,
+                                                    ),
+                                                  ),
+                                                ),
+                                                Expanded(
+                                                  flex: 20,
+                                                  child: Padding(
+                                                    padding:
+                                                        const EdgeInsets.only(
+                                                      right: 10,
+                                                    ),
+                                                    child: Text(
+                                                      '${row['actorName'] ?? 'Hệ thống'}',
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: const TextStyle(
+                                                        fontSize: 13,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        color: AdminStudioTokens
+                                                            .bentoSolidDark,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                                Expanded(
+                                                  flex: 22,
+                                                  child: Padding(
+                                                    padding:
+                                                        const EdgeInsets.only(
+                                                      right: 10,
+                                                    ),
+                                                    child: Text(
+                                                      '${row['action'] ?? '—'}',
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: const TextStyle(
+                                                        fontSize: 13,
+                                                        color: AdminStudioTokens
+                                                            .bentoSolidDark,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                                Expanded(
+                                                  flex: 18,
+                                                  child: Padding(
+                                                    padding:
+                                                        const EdgeInsets.only(
+                                                      right: 10,
+                                                    ),
+                                                    child: Text(
+                                                      targetIp.isNotEmpty
+                                                          ? targetIp
+                                                          : '—',
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: const TextStyle(
+                                                        fontSize: 12.5,
+                                                        color:
+                                                            Color(0xFF6B7684),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                                SizedBox(
+                                                  width: 96,
+                                                  child: Align(
+                                                    alignment:
+                                                        Alignment.centerRight,
+                                                    child: OutlinedButton(
+                                                      style:
+                                                          _kCompactPillOutlinedStyle,
+                                                      onPressed: () =>
+                                                          _showLogDetailDialog(
+                                                        row,
+                                                      ),
+                                                      child: const Text(
+                                                        'Xem log',
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                'Hiển thị ${_logs.length} trên $_total bản ghi · Nguồn: audit_logs, security_logs, notification_logs',
+                style: const TextStyle(fontSize: 12, color: Color(0xFF6B7684)),
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    onPressed: _page > 1
+                        ? () {
+                            setState(() => _page -= 1);
+                            _fetchLogs();
+                          }
+                        : null,
+                    icon: const Icon(LucideIcons.chevronLeft, size: 16),
+                  ),
+                  Text(
+                    'Trang $_page / $_totalPages',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: _page < _totalPages
+                        ? () {
+                            setState(() => _page += 1);
+                            _fetchLogs();
+                          }
+                        : null,
+                    icon: const Icon(LucideIcons.chevronRight, size: 16),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

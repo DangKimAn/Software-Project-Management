@@ -663,8 +663,10 @@ class AdminRepository {
       vietnamNow.month,
       vietnamNow.day,
     );
-    final safeDays = days < 1 ? 30 : days;
-    final startDate = today.subtract(Duration(days: safeDays - 1));
+    final isAllTime = days <= 0;
+    final startDate = isAllTime
+        ? DateTime.utc(2020, 1, 1)
+        : today.subtract(Duration(days: days - 1));
     final resolvedFrom = (from != null && from.trim().isNotEmpty)
         ? from.trim()
         : _formatDateIso(startDate);
@@ -1202,6 +1204,17 @@ class AdminRepository {
     return raw;
   }
 
+  /// Lấy số dư quỹ tiền mặt thực tế hệ thống đang giữ (`tiền thu - hoàn khách - chi trả Host`).
+  Future<int> getAdminTreasuryBalance() async {
+    final response = await _dio.get<dynamic>(
+      '/api/admin/host-payouts/treasury-balance',
+    );
+    final map = _unwrapMap(response.data);
+    final raw = map['systemBalanceVnd'];
+    if (raw is num) return raw.round();
+    return int.tryParse('${raw ?? 0}') ?? 0;
+  }
+
   Future<Map<String, dynamic>> disburseHostPayout(String payoutId) async {
     final response = await _dio.post<dynamic>(
       '/api/admin/host-payouts/$payoutId/disburse',
@@ -1353,4 +1366,83 @@ class AdminRepository {
     );
     return _unwrapMap(res.data);
   }
+
+  /// Truy vấn nhật ký hệ thống tập trung (`GET /api/admin/logs`) cho Admin.
+  Future<AdminLogsPageResult> getAdminLogsPaginated({
+    String type = 'all',
+    String search = '',
+    int page = 1,
+    int limit = 20,
+    String sort = 'desc',
+  }) async {
+    final safePage = page < 1 ? 1 : page;
+    final safeLimit = limit.clamp(1, 100);
+    final res = await _dio.get<dynamic>(
+      '/api/admin/logs',
+      queryParameters: <String, dynamic>{
+        'type': type,
+        if (search.trim().isNotEmpty) 'search': search.trim(),
+        'page': safePage,
+        'limit': safeLimit,
+        'sort': sort == 'asc' ? 'asc' : 'desc',
+      },
+    );
+    final data = _unwrapMap(res.data);
+    final rawItems = data['items'];
+    final items = rawItems is List
+        ? rawItems
+            .whereType<Map<dynamic, dynamic>>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList()
+        : <Map<String, dynamic>>[];
+    final pagination = data['pagination'] is Map<dynamic, dynamic>
+        ? Map<String, dynamic>.from(data['pagination'] as Map<dynamic, dynamic>)
+        : <String, dynamic>{};
+    final counts = data['counts'] is Map<dynamic, dynamic>
+        ? Map<String, dynamic>.from(data['counts'] as Map<dynamic, dynamic>)
+        : <String, dynamic>{};
+
+    int parseInt(dynamic v, int fallback) {
+      if (v is int) return v;
+      if (v is num) return v.toInt();
+      return int.tryParse(v?.toString() ?? '') ?? fallback;
+    }
+
+    return AdminLogsPageResult(
+      items: items,
+      page: parseInt(pagination['page'], safePage),
+      limit: parseInt(pagination['limit'], safeLimit),
+      total: parseInt(pagination['total'], items.length),
+      totalPages: parseInt(pagination['totalPages'], 1),
+      allCount: parseInt(counts['all'], items.length),
+      auditCount: parseInt(counts['audit'], 0),
+      securityCount: parseInt(counts['security'], 0),
+      notificationCount: parseInt(counts['notification'], 0),
+    );
+  }
+}
+
+/// Kết quả phân trang nhật ký hệ thống (`audit_logs`, `security_logs`, `notification_logs`).
+class AdminLogsPageResult {
+  final List<Map<String, dynamic>> items;
+  final int page;
+  final int limit;
+  final int total;
+  final int totalPages;
+  final int allCount;
+  final int auditCount;
+  final int securityCount;
+  final int notificationCount;
+
+  const AdminLogsPageResult({
+    required this.items,
+    required this.page,
+    required this.limit,
+    required this.total,
+    required this.totalPages,
+    required this.allCount,
+    required this.auditCount,
+    required this.securityCount,
+    required this.notificationCount,
+  });
 }

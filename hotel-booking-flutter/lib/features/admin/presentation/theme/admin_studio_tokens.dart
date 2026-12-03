@@ -55,6 +55,30 @@ abstract final class AdminStudioTokens {
   static const Color dangerInk = AppColors.error;
   static const Color dangerTint = Color(0xFFFFF1F2);
 
+  // ── Desktop Bento White-Theme Tokens (Host Bento Studio Sync) ──
+  static const Color bentoWhiteCanvas = Color(0xFFFAFAFC);
+  static const Color bentoCardBorder = Color(0xFFECEEF2);
+  static const Color bentoSoftPanel = Color(0xFFF7F8FA);
+  static const Color bentoNavInk = Color(0xFF3B4552);
+  static const Color bentoDivider = Color(0xFFD5DAE0);
+  static const Color bentoRoseCta = Color(0xFFE11D48);
+  static const Color bentoRoseShadow = Color(0x4DE11D48);
+  static const Color bentoSolidEmerald = Color(0xFF059669);
+  static const Color bentoSolidIndigo = Color(0xFF4F46E5);
+  static const Color bentoSolidAmber = Color(0xFFD97706);
+  static const Color bentoSolidSlate = Color(0xFF4B5563);
+  static const Color bentoSolidDark = Color(0xFF111827);
+  static const double bentoCardRadius = 24.0;
+  static const double bentoBoardRadius = 32.0;
+
+  static const List<BoxShadow> bentoCardShadow = [
+    BoxShadow(
+      color: Color(0x090F172A),
+      blurRadius: 16,
+      offset: Offset(0, 4),
+    ),
+  ];
+
   // ── Radii ──
   static const double groupRadius = 28.0;
   static const double cardRadius = 22.0;

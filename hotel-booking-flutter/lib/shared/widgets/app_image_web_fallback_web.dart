@@ -103,7 +103,9 @@ class _WebHtmlImageFallbackState extends State<_WebHtmlImageFallback> {
     return SizedBox(
       width: widget.width,
       height: widget.height,
-      child: HtmlElementView(viewType: _viewType),
+      child: IgnorePointer(
+        child: HtmlElementView(viewType: _viewType),
+      ),
     );
   }
 }

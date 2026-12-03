@@ -14,7 +14,6 @@ import 'package:hotel_booking_flutter/features/auth/domain/entities/auth_session
 import 'package:hotel_booking_flutter/features/auth/domain/entities/user.dart';
 import 'package:hotel_booking_flutter/features/auth/domain/repositories/auth_repository.dart';
 import 'package:hotel_booking_flutter/features/auth/presentation/view_models/auth_notifier.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 typedef _AdapterHandler = ResponseBody Function(RequestOptions options);
 
@@ -342,10 +341,7 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.descendant(
-            of: row101,
-            matching: find.widgetWithIcon(OutlinedButton, LucideIcons.lock),
-          ),
+          find.byKey(const ValueKey('admin-user-lock-101')),
           findsOneWidget,
         );
 
@@ -387,8 +383,7 @@ void main() {
           expect(
             find.descendant(
               of: row,
-              matching:
-                  find.widgetWithIcon(OutlinedButton, LucideIcons.lockOpen),
+              matching: find.widgetWithText(OutlinedButton, 'Mở khóa'),
             ),
             findsOneWidget,
           );
@@ -415,10 +410,14 @@ void main() {
           find.byKey(const ValueKey('admin-user-lock-105')),
           findsNothing,
         );
-        final editDeletedBtn = tester.widget<OutlinedButton>(
+        expect(
           find.byKey(const ValueKey('admin-user-edit-105')),
+          findsNothing,
         );
-        expect(editDeletedBtn.onPressed, isNull);
+        expect(
+          find.byKey(const ValueKey('admin-user-detail-105')),
+          findsOneWidget,
+        );
       },
     );
 

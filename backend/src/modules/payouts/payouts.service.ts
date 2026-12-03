@@ -78,7 +78,38 @@ type BookingPayoutCandidate = {
     currency: string;
     serviceFeeAmount: string;
     hostAmount: string;
+    pendingRefundCount?: number;
 };
+
+/**
+ * Biểu thức SQL dùng chung để tổng hợp tiền hoàn (`succeeded`) và khóa đơn đang có hoàn tiền treo (`pending`/`processing`),
+ * đồng bộ công thức chia phần thực nhận Host (`netRetained - netPlatformFee`) với `reports.service.ts`.
+ */
+const bookingRefundSummaryJoinSql = `
+    LEFT JOIN (
+        SELECT
+            rf.booking_id,
+            COALESCE(SUM(CASE WHEN rf.status = 'succeeded' THEN ROUND(rf.amount, 0) ELSE 0 END), 0) AS succeeded_refund_amount,
+            COALESCE(SUM(CASE WHEN rf.status IN ('pending', 'processing') THEN 1 ELSE 0 END), 0) AS pending_refund_count
+        FROM refunds rf
+        GROUP BY rf.booking_id
+    ) rf_agg ON rf_agg.booking_id = b.booking_id
+`;
+
+const bookingNetPaidAmountSql = "COALESCE(p.amount, b.total_amount, 0)";
+const bookingNetRetainedSql = `GREATEST(${bookingNetPaidAmountSql} - COALESCE(rf_agg.succeeded_refund_amount, 0), 0)`;
+const bookingNetPlatformFeeSql = `
+    CASE
+        WHEN ${bookingNetPaidAmountSql} > 0
+            THEN ROUND(
+                LEAST(COALESCE(b.service_fee_amount, 0), ${bookingNetPaidAmountSql}) *
+                (${bookingNetRetainedSql} / ${bookingNetPaidAmountSql}),
+                0
+            )
+        ELSE 0
+    END
+`;
+const bookingNetHostAmountSql = `GREATEST(${bookingNetRetainedSql} - (${bookingNetPlatformFeeSql}), 0)`;
 
 type PayoutRow = {
     payoutId: number;
@@ -267,6 +298,55 @@ export const getAdminHostPayouts = async (admin: AuthenticatedUser, query: Admin
     return listPayouts(query, query.hostId);
 };
 
+/**
+ * Tính số dư quỹ tiền mặt thực tế hệ thống đang nắm giữ:
+ * `Tổng tiền khách đã thanh toán - Tổng tiền đã hoàn khách (succeeded) - Tổng tiền đã chi trả Host (paid)`.
+ */
+export const getAdminTreasuryBalance = async (admin: AuthenticatedUser) => {
+    assertAdmin(admin);
+
+    const [inflowRows, refundRows, payoutRows] = await Promise.all([
+        sequelize.query<{ totalPaidInflow: string | number | null }>(
+            `
+            SELECT COALESCE(SUM(ROUND(amount, 0)), 0) AS totalPaidInflow
+            FROM payments
+            WHERE status IN ('paid', 'refunded')
+              AND paid_at IS NOT NULL
+            `,
+            { type: QueryTypes.SELECT },
+        ),
+        sequelize.query<{ totalSucceededRefunds: string | number | null }>(
+            `
+            SELECT COALESCE(SUM(ROUND(amount, 0)), 0) AS totalSucceededRefunds
+            FROM refunds
+            WHERE status = 'succeeded'
+            `,
+            { type: QueryTypes.SELECT },
+        ),
+        sequelize.query<{ totalPaidHostPayouts: string | number | null }>(
+            `
+            SELECT COALESCE(SUM(ROUND(amount, 0)), 0) AS totalPaidHostPayouts
+            FROM host_payout_batch
+            WHERE status = 'paid'
+            `,
+            { type: QueryTypes.SELECT },
+        ),
+    ]);
+
+    const totalPaidInflowVnd = moneyToVnd(inflowRows[0]?.totalPaidInflow ?? 0);
+    const totalSucceededRefundsVnd = moneyToVnd(refundRows[0]?.totalSucceededRefunds ?? 0);
+    const totalPaidHostPayoutsVnd = moneyToVnd(payoutRows[0]?.totalPaidHostPayouts ?? 0);
+    const systemBalanceVnd = totalPaidInflowVnd - totalSucceededRefundsVnd - totalPaidHostPayoutsVnd;
+
+    return {
+        totalPaidInflowVnd: vndToNumber(totalPaidInflowVnd),
+        totalSucceededRefundsVnd: vndToNumber(totalSucceededRefundsVnd),
+        totalPaidHostPayoutsVnd: vndToNumber(totalPaidHostPayoutsVnd),
+        systemBalanceVnd: vndToNumber(systemBalanceVnd),
+        currency: "VND" as const,
+    };
+};
+
 const getBookingPayoutCandidates = async (
     bookingIds: number[],
     hostId: number,
@@ -285,10 +365,12 @@ const getBookingPayoutCandidates = async (
             b.total_amount AS totalAmount,
             b.currency,
             COALESCE(b.service_fee_amount, 0) AS serviceFeeAmount,
-            GREATEST(COALESCE(b.total_amount, 0) - COALESCE(b.service_fee_amount, 0), 0) AS hostAmount
+            ${bookingNetHostAmountSql} AS hostAmount,
+            COALESCE(rf_agg.pending_refund_count, 0) AS pendingRefundCount
         FROM bookings b
         INNER JOIN listings l ON l.listing_id = b.listing_id
         LEFT JOIN payments p ON p.booking_id = b.booking_id AND p.status = 'paid'
+        ${bookingRefundSummaryJoinSql}
         WHERE b.booking_id IN (:bookingIds)
           AND b.host_user_id = :hostId
         FOR UPDATE
@@ -412,6 +494,14 @@ export const createHostPayout = async (
             throw new ApiError(409, "Bookings must have paid payment and checked_out/completed status before payout");
         }
 
+        const pendingRefundRows = bookingRows.filter((row) => Number(row.pendingRefundCount ?? 0) > 0);
+        if (pendingRefundRows.length > 0) {
+            throw new ApiError(
+                409,
+                "One or more bookings have pending or processing refunds and cannot be paid out yet",
+            );
+        }
+
         await assertNoDuplicatePayoutBookings(
             bookingRows.map((row) => row.bookingDetailId),
             transaction,
@@ -421,6 +511,9 @@ export const createHostPayout = async (
             (total, row) => total + moneyToVnd(row.hostAmount),
             0n,
         );
+        if (expectedAmountVnd <= 0n) {
+            throw new ApiError(409, "Bookings have no remaining host payout balance after refunds");
+        }
         const inputAmountVnd = moneyToVnd(input.amount);
 
         if (inputAmountVnd !== expectedAmountVnd) {
@@ -524,6 +617,25 @@ export async function assertPayoutAmountAndBookingsEligible(
             throw new ApiError(
                 409,
                 "Một hoặc nhiều đơn phòng trong đợt chi trả này chưa hoàn thành hoặc chưa thanh toán.",
+            );
+        }
+
+        const pendingRefundRows = bookingRows.filter((row) => Number(row.pendingRefundCount ?? 0) > 0);
+        if (pendingRefundRows.length > 0) {
+            throw new ApiError(
+                409,
+                "Một hoặc nhiều đơn phòng trong đợt chi trả này đang có yêu cầu hoàn tiền chờ xử lý.",
+            );
+        }
+
+        const netCandidatesTotalVnd = bookingRows.reduce(
+            (sum, row) => sum + moneyToVnd(row.hostAmount),
+            0n,
+        );
+        if (payoutAmountVnd !== netCandidatesTotalVnd) {
+            throw new ApiError(
+                409,
+                `Số tiền chi trả (${payoutAmountVnd.toString()} VND) không còn khớp với số dư thực nhận sau hoàn tiền (${netCandidatesTotalVnd.toString()} VND).`,
             );
         }
     }
@@ -823,13 +935,17 @@ export const requestHostPayout = async (
                 b.total_amount AS totalAmount,
                 b.currency,
                 COALESCE(b.service_fee_amount, 0) AS serviceFeeAmount,
-                GREATEST(COALESCE(b.total_amount, 0) - COALESCE(b.service_fee_amount, 0), 0) AS hostAmount
+                ${bookingNetHostAmountSql} AS hostAmount,
+                COALESCE(rf_agg.pending_refund_count, 0) AS pendingRefundCount
             FROM bookings b
             INNER JOIN listings l ON l.listing_id = b.listing_id
             LEFT JOIN payments p ON p.booking_id = b.booking_id AND p.status = 'paid'
+            ${bookingRefundSummaryJoinSql}
             WHERE b.host_user_id = :hostId
               AND b.status IN ('checked_out', 'completed')
               AND p.status = 'paid'
+              AND COALESCE(rf_agg.pending_refund_count, 0) = 0
+              AND (${bookingNetHostAmountSql}) > 0
               AND b.booking_id NOT IN (
                   SELECT i.booking_detail_id
                   FROM host_payout_booking_item i
