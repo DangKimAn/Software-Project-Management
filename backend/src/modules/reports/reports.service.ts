@@ -63,7 +63,7 @@ export type ReportActionContext = {
 };
 
 const maxPageLimit = 100;
-const maxAnalyticsRangeDays = 1096;
+const maxAnalyticsRangeDays = 7305;
 const duplicateReportWindowMs = 24 * 60 * 60 * 1000;
 const maxDuplicateReportsPerTarget = 3;
 const vietnamOffsetMs = 7 * 60 * 60 * 1000;
@@ -130,7 +130,7 @@ const addDays = (date: Date, days: number) => {
 /**
  * Giải thuật chuẩn hóa khoảng thời gian truy vấn báo cáo phân tích theo múi giờ Việt Nam (`UTC+7`):
  * - Mặc định lấy cửa sổ 30 ngày gần nhất tính đến ngày hiện tại tại Việt Nam nếu không truyền `from` / `to`.
- * - Kiểm định bất biến `from <= to` và độ rộng khoảng thời gian không vượt quá `maxAnalyticsRangeDays` (1096 ngày).
+ * - Kiểm định bất biến `from <= to` và độ rộng khoảng thời gian không vượt quá `maxAnalyticsRangeDays` (7305 ngày / 20 năm).
  * - Quy đổi biên đầu ngày (`00:00:00.000+07:00`) và cuối ngày (`23:59:59.999+07:00`) về mốc datetime UTC tương ứng để lọc chính xác trên chỉ mục DB.
  */
 const parseAnalyticsRange = (query: AnalyticsReportQuery) => {

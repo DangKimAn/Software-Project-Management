@@ -168,6 +168,14 @@ export const rejectHostPayoutHandler: RequestHandler = asyncHandler(async (req, 
     });
 });
 
+export const getAdminTreasuryBalanceHandler: RequestHandler = asyncHandler(async (req, res) => {
+    const balance = await payoutsService.getAdminTreasuryBalance(req.user!);
+
+    return sendSuccess(res, {
+        data: balance,
+    });
+});
+
 export const markHostPayoutPaidHandler: RequestHandler = asyncHandler(async (req, res) => {
     assertValidRequest(req);
 

@@ -10,7 +10,14 @@ const assert = require("node:assert/strict");
 const { describe, it } = require("node:test");
 
 const { executeDisbursement } = require("../dist/modules/disbursement/disbursement.service");
-const { disburseHostPayout, requestHostPayout, cancelHostPayout } = require("../dist/modules/payouts/payouts.service");
+const {
+    disburseHostPayout,
+    requestHostPayout,
+    cancelHostPayout,
+    getAdminTreasuryBalance,
+    createHostPayout,
+    approveHostPayout,
+} = require("../dist/modules/payouts/payouts.service");
 const { approveAndDisburseRefund, rejectRefund } = require("../dist/modules/refunds/refunds.service");
 const HostPayoutBatch = require("../dist/models/host-payout-batch").default;
 const HostPayoutBookingItem = require("../dist/models/host-payout-booking-item").default;
@@ -345,6 +352,159 @@ describe("Disbursement & Refund Mock Engine Unit Tests", () => {
             assert.equal(saved, true);
         } finally {
             HostPayoutBatch.findByPk = origFindByPk;
+            sequelize.transaction = origTransaction;
+        }
+    });
+
+    it("getAdminTreasuryBalance computes inflow - succeeded refunds - paid payouts", async () => {
+        const origQuery = sequelize.query;
+        sequelize.query = async (sql: string) => {
+            const text = String(sql);
+            if (text.includes("AS totalPaidInflow")) {
+                return [{ totalPaidInflow: "50000000" }];
+            }
+            if (text.includes("AS totalSucceededRefunds")) {
+                return [{ totalSucceededRefunds: "3500000" }];
+            }
+            if (text.includes("AS totalPaidHostPayouts")) {
+                return [{ totalPaidHostPayouts: "12000000" }];
+            }
+            return [];
+        };
+
+        try {
+            const balance = await getAdminTreasuryBalance({
+                id: 1,
+                email: "admin@example.com",
+                roles: ["admin"],
+            });
+
+            assert.equal(balance.totalPaidInflowVnd, 50000000);
+            assert.equal(balance.totalSucceededRefundsVnd, 3500000);
+            assert.equal(balance.totalPaidHostPayoutsVnd, 12000000);
+            assert.equal(balance.systemBalanceVnd, 34500000);
+            assert.equal(balance.currency, "VND");
+        } finally {
+            sequelize.query = origQuery;
+        }
+    });
+
+    it("createHostPayout blocks bookings with pending or processing refunds", async () => {
+        const origQuery = sequelize.query;
+        const origAccountFindOne = PayoutAccount.findOne;
+        const origTransaction = sequelize.transaction;
+        const User = require("../dist/models/user").default;
+        const origUserFindByPk = User.findByPk;
+
+        User.findByPk = async () => ({
+            userId: 202,
+            roles: [{ name: "host" }],
+            getRoles: async () => [{ name: "host" }],
+        });
+        PayoutAccount.findOne = async () => ({
+            payoutAccountId: 303,
+            userId: 202,
+        });
+        sequelize.transaction = async (cb: any) => cb({ LOCK: { UPDATE: "UPDATE" } });
+        sequelize.query = async (sql: string) => {
+            const text = String(sql);
+            if (text.includes("FROM users")) {
+                return [{ userId: 202, email: "host@example.com", fullName: "Host", status: "active" }];
+            }
+            if (text.includes("FROM user_role")) {
+                return [{ count: 1 }];
+            }
+            if (text.includes("AS pendingRefundCount")) {
+                return [
+                    {
+                        bookingId: 777,
+                        bookingDetailId: 777,
+                        listingId: 10,
+                        hostId: 202,
+                        bookingStatus: "checked_out",
+                        paymentStatus: "paid",
+                        listingTitle: "Palm Villa",
+                        totalAmount: "2000000",
+                        currency: "VND",
+                        serviceFeeAmount: "200000",
+                        hostAmount: "1800000",
+                        pendingRefundCount: 1,
+                    },
+                ];
+            }
+            return [];
+        };
+
+        try {
+            await assert.rejects(
+                async () =>
+                    createHostPayout(
+                        { id: 1, email: "admin@example.com", roles: ["admin"] },
+                        {
+                            hostId: 202,
+                            bookingIds: [777],
+                            payoutAccountId: 303,
+                            amount: 1800000,
+                            currency: "VND",
+                        },
+                    ),
+                {
+                    message: /pending or processing refunds/i,
+                },
+            );
+        } finally {
+            User.findByPk = origUserFindByPk;
+            sequelize.query = origQuery;
+            PayoutAccount.findOne = origAccountFindOne;
+            sequelize.transaction = origTransaction;
+        }
+    });
+
+    it("approveHostPayout rejects when post-refund net hostAmount no longer matches payout amount", async () => {
+        const origFindByPk = HostPayoutBatch.findByPk;
+        const origFindAll = HostPayoutBookingItem.findAll;
+        const origQuery = sequelize.query;
+        const origTransaction = sequelize.transaction;
+
+        sequelize.transaction = async (cb: any) => cb({ LOCK: { UPDATE: "UPDATE" } });
+        HostPayoutBatch.findByPk = async () => ({
+            payoutId: 505,
+            hostId: 202,
+            status: "pending",
+            amount: 1800000,
+            createdByUserId: 99,
+        });
+        HostPayoutBookingItem.findAll = async () => [
+            { bookingDetailId: 777, hostAmount: "1800000" },
+        ];
+        sequelize.query = async () => [
+            {
+                bookingId: 777,
+                bookingDetailId: 777,
+                listingId: 10,
+                hostId: 202,
+                bookingStatus: "checked_out",
+                paymentStatus: "paid",
+                listingTitle: "Palm Villa",
+                totalAmount: "2000000",
+                currency: "VND",
+                serviceFeeAmount: "200000",
+                hostAmount: "900000",
+                pendingRefundCount: 0,
+            },
+        ];
+
+        try {
+            await assert.rejects(
+                async () => approveHostPayout({ payoutId: 505, actorUserId: 1 }),
+                {
+                    message: /không còn khớp với số dư thực nhận sau hoàn tiền/i,
+                },
+            );
+        } finally {
+            HostPayoutBatch.findByPk = origFindByPk;
+            HostPayoutBookingItem.findAll = origFindAll;
+            sequelize.query = origQuery;
             sequelize.transaction = origTransaction;
         }
     });

@@ -565,7 +565,7 @@ void main() {
         expect(
           find.descendant(
             of: adminRow,
-            matching: find.widgetWithIcon(OutlinedButton, LucideIcons.pencil),
+            matching: find.byKey(const ValueKey('admin-user-detail-1')),
           ),
           findsOneWidget,
         );
@@ -575,7 +575,7 @@ void main() {
         );
         final selfLockBtn = find.descendant(
           of: adminRow,
-          matching: find.widgetWithIcon(OutlinedButton, LucideIcons.lock),
+          matching: find.byKey(const ValueKey('admin-user-lock-1')),
         );
         await tester.tap(selfLockBtn);
         await tester.pumpAndSettle();
@@ -586,11 +586,7 @@ void main() {
         expect(statusUpdates, isEmpty);
 
         // Locking user #42 opens confirmation modal first
-        final guestRow = find.byKey(const ValueKey('admin-user-row-42'));
-        final lockGuestBtn = find.descendant(
-          of: guestRow,
-          matching: find.widgetWithIcon(OutlinedButton, LucideIcons.lock),
-        );
+        final lockGuestBtn = find.byKey(const ValueKey('admin-user-lock-42'));
         await tester.tap(lockGuestBtn);
         await tester.pumpAndSettle();
         expect(find.text('Xác nhận khóa tài khoản'), findsOneWidget);
@@ -657,12 +653,8 @@ void main() {
           ),
           findsOneWidget,
         );
-        final editBtn = tester.widget<OutlinedButton>(
-          find.widgetWithIcon(OutlinedButton, LucideIcons.pencil),
-        );
-        expect(editBtn.onPressed, isNull);
         final lockBtn = tester.widget<OutlinedButton>(
-          find.widgetWithIcon(OutlinedButton, LucideIcons.lock),
+          find.byKey(const ValueKey('admin-user-lock-42')),
         );
         expect(lockBtn.onPressed, isNull);
       },
@@ -756,6 +748,103 @@ void main() {
                 'Expected user row ${orderedIds[i]} above ${orderedIds[i + 1]}, got y=${ys[i]} vs ${ys[i + 1]}',
           );
         }
+      },
+    );
+
+    testWidgets(
+      'allows changing user role in detail edit modal and prevents self-demotion',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(1280, 900));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final patchPayloads = <String, Map<String, dynamic>>{};
+        final dio = Dio();
+        dio.httpClientAdapter = _MockDioAdapter((options) {
+          if (options.path == '/api/users' && options.method == 'GET') {
+            return _jsonResponse({
+              'data': {
+                'users': [
+                  {
+                    'userId': '42',
+                    'fullName': 'Khách Hàng A',
+                    'email': 'khach@example.com',
+                    'role': 'guest',
+                    'status': 'active',
+                  },
+                  {
+                    'userId': '999',
+                    'fullName': 'Admin Chính',
+                    'email': 'admin@vungtaustay.com',
+                    'role': 'admin',
+                    'status': 'active',
+                  },
+                ],
+                'pagination': {
+                  'page': 1,
+                  'limit': 20,
+                  'total': 2,
+                  'totalPages': 1,
+                },
+              },
+            });
+          }
+          if (options.method == 'PATCH' &&
+              options.path.startsWith('/api/users/')) {
+            patchPayloads[options.path] =
+                Map<String, dynamic>.from(options.data as Map);
+            return _jsonResponse({'data': <String, dynamic>{}});
+          }
+          return _jsonResponse({'data': <String, dynamic>{}});
+        });
+
+        await tester.pumpWidget(
+          _buildTestPortal(
+            activeTab: 'nguoi-dung',
+            repository: AdminRepository(dio),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Open detail drawer -> Chỉnh sửa for user #42 and change role guest -> host
+        await tester.tap(find.byKey(const ValueKey('admin-user-detail-42')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Chỉnh sửa'));
+        await tester.pumpAndSettle();
+
+        final roleDropdown =
+            find.byKey(const ValueKey('admin-user-edit-role-dropdown'));
+        expect(roleDropdown, findsOneWidget);
+        await tester.tap(roleDropdown);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Host').last);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Lưu thay đổi'));
+        await tester.pumpAndSettle();
+
+        expect(
+          patchPayloads['/api/users/42'],
+          equals({
+            'fullName': 'Khách Hàng A',
+            'phone': null,
+            'role': 'host',
+          }),
+        );
+
+        // 2. Open detail drawer -> Chỉnh sửa for self (#999): role dropdown is disabled
+        await tester.tap(find.byKey(const ValueKey('admin-user-detail-999')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Chỉnh sửa'));
+        await tester.pumpAndSettle();
+
+        final selfDropdown = tester.widget<AdminStudioPillDropdown<String>>(
+          find.byKey(const ValueKey('admin-user-edit-role-dropdown')),
+        );
+        expect(selfDropdown.onChanged, isNull);
+        expect(
+          find.text('Không thể tự thay đổi vai trò Admin của chính mình.'),
+          findsOneWidget,
+        );
       },
     );
   });

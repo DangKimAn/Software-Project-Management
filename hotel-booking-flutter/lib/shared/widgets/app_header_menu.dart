@@ -139,68 +139,70 @@ class AppHeaderMenuButton extends ConsumerWidget {
         }
       },
       itemBuilder: (context) => _buildMenuItems(context, ref, user, activeL10n),
-      child: Container(
-        constraints: const BoxConstraints(
-          minWidth: 48,
-          minHeight: 48,
-        ),
-        padding: EdgeInsets.symmetric(
-          horizontal: user != null ? 10 : 8,
-          vertical: 6,
-        ),
-        decoration: BoxDecoration(
-          color: user != null
-              ? (isOverlayTop
-                  ? Colors.white.withValues(alpha: 0.16)
-                  : const Color(0xFFF8FAFC))
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(999),
-          border: user != null
-              ? Border.all(
-                  color: isOverlayTop
-                      ? Colors.white.withValues(alpha: 0.35)
-                      : const Color(0xFFE2E8F0),
-                )
-              : null,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              LucideIcons.menu,
-              size: 20,
-              color: isOverlayTop ? Colors.white : AppColors.iconStrong,
-            ),
-            if (user != null) ...[
-              const SizedBox(width: 8),
-              Container(
-                key: const Key('header_user_avatar_badge'),
-                width: 28,
-                height: 28,
-                decoration: BoxDecoration(
-                  color: AppColors.primary,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: (user.avatarUrl != null &&
-                        user.avatarUrl!.trim().isNotEmpty)
-                    ? AppImage(
-                        url: user.avatarUrl!,
-                        fit: BoxFit.cover,
-                      )
-                    : Center(
-                        child: Text(
-                          initial,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
+      child: AbsorbPointer(
+        child: Container(
+          constraints: const BoxConstraints(
+            minWidth: 48,
+            minHeight: 48,
+          ),
+          padding: EdgeInsets.symmetric(
+            horizontal: user != null ? 10 : 8,
+            vertical: 6,
+          ),
+          decoration: BoxDecoration(
+            color: user != null
+                ? (isOverlayTop
+                    ? Colors.white.withValues(alpha: 0.16)
+                    : const Color(0xFFF8FAFC))
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(999),
+            border: user != null
+                ? Border.all(
+                    color: isOverlayTop
+                        ? Colors.white.withValues(alpha: 0.35)
+                        : const Color(0xFFE2E8F0),
+                  )
+                : null,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                LucideIcons.menu,
+                size: 20,
+                color: isOverlayTop ? Colors.white : AppColors.iconStrong,
+              ),
+              if (user != null) ...[
+                const SizedBox(width: 8),
+                Container(
+                  key: const Key('header_user_avatar_badge'),
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    color: AppColors.primary,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: (user.avatarUrl != null &&
+                          user.avatarUrl!.trim().isNotEmpty)
+                      ? AppImage(
+                          url: user.avatarUrl!,
+                          fit: BoxFit.cover,
+                        )
+                      : Center(
+                          child: Text(
+                            initial,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
                           ),
                         ),
-                      ),
-              ),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

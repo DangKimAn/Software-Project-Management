@@ -18,6 +18,7 @@ import {
     createNewPayoutAccount,
     deleteExistingPayoutAccount,
     disburseHostPayoutHandler,
+    getAdminTreasuryBalanceHandler,
     getMyHostBankAccount,
     listAdminHostPayouts,
     listHostPayouts,
@@ -149,6 +150,7 @@ hostPayoutsRouter.patch(
 
 export const adminHostPayoutsRouter = express.Router();
 adminHostPayoutsRouter.use(authenticate, requireRole("admin"));
+adminHostPayoutsRouter.get("/treasury-balance", getAdminTreasuryBalanceHandler);
 adminHostPayoutsRouter.get(
     ["/", "/payouts"],
     [
