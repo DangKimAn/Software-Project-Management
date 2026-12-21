@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../app/theme/app_colors.dart';
+import '../../core/haptics/app_haptics.dart';
 
 /// Nút trái tim yêu thích tương tác có hiệu ứng nảy đàn hồi 3 pha và thanh gạch chân chỉ báo.
 ///
@@ -107,9 +108,10 @@ class _AnimatedHeartButtonState extends State<AnimatedHeartButton>
     }
   }
 
-  /// Xử lý thao tác chạm: phát hoạt ảnh nảy từ đầu (nếu cho phép) và gọi callback `onToggle`.
+  /// Xử lý thao tác chạm: phát xung xúc giác nhẹ chuẩn Apple, phát hoạt ảnh nảy từ đầu (nếu cho phép) và gọi callback `onToggle`.
   void _handleTap() {
     if (widget.onToggle != null) {
+      AppHaptics.light();
       if (!MediaQuery.disableAnimationsOf(context)) {
         _controller.forward(from: 0.0);
       }

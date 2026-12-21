@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_radii.dart';
+import '../../app/theme/app_spacing.dart';
 import '../../app/theme/app_typography.dart';
 
 // Exact Flutter equivalents of animations defined in `Source goc/frontend/src/index.css`
@@ -118,7 +119,9 @@ class SearchPopIn extends StatefulWidget {
 class _SearchPopInState extends State<SearchPopIn>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
-  late final Animation<double> _curved;
+  late final Animation<double> _opacity;
+  late final Animation<double> _scale;
+  late final Animation<Offset> _slide;
 
   static const Cubic _curve = Cubic(0.16, 1.0, 0.3, 1.0);
 
@@ -126,7 +129,15 @@ class _SearchPopInState extends State<SearchPopIn>
   void initState() {
     super.initState();
     _controller = AnimationController(vsync: this, duration: widget.duration);
-    _curved = _controller.drive(CurveTween(curve: _curve));
+    // Giải thuật hoạt ảnh bật mở thuần composited GPU (`FadeTransition` + `SlideTransition` + `ScaleTransition`):
+    // Loại bỏ `AnimatedBuilder + Opacity(...)` để tránh cấp phát bộ đệm `saveLayer` trên mỗi khung hình khi mở toast/popover.
+    final curved = _controller.drive(CurveTween(curve: _curve));
+    _opacity = Tween<double>(begin: 0.0, end: 1.0).animate(curved);
+    _scale = Tween<double>(begin: 0.98, end: 1.0).animate(curved);
+    _slide = Tween<Offset>(
+      begin: const Offset(0, -0.04),
+      end: Offset.zero,
+    ).animate(curved);
   }
 
   @override
@@ -157,25 +168,16 @@ class _SearchPopInState extends State<SearchPopIn>
     if (MediaQuery.disableAnimationsOf(context)) {
       return widget.child;
     }
-    return AnimatedBuilder(
-      animation: _curved,
-      builder: (context, child) {
-        final t = _curved.value;
-        final dy = -6.0 * (1.0 - t);
-        final scale = 0.98 + 0.02 * t;
-        return Opacity(
-          opacity: t.clamp(0.0, 1.0),
-          child: Transform.translate(
-            offset: Offset(0, dy),
-            child: Transform.scale(
-              scale: scale,
-              alignment: Alignment.topCenter,
-              child: child,
-            ),
-          ),
-        );
-      },
-      child: widget.child,
+    return FadeTransition(
+      opacity: _opacity,
+      child: SlideTransition(
+        position: _slide,
+        child: ScaleTransition(
+          scale: _scale,
+          alignment: Alignment.topCenter,
+          child: widget.child,
+        ),
+      ),
     );
   }
 }
@@ -340,9 +342,9 @@ class ScrollVisibilityTracker {
   }
 }
 
-/// Khung hộp thoại dùng chung bo góc `24px` kèm hiệu ứng xuất hiện `CalFadeIn` và nút đóng chuẩn `48x48dp`.
+/// Khung hộp thoại dùng chung bo góc `28px` (`AppRadii.modal`) kèm hiệu ứng xuất hiện `CalFadeIn` và nút đóng chuẩn `48x48dp`.
 ///
-/// Shared animated modal container (`--radius-modal: 24px`, `calFadeIn` entrance).
+/// Shared animated modal container (`AppRadii.modal = 28px`, `calFadeIn` entrance).
 class AppModal extends StatelessWidget {
   /// Tiêu đề chính hiển thị ở phần đầu hộp thoại.
   final String? title;
@@ -400,74 +402,93 @@ class AppModal extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Giải thuật cấu trúc hộp thoại 3 tầng theo agent/dimensional-drawing (Header H1 cố định - Body HUG cuộn - Footer H2 căn lề cuối):
+    // Khóa trần chiều cao MH = viewportHeight - 2*V1 - viewInsetsBottom (tối thiểu 240dp) để phần thân cuộn độc lập
+    // mà không làm ẩn tiêu đề hoặc nút hành động, đồng thời bọc Wrap trong SizedBox(width: double.infinity) để footer luôn căn phải.
+    final media = MediaQuery.of(context);
+    final availableHeight = media.size.height -
+        media.viewInsets.bottom -
+        (AppSpacing.viewportMarginV * 2);
+    final maxModalHeight = availableHeight > 240.0 ? availableHeight : 240.0;
+
     return Dialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      insetPadding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.viewportMarginH,
+        vertical: AppSpacing.viewportMarginV,
+      ),
       child: CalFadeIn(
         child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: maxWidth),
+          constraints: BoxConstraints(
+            maxWidth: maxWidth,
+            maxHeight: maxModalHeight,
+          ),
           child: Container(
             decoration: BoxDecoration(
               color: Theme.of(context).dialogTheme.backgroundColor,
               borderRadius: AppRadii.roundedModal,
               border: Border.all(color: AppColors.borderSoft),
             ),
-            padding: const EdgeInsets.all(24),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (title != null || onClose != null) ...[
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              if (title != null)
-                                Text(title!,
-                                    style: AppTypography.sectionHeading),
-                              if (subtitle != null) ...[
-                                const SizedBox(height: 4),
-                                Text(
-                                  subtitle!,
-                                  style: AppTypography.bodyMuted,
-                                ),
-                              ],
+            padding: const EdgeInsets.all(AppSpacing.dialogPad),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (title != null || onClose != null) ...[
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (title != null)
+                              Text(title!, style: AppTypography.sectionHeading),
+                            if (subtitle != null) ...[
+                              const SizedBox(height: AppSpacing.s4),
+                              Text(
+                                subtitle!,
+                                style: AppTypography.bodyMuted,
+                              ),
                             ],
+                          ],
+                        ),
+                      ),
+                      if (onClose != null)
+                        IconButton(
+                          onPressed: onClose,
+                          tooltip: 'Đóng',
+                          constraints: const BoxConstraints(
+                            minWidth: AppSpacing.touchTarget,
+                            minHeight: AppSpacing.touchTarget,
+                          ),
+                          icon: const Icon(
+                            LucideIcons.x,
+                            size: 20,
+                            color: AppColors.iconStrong,
                           ),
                         ),
-                        if (onClose != null)
-                          IconButton(
-                            onPressed: onClose,
-                            tooltip: 'Đóng',
-                            constraints: const BoxConstraints(
-                              minWidth: 48,
-                              minHeight: 48,
-                            ),
-                            icon: const Icon(
-                              LucideIcons.x,
-                              size: 20,
-                              color: AppColors.iconStrong,
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                  ],
-                  child,
-                  if (actions != null && actions!.isNotEmpty) ...[
-                    const SizedBox(height: 24),
-                    Wrap(
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.dialogSectionGap),
+                ],
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: child,
+                  ),
+                ),
+                if (actions != null && actions!.isNotEmpty) ...[
+                  const SizedBox(height: AppSpacing.dialogPad),
+                  SizedBox(
+                    width: double.infinity,
+                    child: Wrap(
                       alignment: WrapAlignment.end,
-                      spacing: 12,
-                      runSpacing: 8,
+                      spacing: AppSpacing.dialogActionGap,
+                      runSpacing: AppSpacing.s8,
                       children: actions!,
                     ),
-                  ],
+                  ),
                 ],
-              ),
+              ],
             ),
           ),
         ),
