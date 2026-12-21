@@ -28,6 +28,7 @@ export const listPublicListings: RequestHandler = asyncHandler(async (req, res) 
     const queryParams = getValidatedQuery<PublicListingsQuery>(req);
     const result = await getPublicListings(queryParams);
 
+    res.setHeader("Cache-Control", "public, max-age=30, stale-while-revalidate=120");
     return sendSuccess(res, {
         data: result,
     });
@@ -86,6 +87,7 @@ export const getPublicListingDetailById: RequestHandler = asyncHandler(async (re
     const params = getValidatedParams<{ listingId: number }>(req);
     const result = await getPublicListingDetail(params.listingId);
 
+    res.setHeader("Cache-Control", "public, max-age=30, stale-while-revalidate=120");
     return sendSuccess(res, {
         data: result,
     });

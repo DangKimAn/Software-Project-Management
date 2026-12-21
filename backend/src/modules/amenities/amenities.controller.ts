@@ -27,6 +27,7 @@ import {
 export const getPublicAmenities: RequestHandler = asyncHandler(async (_req, res) => {
     const result = await listPublicAmenities();
 
+    res.set("Cache-Control", "public, max-age=60, stale-while-revalidate=300");
     return sendSuccess(res, {
         data: result,
     });
