@@ -151,6 +151,7 @@ router.get(
         listingIdParamValidator,
         query("month").optional().isInt({ min: 1, max: 12 }).withMessage("month must be between 1 and 12").toInt(),
         query("year").optional().isInt({ min: 2000, max: 2100 }).withMessage("year is invalid").toInt(),
+        query("months").optional().isInt({ min: 1, max: 6 }).withMessage("months must be between 1 and 6").toInt(),
     ],
     getPublicListingAvailabilityById,
 );

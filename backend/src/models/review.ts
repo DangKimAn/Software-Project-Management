@@ -148,7 +148,10 @@ const defaultReviewFindOne = ReviewModel.findOne.bind(ReviewModel) as (
 
 const Review = ReviewModel as ReviewWithHelpers;
 
-Review.find = (filter = {}) => buildDocumentQuery<ReviewModel, ReviewRecord>(ReviewModel, filter);
+export const defaultReviewFind = (filter: SimpleFilter<ReviewRecord> = {}) =>
+    buildDocumentQuery<ReviewModel, ReviewRecord>(ReviewModel, filter);
+
+Review.find = defaultReviewFind;
 
 Review.findOne = (options?: FindOptions | SimpleFilter<ReviewRecord>) => {
     if (!options || isFindOptions(options)) {

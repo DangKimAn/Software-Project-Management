@@ -6,6 +6,7 @@ import sequelize from "../../config/database";
 import Amenity, { AmenityDocument } from "../../models/amenity";
 import type { AuthenticatedUser } from "../auth/auth.service";
 import { writeAuditLog } from "../../services/audit-log.service";
+import { invalidateAmenityLookupCache } from "../listings/listings.service";
 
 export type AmenityInput = {
     name: string;
@@ -193,6 +194,7 @@ export const createAmenity = async (actor: AuthenticatedUser, input: AmenityInpu
         }
     });
 
+    invalidateAmenityLookupCache();
     return serializeAmenity(amenity);
 };
 
@@ -245,10 +247,12 @@ export const updateAmenity = async (
     }
 
     await amenity.save();
+    invalidateAmenityLookupCache();
     await writeAmenityAudit(actor, "admin_amenity.update", amenity.amenityId, {
         changedFields: Object.keys(input),
     });
 
+    invalidateAmenityLookupCache();
     return serializeAmenity(amenity);
 };
 
@@ -267,6 +271,7 @@ export const deleteAmenity = async (actor: AuthenticatedUser, amenityId: number)
     amenity.isActive = false;
     amenity.deletedAt = new Date();
     await amenity.save();
+    invalidateAmenityLookupCache();
     await writeAmenityAudit(actor, "admin_amenity.delete", amenity.amenityId, {
         name: amenity.name,
     });

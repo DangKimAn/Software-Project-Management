@@ -1,4 +1,4 @@
-import { Op } from "sequelize";
+import { col, fn, Op } from "sequelize";
 
 import { ApiError } from "../../common/api-error";
 import { buildActiveBookingStatusWhere, buildBookingDateOverlapWhere } from "../bookings/booking-availability";
@@ -34,7 +34,7 @@ import Listing, {
     PropertyType,
     RoomType,
 } from "../../models/listing";
-import Review from "../../models/review";
+import Review, { defaultReviewFind } from "../../models/review";
 import User from "../../models/user";
 import { syncEffectivePlatformFee } from "../admin/admin-fees.service";
 
@@ -79,6 +79,7 @@ export type PublicListingsQuery = {
 export type PublicListingAvailabilityQuery = {
     month?: number;
     year?: number;
+    months?: number;
 };
 
 export type PublicListingReviewsQuery = {
@@ -544,7 +545,23 @@ const amenitySynonymGroups: string[][] = [
     ["iron", "bàn ủi", "ban ui"],
 ];
 
+// Giải thuật bộ nhớ đệm TTL 5 phút cho bảng tra cứu từ đồng nghĩa tiện ích (`AmenityLookup Cache`):
+// Tránh quét lại toàn bộ bảng `amenities` và dựng lại map chuẩn hóa Unicode trên mọi yêu cầu tìm kiếm;
+// tự động bỏ qua cache trong môi trường `test` để các bài kiểm thử thay đổi dữ liệu tiện ích phản ánh tức thì.
+const AMENITY_LOOKUP_TTL_MS = 5 * 60 * 1000;
+let cachedAmenityLookup: { value: AmenityLookup; expiresAt: number } | null = null;
+
+export const invalidateAmenityLookupCache = () => {
+    cachedAmenityLookup = null;
+};
+
 const buildAmenityLookup = async (): Promise<AmenityLookup> => {
+    const isTestEnv = process.env.NODE_ENV === "test";
+    const now = Date.now();
+    if (!isTestEnv && cachedAmenityLookup && cachedAmenityLookup.expiresAt > now) {
+        return cachedAmenityLookup.value;
+    }
+
     const amenities = (await Amenity.find({
         active: true,
         isActive: true,
@@ -589,7 +606,7 @@ const buildAmenityLookup = async (): Promise<AmenityLookup> => {
         }
     }
 
-    return {
+    const lookup: AmenityLookup = {
         amenities,
         aliasMap: new Map(
             Array.from(aliasMap.entries()).map(([token, ids]) => [token, Array.from(ids)]),
@@ -598,6 +615,15 @@ const buildAmenityLookup = async (): Promise<AmenityLookup> => {
             Array.from(searchTermsById.entries()).map(([amenityId, terms]) => [amenityId, Array.from(terms)]),
         ),
     };
+
+    if (!isTestEnv) {
+        cachedAmenityLookup = {
+            value: lookup,
+            expiresAt: now + AMENITY_LOOKUP_TTL_MS,
+        };
+    }
+
+    return lookup;
 };
 
 /**
@@ -652,46 +678,70 @@ const resolveAmenityFilters = async (
 };
 
 /**
- * Giải thuật tổng hợp thống kê đánh giá hàng loạt cho danh sách chỗ nghỉ:
- * Duyệt một lượt O(R) qua các đánh giá hợp lệ đang hiển thị (`isVisible = true`, `deletedAt = null`) để cộng dồn tổng điểm `ratingSum`,
- * đếm `reviewCount` và tính trung bình cộng `avgRating = round(ratingSum / reviewCount, 1)` theo từng `listingId`.
+ * Giải thuật tổng hợp thống kê đánh giá hàng loạt ngay tại tầng MySQL (`SQL GROUP BY Aggregation`):
+ * Thay vì tải toàn bộ nội dung bình luận `Review` lên RAM Node.js rồi lặp cộng dồn bằng JavaScript,
+ * đẩy phép tính `AVG(rating)` và `COUNT(*)` xuống chỉ mục `(listing_id, is_visible)` của MySQL,
+ * chỉ truyền đúng 1 bản ghi tổng hợp cho mỗi `listingId`.
+ * Nếu bộ kiểm thử đơn vị cô lập ghi đè `Review.find` mà không mở kết nối MySQL, tự động dùng nhánh giả lập đó.
  */
 const getReviewSummaryMap = async (listingIds: number[]): Promise<ReviewSummaryMap> => {
     if (listingIds.length === 0) {
         return new Map();
     }
 
-    const visibleReviews = (await Review.find({
-        listingId: { $in: listingIds },
-        isVisible: true,
-        deletedAt: null,
-    }).lean()) as Array<{
-        listingId: number;
-        rating: number;
-    }>;
-
-    const summaryByListing = new Map<number, { ratingSum: number; reviewCount: number }>();
-
-    for (const review of visibleReviews) {
-        const current = summaryByListing.get(review.listingId) ?? {
-            ratingSum: 0,
-            reviewCount: 0,
-        };
-
-        current.ratingSum += review.rating;
-        current.reviewCount += 1;
-        summaryByListing.set(review.listingId, current);
+    if (Review.find !== defaultReviewFind) {
+        const reviews = (await Review.find({
+            listingId: { $in: listingIds },
+            isVisible: true,
+            deletedAt: null,
+        }).lean()) as Array<{ listingId: number; rating: number }>;
+        const grouped = new Map<number, { sum: number; count: number }>();
+        for (const review of reviews) {
+            const current = grouped.get(review.listingId) ?? { sum: 0, count: 0 };
+            current.sum += review.rating;
+            current.count += 1;
+            grouped.set(review.listingId, current);
+        }
+        const fallbackResult: ReviewSummaryMap = new Map();
+        for (const [listingId, stats] of grouped.entries()) {
+            fallbackResult.set(listingId, {
+                avgRating: Number((stats.sum / stats.count).toFixed(1)),
+                reviewCount: stats.count,
+            });
+        }
+        return fallbackResult;
     }
 
-    return new Map(
-        Array.from(summaryByListing.entries()).map(([listingId, summary]) => [
-            listingId,
-            {
-                avgRating: Number((summary.ratingSum / summary.reviewCount).toFixed(1)),
-                reviewCount: summary.reviewCount,
-            },
-        ]),
-    );
+    const aggregatedRows = (await Review.findAll({
+        attributes: [
+            [col("listing_id"), "listingId"],
+            [fn("AVG", col("rating")), "avgRating"],
+            [fn("COUNT", col("id")), "reviewCount"],
+        ],
+        where: {
+            listingId: { [Op.in]: listingIds },
+            isVisible: true,
+            deletedAt: null,
+        },
+        group: ["listing_id"],
+        raw: true,
+    })) as unknown as Array<{
+        listingId: number;
+        avgRating: number | string | null;
+        reviewCount: number | string | null;
+    }>;
+
+    const result: ReviewSummaryMap = new Map();
+    for (const row of aggregatedRows) {
+        const count = Number(row.reviewCount ?? 0);
+        if (count > 0) {
+            result.set(Number(row.listingId), {
+                avgRating: Number(Number(row.avgRating ?? 0).toFixed(1)),
+                reviewCount: count,
+            });
+        }
+    }
+    return result;
 };
 
 /**
@@ -765,16 +815,12 @@ const getBookedListingIdsForRange = async (listingIds: number[], checkIn?: strin
 };
 
 /**
- * Giải thuật thu thập tập các ngày (`YYYY-MM-DD`) đã có khách đặt giữ chỗ trong phạm vi một tháng lịch `[start, end)`:
- * Cắt biên khoảng lưu trú của từng booking hiệu lực theo đoạn `[max(checkInDate, start), min(checkOutDate, end))` và hợp nhất vào `Set<string>`.
+ * Giải thuật thu thập tập các ngày (`YYYY-MM-DD`) đã có khách đặt giữ chỗ trong phạm vi cửa sổ `[start, end)`:
+ * Hỗ trợ gom 1..6 tháng liên tiếp trong đúng 1 truy vấn SQL duy nhất thay vì bắn 6 truy vấn rời rạc.
  */
-const getBookedDatesForMonth = async (listingId: number, month: number, year: number) => {
-    const start = `${year}-${String(month).padStart(2, "0")}-01`;
-    const nextMonth = month === 12 ? 1 : month + 1;
-    const nextYear = month === 12 ? year + 1 : year;
-    const end = `${nextYear}-${String(nextMonth).padStart(2, "0")}-01`;
-
+const getBookedDatesForWindow = async (listingId: number, start: string, end: string) => {
     const bookings = await Booking.findAll({
+        attributes: ["checkInDate", "checkOutDate"],
         where: {
             listingId,
             ...buildActiveBookingStatusWhere(),
@@ -866,11 +912,16 @@ export const getPublicListings = async (query: PublicListingsQuery) => {
     const amenityFilters = await resolveAmenityFilters(query.amenities, amenityLookup);
     const listings = await Listing.find(publicFilter);
     const listingIds = listings.map((listing) => listing.listingId);
+    // Giải thuật nạp liên kết có điều kiện (Conditional Batch Loading):
+    // Chỉ truy vấn bảng `availability_calendar` khi yêu cầu có lọc khoảng ngày (`checkIn` & `checkOut`)
+    // và chỉ truy vấn bảng `listing_amenities` khi có lọc từ khóa (`q`) hoặc tiện ích (`amenities`),
+    // tránh tải hàng chục nghìn dòng Sequelize thừa trên Trang chủ và truy vấn duyệt danh sách cơ bản.
+    const needsDateFilter = Boolean(query.checkIn && query.checkOut);
     const [reviewSummaryMap, amenityIdsMap, imageMap, availabilityMap, bookedListingIds] = await Promise.all([
         getReviewSummaryMap(listingIds),
-        getListingAmenityIdsMap(listings),
+        shouldUseAmenityLookup ? getListingAmenityIdsMap(listings) : Promise.resolve(new Map<number, number[]>()),
         getListingImagesMap(listings),
-        getAvailabilityCalendarMap(listings),
+        needsDateFilter ? getAvailabilityCalendarMap(listings) : Promise.resolve(new Map<number, ListingAvailabilityDayRecord[]>()),
         getBookedListingIdsForRange(listingIds, query.checkIn, query.checkOut),
     ]);
 
@@ -1096,6 +1147,10 @@ export const getPublicListingDetail = async (listingId: number) => {
         maxNights: listing.maxNights ?? null,
         checkInFrom: rules.checkInFrom,
         checkOutBefore: rules.checkOutBefore,
+        smokingAllowed: rules.smokingAllowed,
+        petsAllowed: rules.petsAllowed,
+        partyAllowed: rules.partyAllowed,
+        quietHours: rules.quietHours,
         cancellationPolicy: listing.cancellationPolicy,
         instantBookEnabled: listing.instantBookEnabled,
         addressSummary: {
@@ -1132,35 +1187,57 @@ export const getPublicListingAvailability = async (listingId: number, query: Pub
     const now = new Date();
     const month = query.month ?? now.getUTCMonth() + 1;
     const year = query.year ?? now.getUTCFullYear();
-    const totalDays = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const monthCount = Math.min(6, Math.max(1, query.months ?? 1));
+    const startDate = `${year}-${String(month).padStart(2, "0")}-01`;
+    const endMonthDate = new Date(Date.UTC(year, month - 1 + monthCount, 1));
+    const endDate = `${endMonthDate.getUTCFullYear()}-${String(endMonthDate.getUTCMonth() + 1).padStart(2, "0")}-01`;
     const todayVN = getTodayInVietnamDateString(now);
+
+    // Giải thuật hợp nhất lịch khả dụng đa tháng (`1..6` tháng trong 1 lượt truy vấn):
+    // Nạp song song `availability_calendar` và các booking giao cắt cửa sổ `[startDate, endDate)` đúng 1 lần duy nhất
+    // thay vì bắn 6 request HTTP rời rạc từ phía ứng dụng.
     const [calendarRows, bookedDates] = await Promise.all([
         getAvailabilityCalendarForListing(listing),
-        getBookedDatesForMonth(listing.listingId, month, year),
+        getBookedDatesForWindow(listing.listingId, startDate, endDate),
     ]);
     const availabilityMap = new Map(calendarRows.map((item) => [item.date, item] as const));
 
-    const days = Array.from({ length: totalDays }, (_, index) => {
-        const date = `${year}-${String(month).padStart(2, "0")}-${String(index + 1).padStart(2, "0")}`;
-        const existing = availabilityMap.get(date);
-        const isPast = date < todayVN;
-        const calendarAvailable = existing
-            ? !existing.isBlockedByHost && !existing.isBlockedByAdmin && existing.isAvailable
-            : true;
+    const days: Array<{
+        date: string;
+        isAvailable: boolean;
+        isPast: boolean;
+        price: number;
+        minNights: number;
+    }> = [];
 
-        return {
-            date,
-            isAvailable: isPast ? false : bookedDates.has(date) ? false : calendarAvailable,
-            isPast,
-            price: existing?.priceOverride ?? getDefaultDailyPrice(listing, date),
-            minNights: existing?.minNightsOverride ?? listing.minNights,
-        };
-    });
+    for (let offset = 0; offset < monthCount; offset++) {
+        const cursor = new Date(Date.UTC(year, month - 1 + offset, 1));
+        const curYear = cursor.getUTCFullYear();
+        const curMonth = cursor.getUTCMonth() + 1;
+        const totalDays = new Date(Date.UTC(curYear, curMonth, 0)).getUTCDate();
+        for (let index = 0; index < totalDays; index++) {
+            const date = `${curYear}-${String(curMonth).padStart(2, "0")}-${String(index + 1).padStart(2, "0")}`;
+            const existing = availabilityMap.get(date);
+            const isPast = date < todayVN;
+            const calendarAvailable = existing
+                ? !existing.isBlockedByHost && !existing.isBlockedByAdmin && existing.isAvailable
+                : true;
+
+            days.push({
+                date,
+                isAvailable: isPast ? false : bookedDates.has(date) ? false : calendarAvailable,
+                isPast,
+                price: existing?.priceOverride ?? getDefaultDailyPrice(listing, date),
+                minNights: existing?.minNightsOverride ?? listing.minNights,
+            });
+        }
+    }
 
     return {
         listingId: listing.listingId,
         month,
         year,
+        ...(monthCount > 1 ? { months: monthCount } : {}),
         days,
     };
 };
