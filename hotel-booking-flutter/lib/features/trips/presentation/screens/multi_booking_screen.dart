@@ -44,8 +44,12 @@ class _MultiBookingScreenState extends ConsumerState<MultiBookingScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // Giải thuật tiết kiệm vòng dựng hình theo vòng đời hiển thị (`TickerMode-aware Countdown`):
+    // Chỉ cập nhật bộ đếm ngược mỗi giây khi thực sự có đơn đặt phòng mới tạo và màn hình đang hiển thị.
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted && _createdBookings.isNotEmpty) {
+      if (mounted &&
+          _createdBookings.isNotEmpty &&
+          TickerMode.valuesOf(context).enabled) {
         setState(() {});
       }
     });

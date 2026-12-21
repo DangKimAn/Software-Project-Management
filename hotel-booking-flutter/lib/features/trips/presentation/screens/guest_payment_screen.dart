@@ -43,7 +43,12 @@ class GuestPaymentScreen extends ConsumerStatefulWidget {
 class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
     with WidgetsBindingObserver {
   String _selectedMethod = 'vnpay'; // 'vnpay' | 'momo'
-  int _remainingSeconds = 0;
+  // Giải thuật cô lập đồng hồ đếm ngược thanh toán (`ValueNotifier<int>`):
+  // Mỗi nhịp 1 giây chỉ cập nhật ô `MM:SS` trong `RepaintBoundary` mà không rebuild toàn màn hình thanh toán;
+  // chỉ gọi `setState` đúng 1 lần khi đồng hồ chạm `0` để khóa nút thanh toán.
+  final ValueNotifier<int> _remainingSecondsNotifier = ValueNotifier<int>(0);
+  int get _remainingSeconds => _remainingSecondsNotifier.value;
+  set _remainingSeconds(int value) => _remainingSecondsNotifier.value = value;
   Timer? _countdownTimer;
   String? _initializedForBookingKey;
   bool _isProcessing = false;
@@ -79,6 +84,7 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _countdownTimer?.cancel();
+    _remainingSecondsNotifier.dispose();
     super.dispose();
   }
 
@@ -169,15 +175,15 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
         if (next <= 0) {
           timer.cancel();
           setState(() => _remainingSeconds = 0);
-        } else {
-          setState(() => _remainingSeconds = next);
+        } else if (next != _remainingSeconds) {
+          _remainingSeconds = next;
         }
       } else {
         if (_remainingSeconds <= 1) {
           timer.cancel();
           setState(() => _remainingSeconds = 0);
         } else {
-          setState(() => _remainingSeconds--);
+          _remainingSeconds = _remainingSeconds - 1;
         }
       }
     });
@@ -502,14 +508,22 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
                                                     .withValues(alpha: 0.25),
                                               ),
                                             ),
-                                            child: Text(
-                                              _formatCountdown(
-                                                _remainingSeconds,
-                                              ),
-                                              style: const TextStyle(
-                                                fontSize: 15,
-                                                fontWeight: FontWeight.w800,
-                                                color: AppColors.primary,
+                                            child: RepaintBoundary(
+                                              child: ValueListenableBuilder<int>(
+                                                valueListenable:
+                                                    _remainingSecondsNotifier,
+                                                builder: (_, secs, __) => Text(
+                                                  _formatCountdown(secs),
+                                                  style: const TextStyle(
+                                                    fontSize: 15,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: AppColors.primary,
+                                                    fontFeatures: [
+                                                      FontFeature
+                                                          .tabularFigures(),
+                                                    ],
+                                                  ),
+                                                ),
                                               ),
                                             ),
                                           ),

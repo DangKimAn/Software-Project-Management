@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../app/di/providers.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_radii.dart';
 import '../../../../app/theme/app_spacing.dart';
 import '../../../../app/theme/app_typography.dart';
 // CONFLICT-RESOLVED: Bổ sung danh mục ngân hàng Việt Nam từ develop để phục vụ biểu mẫu hoàn tiền khi hủy đơn đã thanh toán.
@@ -17,6 +18,7 @@ import '../../../../shared/widgets/app_error_view.dart';
 import '../../../../shared/widgets/app_header.dart';
 import '../../../../shared/widgets/app_image.dart';
 import '../../../../shared/widgets/app_loading.dart';
+import '../../../../shared/widgets/isolated_countdown_text.dart';
 import '../../../../l10n/l10n.dart';
 import '../../../auth/presentation/view_models/auth_notifier.dart';
 import '../../domain/entities/booking.dart';
@@ -40,47 +42,36 @@ class _TripsScreenState extends ConsumerState<TripsScreen>
   late final TabController _tabController;
   final Set<String> _expandedBookingIds = {};
   Timer? _autoRefreshTimer;
-  Timer? _holdCountdownTimer;
-
-  // Giải thuật đồng bộ nhịp đếm ngược 1 giây cho các đơn giữ chỗ chờ thanh toán:
-  // Chỉ bật bộ đếm khi danh sách thực sự có đơn `pending_payment` còn hạn > 0 giây và tự hủy ngay khi hết đơn chờ,
-  // giúp giao diện đếm ngược mượt theo thời gian thực mà không tiêu tốn CPU khi không có đơn giữ chỗ.
-  void _syncHoldCountdownTimer(List<Booking> bookings) {
-    final hasActiveHold = bookings.any(
-      (b) =>
-          b.effectiveStatus == 'pending_payment' &&
-          b.computeRemainingPaymentSeconds() > 0,
-    );
-    if (hasActiveHold && _holdCountdownTimer == null) {
-      _holdCountdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (!mounted) {
-          _holdCountdownTimer?.cancel();
-          _holdCountdownTimer = null;
-          return;
-        }
-        setState(() {});
-      });
-    } else if (!hasActiveHold && _holdCountdownTimer != null) {
-      _holdCountdownTimer?.cancel();
-      _holdCountdownTimer = null;
-    }
-  }
+  bool _tickersEnabled = true;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
-    // 60-second automatic refresh matching Source goc Trips/index.tsx
-    _autoRefreshTimer = Timer.periodic(const Duration(seconds: 60), (_) {
-      if (mounted) {
-        ref.invalidate(myBookingsProvider);
-      }
-    });
+  }
+
+  // Giải thuật tự động tạm dừng chu kỳ làm mới 60 giây khi tab Chuyến đi bị ẩn trong `IndexedStack`:
+  // Dựa vào `TickerMode.of(context)` để chỉ chạy `_autoRefreshTimer` khi người dùng thực sự đang xem màn hình Chuyến đi,
+  // triệt tiêu hoàn toàn các lượt gọi API và rebuild nền vô ích khi người dùng đang lướt Trang chủ hoặc Tin nhắn.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = TickerMode.valuesOf(context).enabled;
+    _tickersEnabled = enabled;
+    if (enabled && _autoRefreshTimer == null) {
+      _autoRefreshTimer = Timer.periodic(const Duration(seconds: 60), (_) {
+        if (mounted && _tickersEnabled) {
+          ref.invalidate(myBookingsProvider);
+        }
+      });
+    } else if (!enabled && _autoRefreshTimer != null) {
+      _autoRefreshTimer?.cancel();
+      _autoRefreshTimer = null;
+    }
   }
 
   @override
   void dispose() {
-    _holdCountdownTimer?.cancel();
     _autoRefreshTimer?.cancel();
     _tabController.dispose();
     super.dispose();
@@ -862,24 +853,19 @@ class _TripsScreenState extends ConsumerState<TripsScreen>
                   return TabBarView(
                     controller: _tabController,
                     children: [
-                      Builder(
-                        builder: (_) {
-                          _syncHoldCountdownTimer(activeBookings);
-                          return _buildBookingList(
-                            bookings: activeBookings,
-                            emptyTitle: isEn
-                                ? 'No upcoming trips'
-                                : (isKo
-                                    ? '예정된 여행이 없습니다'
-                                    : 'Chưa có chuyến đi sắp tới'),
-                            emptyDescription: isEn
-                                ? 'You have no upcoming vacations. Explore and book a villa now!'
-                                : (isKo
-                                    ? '예정된 여행이 없습니다. 지금 빌라를 둘러보고 예약해보세요!'
-                                    : 'Bạn chưa có kỳ nghỉ nào sắp diễn ra. Hãy khám phá và đặt villa ngay!'),
-                            locale: locale,
-                          );
-                        },
+                      _buildBookingList(
+                        bookings: activeBookings,
+                        emptyTitle: isEn
+                            ? 'No upcoming trips'
+                            : (isKo
+                                ? '예정된 여행이 없습니다'
+                                : 'Chưa có chuyến đi sắp tới'),
+                        emptyDescription: isEn
+                            ? 'You have no upcoming vacations. Explore and book a villa now!'
+                            : (isKo
+                                ? '예정된 여행이 없습니다. 지금 빌라를 둘러보고 예약해보세요!'
+                                : 'Bạn chưa có kỳ nghỉ nào sắp diễn ra. Hãy khám phá và đặt villa ngay!'),
+                        locale: locale,
                       ),
                       _buildBookingList(
                         bookings: completedBookings,
@@ -993,7 +979,6 @@ class _TripsScreenState extends ConsumerState<TripsScreen>
 
     final isExpanded = _expandedBookingIds.contains(booking.id);
     final pb = booking.priceBreakdown;
-    final remainingHoldSeconds = booking.computeRemainingPaymentSeconds();
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -1132,25 +1117,33 @@ class _TripsScreenState extends ConsumerState<TripsScreen>
                       ),
                       const SizedBox(width: 6),
                       Expanded(
-                        child: Text(
-                          remainingHoldSeconds > 0
-                              ? (isEn
-                                  ? 'Hold time remaining: ${_formatHoldCountdown(remainingHoldSeconds)}'
-                                  : (isKo
-                                      ? '예약 대기 시간: ${_formatHoldCountdown(remainingHoldSeconds)}'
-                                      : 'Giữ chỗ còn: ${_formatHoldCountdown(remainingHoldSeconds)}'))
-                              : (isEn
-                                  ? '15-minute hold time expired'
-                                  : (isKo
-                                      ? '예약 대기 시간(15분) 만료'
-                                      : 'Đã hết thời gian giữ chỗ 15 phút')),
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: remainingHoldSeconds > 0
-                                ? AppColors.textSecondary
-                                : AppColors.error,
-                          ),
+                        child: IsolatedCountdownText(
+                          sourceKey:
+                              '${booking.id}_${booking.paymentDeadline?.toIso8601String()}_${booking.remainingPaymentSeconds}',
+                          computeRemainingSeconds:
+                              booking.computeRemainingPaymentSeconds,
+                          builder: (context, secs) {
+                            return Text(
+                              secs > 0
+                                  ? (isEn
+                                      ? 'Hold time remaining: ${_formatHoldCountdown(secs)}'
+                                      : (isKo
+                                          ? '예약 대기 시간: ${_formatHoldCountdown(secs)}'
+                                          : 'Giữ chỗ còn: ${_formatHoldCountdown(secs)}'))
+                                  : (isEn
+                                      ? '15-minute hold time expired'
+                                      : (isKo
+                                          ? '예약 대기 시간(15분) 만료'
+                                          : 'Đã hết thời gian giữ chỗ 15 phút')),
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: secs > 0
+                                    ? AppColors.textSecondary
+                                    : AppColors.error,
+                              ),
+                            );
+                          },
                         ),
                       ),
                     ],
@@ -1587,22 +1580,38 @@ class _ReviewModalDialogState extends State<_ReviewModalDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
+      shape: const RoundedRectangleBorder(
+        borderRadius: AppRadii.roundedModal,
       ),
-      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-      titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 10),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-      actionsPadding: const EdgeInsets.fromLTRB(20, 8, 20, 14),
+      insetPadding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.s24,
+        vertical: AppSpacing.s16,
+      ),
+      titlePadding: const EdgeInsets.fromLTRB(
+        AppSpacing.s20,
+        AppSpacing.s20,
+        AppSpacing.s20,
+        AppSpacing.s12,
+      ),
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.s20,
+        vertical: AppSpacing.s4,
+      ),
+      actionsPadding: const EdgeInsets.fromLTRB(
+        AppSpacing.s20,
+        AppSpacing.s8,
+        AppSpacing.s20,
+        AppSpacing.s16,
+      ),
       title: Text(
         widget.isEn
             ? 'Review your stay at ${widget.booking.propertyName}'
             : (widget.isKo
                 ? '${widget.booking.propertyName} 숙박 후기 작성'
                 : 'Đánh giá kỳ nghỉ tại ${widget.booking.propertyName}'),
-        style: const TextStyle(
+        style: AppTypography.cardTitle.copyWith(
           fontSize: 16,
-          fontWeight: FontWeight.bold,
+          fontWeight: FontWeight.w700,
         ),
       ),
       content: SingleChildScrollView(

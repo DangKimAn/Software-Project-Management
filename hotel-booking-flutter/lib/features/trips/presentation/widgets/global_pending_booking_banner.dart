@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/router/app_router.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_spacing.dart';
+import '../../../../app/theme/app_typography.dart';
 import '../../domain/entities/booking.dart';
 import '../view_models/trips_view_model.dart';
 
@@ -137,13 +139,32 @@ class GlobalPendingBookingBanner extends ConsumerStatefulWidget {
 class _GlobalPendingBookingBannerState
     extends ConsumerState<GlobalPendingBookingBanner> {
   Timer? _countdownTimer;
-  int _remainingSeconds = 0;
+  // Giải thuật cô lập đồng hồ đếm ngược biểu ngữ toàn cục (`ValueNotifier<int>` + `TickerMode`):
+  // Chỉ rebuild duy nhất nhãn thời gian `MM:SS` bên trong `RepaintBoundary` và tự tạm dừng khi tab ẩn trong `IndexedStack`.
+  final ValueNotifier<int> _remainingSecondsNotifier = ValueNotifier<int>(0);
+  int get _remainingSeconds => _remainingSecondsNotifier.value;
+  set _remainingSeconds(int value) => _remainingSecondsNotifier.value = value;
   String? _initializedBookingKey;
+  bool _tickersEnabled = true;
 
   @override
   void initState() {
     super.initState();
     _syncCountdown();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = TickerMode.valuesOf(context).enabled;
+    _tickersEnabled = enabled;
+    if (!enabled) {
+      _countdownTimer?.cancel();
+      _countdownTimer = null;
+    } else if (_countdownTimer == null && _remainingSeconds > 0) {
+      _initializedBookingKey = null;
+      _syncCountdown();
+    }
   }
 
   @override
@@ -160,12 +181,13 @@ class _GlobalPendingBookingBannerState
   @override
   void dispose() {
     _countdownTimer?.cancel();
+    _remainingSecondsNotifier.dispose();
     super.dispose();
   }
 
   // Giải thuật đồng bộ đồng hồ đếm ngược giữ chỗ toàn cục (`_syncCountdown`):
   // Khóa theo tổ hợp `(id, paymentDeadline, remainingPaymentSeconds)` để tránh khởi tạo lại Timer không cần thiết;
-  // mỗi giây tính lại số giây thực tế từ `computeRemainingPaymentSeconds()`, và ngay khi chạm mốc `0`
+  // mỗi giây tính lại số giây thực tế từ `computeRemainingPaymentSeconds()` qua `ValueNotifier`, và ngay khi chạm mốc `0`
   // sẽ hủy Timer đồng thời gọi `ref.invalidate(myBookingsProvider)` để tự động thu hồi biểu ngữ hết hạn.
   void _syncCountdown() {
     final bookingKey =
@@ -174,34 +196,39 @@ class _GlobalPendingBookingBannerState
     _initializedBookingKey = bookingKey;
 
     _countdownTimer?.cancel();
+    _countdownTimer = null;
     _remainingSeconds = widget.booking.computeRemainingPaymentSeconds();
 
     if (_remainingSeconds <= 0) {
       _remainingSeconds = 0;
       return;
     }
+    if (!_tickersEnabled) return;
 
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (!mounted) {
+      if (!mounted || !_tickersEnabled) {
         timer.cancel();
+        _countdownTimer = null;
         return;
       }
       if (widget.booking.paymentDeadline != null) {
         final next = widget.booking.computeRemainingPaymentSeconds();
         if (next <= 0) {
           timer.cancel();
-          setState(() => _remainingSeconds = 0);
+          _countdownTimer = null;
+          _remainingSeconds = 0;
           ref.invalidate(myBookingsProvider);
-        } else {
-          setState(() => _remainingSeconds = next);
+        } else if (next != _remainingSeconds) {
+          _remainingSeconds = next;
         }
       } else {
         if (_remainingSeconds <= 1) {
           timer.cancel();
-          setState(() => _remainingSeconds = 0);
+          _countdownTimer = null;
+          _remainingSeconds = 0;
           ref.invalidate(myBookingsProvider);
         } else {
-          setState(() => _remainingSeconds--);
+          _remainingSeconds = _remainingSeconds - 1;
         }
       }
     });
@@ -252,8 +279,8 @@ class _GlobalPendingBookingBannerState
               onTap: _navigateToPayment,
               child: Padding(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 10,
+                  horizontal: AppSpacing.s16,
+                  vertical: AppSpacing.s12,
                 ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
@@ -263,13 +290,20 @@ class _GlobalPendingBookingBannerState
                       constraints: const BoxConstraints(minWidth: 85),
                       child: Align(
                         alignment: Alignment.centerLeft,
-                        child: Text(
-                          _formatCountdown(_remainingSeconds),
-                          style: const TextStyle(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.textPrimary,
-                            fontFeatures: [FontFeature.tabularFigures()],
+                        child: RepaintBoundary(
+                          child: ValueListenableBuilder<int>(
+                            valueListenable: _remainingSecondsNotifier,
+                            builder: (_, secs, __) => Text(
+                              _formatCountdown(secs),
+                              style: AppTypography.bodyMedium.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.textPrimary,
+                                height: 1.25,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -278,15 +312,15 @@ class _GlobalPendingBookingBannerState
                     // Center: Tên villa (căn giữa cho phù hợp)
                     Expanded(
                       child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.s8,
+                        ),
                         child: Text(
                           widget.booking.propertyName,
                           textAlign: TextAlign.center,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
+                          style: AppTypography.titleSmall.copyWith(
                             color: AppColors.textPrimary,
                             height: 1.25,
                           ),
@@ -294,9 +328,9 @@ class _GlobalPendingBookingBannerState
                       ),
                     ),
 
-                    // Right: Chỉ giữ nút Thanh toán (hình oval, đẹp)
+                    // Right: Chỉ giữ nút Thanh toán (hình oval, vùng chạm >= 44dp)
                     ConstrainedBox(
-                      constraints: const BoxConstraints(minWidth: 85),
+                      constraints: const BoxConstraints(minWidth: 88),
                       child: Align(
                         alignment: Alignment.centerRight,
                         child: FilledButton(
@@ -307,14 +341,12 @@ class _GlobalPendingBookingBannerState
                             elevation: 0,
                             shape: const StadiumBorder(),
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 7,
+                              horizontal: AppSpacing.s16,
+                              vertical: AppSpacing.s8,
                             ),
-                            minimumSize: Size.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            textStyle: const TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
+                            minimumSize: const Size(88, AppSpacing.touchMin),
+                            textStyle: AppTypography.labelMedium.copyWith(
+                              color: Colors.white,
                             ),
                           ),
                           child: const Text('Thanh toán'),
