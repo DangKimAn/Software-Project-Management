@@ -1,11 +1,13 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../app/di/providers.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_motion.dart';
 import '../../../../app/theme/app_typography.dart';
 import '../../../../core/date/booking_date.dart';
 import '../../../../core/errors/app_failure.dart';
@@ -22,6 +24,7 @@ import '../../../auth/presentation/view_models/auth_notifier.dart';
 import '../../../reviews/presentation/widgets/review_list_widget.dart';
 import '../../../search/presentation/widgets/booking_date_range_picker.dart';
 import '../../../trips/domain/entities/booking.dart';
+import '../../../villas/data/repositories/villa_repository_impl.dart';
 import '../../../villas/domain/entities/nightly_price.dart';
 import '../../../villas/domain/entities/villa.dart';
 import '../view_models/villa_detail_view_model.dart';
@@ -50,8 +53,15 @@ class VillaDetailScreen extends ConsumerStatefulWidget {
   /// Mã định danh của biệt thự cần hiển thị chi tiết.
   final String villaId;
 
+  /// Dữ liệu xem trước tùy chọn (truyền qua `GoRouterState.extra` hoặc bộ đệm danh sách) giúp dựng ngay Frame 0 không chờ spinner.
+  final Villa? initialVilla;
+
   /// Khởi tạo màn hình chi tiết biệt thự `VillaDetailScreen`.
-  const VillaDetailScreen({super.key, required this.villaId});
+  const VillaDetailScreen({
+    super.key,
+    required this.villaId,
+    this.initialVilla,
+  });
 
   @override
   ConsumerState<VillaDetailScreen> createState() => _VillaDetailScreenState();
@@ -415,8 +425,13 @@ class _VillaDetailScreenState extends ConsumerState<VillaDetailScreen> {
           failure.message.toLowerCase().contains('not available') ||
           failure.message.toLowerCase().contains('conflict')) {
         // Giải thuật tự động làm mới lịch khả dụng khi xung đột đặt đồng thời (HTTP 409 Race Recovery):
-        // Vô hiệu hóa `villaDetailProvider` để nạp lại danh sách đêm vừa bị khách khác giữ chỗ trên giao diện.
+        // Xóa sạch bộ nhớ đệm RAM lịch khả dụng của biệt thự rồi vô hiệu hóa provider để nạp lại danh sách đêm mới nhất từ máy chủ.
+        final repo = ref.read(villaRepositoryProvider);
+        if (repo is VillaRepositoryImpl) {
+          repo.invalidateAvailabilityCache(widget.villaId);
+        }
         ref.invalidate(villaDetailProvider(widget.villaId));
+        ref.invalidate(villaUnavailableDatesProvider(widget.villaId));
         displayError = lang == 'en'
             ? 'Selected dates were just booked by another guest. Please choose different dates.'
             : (lang == 'ko'
@@ -446,73 +461,83 @@ class _VillaDetailScreenState extends ConsumerState<VillaDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Giải thuật dựng tức thì Frame 0 kết hợp nạp bất đồng bộ lịch kín phòng (Instant Preview + Non-Blocking Hydration):
+    // 1. Khi `villaDetailProvider` đang tải nhưng người dùng đi từ thẻ Trang chủ/Tìm kiếm (`widget.initialVilla != null`),
+    //    dựng ngay toàn bộ giao diện chi tiết với dữ liệu xem trước để ảnh Hero và thông tin cơ bản xuất hiện ở 0ms không chờ spinner.
+    // 2. Hợp nhất tập `bookedDatesIso` từ `villaUnavailableDatesProvider` (nạp nền bất đồng bộ) khi sẵn sàng.
     final villaAsync = ref.watch(villaDetailProvider(widget.villaId));
-    final favorites = ref.watch(favoritesProvider);
-    final isFav = favorites.contains(widget.villaId);
+    final unavailableAsync =
+        ref.watch(villaUnavailableDatesProvider(widget.villaId));
+    final previewVilla = widget.initialVilla;
 
-    return villaAsync.when(
-      data: (villa) {
-        if (villa == null) {
-          return Scaffold(
-            appBar: AppBar(),
-            body: const AppErrorView(
-              title: 'Không tìm thấy biệt thự',
-              message:
-                  'Biệt thự bạn tìm kiếm không tồn tại hoặc đã ngừng phục vụ.',
-            ),
-          );
-        }
+    Widget buildVillaScaffold(Villa rawVilla) {
+      final extraUnavailable = unavailableAsync.valueOrNull;
+      final villa = (extraUnavailable != null && extraUnavailable.isNotEmpty)
+          ? rawVilla.copyWith(
+              bookedDatesIso: <String>{
+                ...rawVilla.bookedDatesIso,
+                ...extraUnavailable,
+              },
+            )
+          : rawVilla;
 
-        // Record in Recently Viewed once
-        if (_recordedVillaId != villa.id) {
-          _recordedVillaId = villa.id;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) {
-              ref.read(recentlyViewedProvider.notifier).recordVilla(villa);
-            }
-          });
-        }
+      // Record in Recently Viewed once
+      if (_recordedVillaId != villa.id) {
+        _recordedVillaId = villa.id;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            ref.read(recentlyViewedProvider.notifier).recordVilla(villa);
+          }
+        });
+      }
 
+      if (villa.bookedDatesIso.isNotEmpty) {
         _ensureInitialDatesAvailable(villa);
-        if (_pendingAutoCouponCode != null) {
-          _pendingAutoCouponCode = null;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) {
-              _applyCoupon(villa);
-            }
-          });
-        }
+      }
+      if (_pendingAutoCouponCode != null) {
+        _pendingAutoCouponCode = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            _applyCoupon(villa);
+          }
+        });
+      }
 
-        // Giải thuật tính khoảng ngày nhận/trả phòng mặc định theo múi giờ Việt Nam (Asia/Ho_Chi_Minh, UTC+7):
-        // Mặc định nhận phòng vào ngày mai (todayVn + 1) và lưu trú 2 đêm để không chọn nhầm ngày quá khứ theo giờ máy.
-        final checkIn = _checkIn ?? BookingDate.todayVn().addDays(1);
-        final checkOut = _checkOut ?? checkIn.addDays(2);
-        final pricingParams = (
-          villaId: villa.id,
-          checkIn: checkIn,
-          checkOut: checkOut,
-        );
-        final pricingAsync =
-            ref.watch(villaNightlyPricingProvider(pricingParams));
-        final recommendationsAsync =
-            ref.watch(villaRecommendationsProvider(villa.id));
-        final calc = _calculatePricing(
-          villa,
-          nightlyPrices: pricingAsync.valueOrNull,
-        );
-        final authUser = ref.watch(authNotifierProvider).valueOrNull;
-        final isOwnListing = authUser != null &&
-            villa.host != null &&
-            villa.host!.hostId.isNotEmpty &&
-            authUser.id == villa.host!.hostId;
-        final screenWidth = MediaQuery.sizeOf(context).width;
-        final useDesktopBentoCover =
-            screenWidth >= 900 && villa.imageUrls.length >= 5;
+      // Giải thuật tính khoảng ngày nhận/trả phòng mặc định theo múi giờ Việt Nam (Asia/Ho_Chi_Minh, UTC+7):
+      // Mặc định nhận phòng vào ngày mai (todayVn + 1) và lưu trú 2 đêm để không chọn nhầm ngày quá khứ theo giờ máy.
+      final checkIn = _checkIn ?? BookingDate.todayVn().addDays(1);
+      final checkOut = _checkOut ?? checkIn.addDays(2);
+      final pricingParams = (
+        villaId: villa.id,
+        checkIn: checkIn,
+        checkOut: checkOut,
+      );
+      final pricingAsync =
+          ref.watch(villaNightlyPricingProvider(pricingParams));
+      final recommendationsAsync =
+          ref.watch(villaRecommendationsProvider(villa.id));
+      final calc = _calculatePricing(
+        villa,
+        nightlyPrices: pricingAsync.valueOrNull,
+      );
+      final authUser = ref.watch(
+        authNotifierProvider.select((s) => s.valueOrNull),
+      );
+      final isOwnListing = authUser != null &&
+          villa.host != null &&
+          villa.host!.hostId.isNotEmpty &&
+          authUser.id == villa.host!.hostId;
+      final screenWidth = MediaQuery.sizeOf(context).width;
+      final useDesktopBentoCover =
+          screenWidth >= 900 && villa.imageUrls.length >= 5;
 
-        return Scaffold(
-          backgroundColor: AppColors.surfaceBase,
-          body: CustomScrollView(
-            slivers: [
+      return Scaffold(
+        backgroundColor: AppColors.surfaceBase,
+        body: CustomScrollView(
+          scrollCacheExtent: const ScrollCacheExtent.pixels(
+            AppMotion.defaultListCacheExtent,
+          ),
+          slivers: [
               // SliverAppBar with monochrome stroke icons directly on UI (no CircleAvatar around icons!)
               SliverAppBar(
                 expandedHeight: useDesktopBentoCover ? 400 : 300,
@@ -595,17 +620,25 @@ class _VillaDetailScreenState extends ConsumerState<VillaDetailScreen> {
                   ),
                   Padding(
                     padding: const EdgeInsets.only(right: 12.0),
-                    child: AnimatedHeartButton(
-                      isFavorite: isFav,
-                      onToggle: () async {
-                        final err = await ref
-                            .read(favoritesProvider.notifier)
-                            .toggleFavorite(villa.id);
-                        if (err != null && context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text(err)),
-                          );
-                        }
+                    child: Consumer(
+                      builder: (context, ref, _) {
+                        final isFav = ref.watch(
+                          favoritesProvider
+                              .select((favs) => favs.contains(villa.id)),
+                        );
+                        return AnimatedHeartButton(
+                          isFavorite: isFav,
+                          onToggle: () async {
+                            final err = await ref
+                                .read(favoritesProvider.notifier)
+                                .toggleFavorite(villa.id);
+                            if (err != null && context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(err)),
+                              );
+                            }
+                          },
+                        );
                       },
                     ),
                   ),
@@ -929,8 +962,6 @@ class _VillaDetailScreenState extends ConsumerState<VillaDetailScreen> {
                                             width: 300,
                                             child: PropertyCard(
                                               villa: rec,
-                                              isFavorite:
-                                                  favorites.contains(rec.id),
                                               onFavoriteToggle: () async {
                                                 final err = await ref
                                                     .read(favoritesProvider
@@ -947,8 +978,10 @@ class _VillaDetailScreenState extends ConsumerState<VillaDetailScreen> {
                                                   );
                                                 }
                                               },
-                                              onTap: () => context
-                                                  .push('/villa/${rec.id}'),
+                                              onTap: () => context.push(
+                                                '/villa/${rec.id}',
+                                                extra: rec,
+                                              ),
                                             ),
                                           );
                                         },
@@ -996,12 +1029,32 @@ class _VillaDetailScreenState extends ConsumerState<VillaDetailScreen> {
                 ? null
                 : () => _handleBookNow(villa),
           ),
+      );
+    }
+
+    return villaAsync.when(
+      data: (villa) {
+        if (villa == null) {
+          return Scaffold(
+            appBar: AppBar(),
+            body: const AppErrorView(
+              title: 'Không tìm thấy biệt thự',
+              message:
+                  'Biệt thự bạn tìm kiếm không tồn tại hoặc đã ngừng phục vụ.',
+            ),
+          );
+        }
+        return buildVillaScaffold(villa);
+      },
+      loading: () {
+        if (previewVilla != null) {
+          return buildVillaScaffold(previewVilla);
+        }
+        return Scaffold(
+          appBar: AppBar(),
+          body: AppLoading(message: context.l10n.loadingVillaDetail),
         );
       },
-      loading: () => Scaffold(
-        appBar: AppBar(),
-        body: AppLoading(message: context.l10n.loadingVillaDetail),
-      ),
       error: (err, stack) => Scaffold(
         appBar: AppBar(),
         body: AppErrorView(
