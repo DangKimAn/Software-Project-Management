@@ -243,8 +243,9 @@ class VillaRules {
       allowPets: json['allowPets'] == true || json['petsAllowed'] == true,
       allowSmoking:
           json['allowSmoking'] == true || json['smokingAllowed'] == true,
-      allowParties:
-          json['allowParties'] == true || json['eventsAllowed'] == true,
+      allowParties: json['allowParties'] == true ||
+          json['partyAllowed'] == true ||
+          json['eventsAllowed'] == true,
       additionalRules: extra,
     );
   }

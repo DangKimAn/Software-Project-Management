@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import '../../../../core/date/booking_date.dart';
 import '../../../../core/media/app_media_helper.dart';
 import '../../../../core/network/dio_client.dart';
+import '../../../../core/network/response_memory_cache.dart';
 import '../../../../shared/widgets/vung_tau_map_picker.dart';
 import '../../domain/entities/nightly_price.dart';
 import '../../domain/entities/villa.dart';
@@ -9,14 +10,38 @@ import '../../domain/entities/villa_specs.dart';
 import '../../domain/repositories/villa_repository.dart';
 
 /// Triển khai kho dữ liệu `VillaRepository` kết nối trực tiếp tới các điểm cuối REST API thực tế
-/// (`/api/listings`, `/api/amenities`) thông qua `DioClient`.
+/// (`/api/listings`, `/api/amenities`) thông qua `DioClient` kèm bộ nhớ đệm RAM (LRU + TTL + Single-Flight).
 ///
 /// Production VillaRepository communicating with live Express Backend REST endpoints (/api/listings, /api/amenities).
 class VillaRepositoryImpl implements VillaRepository {
   final DioClient _client;
+  final ResponseMemoryCache _cache;
 
-  /// Khởi tạo `VillaRepositoryImpl` sử dụng bộ khách mạng `_client`.
-  const VillaRepositoryImpl(this._client);
+  static const Duration _listCacheTtl = Duration(seconds: 45);
+  static const Duration _detailCacheTtl = Duration(seconds: 45);
+  static const Duration _availabilityCacheTtl = Duration(seconds: 60);
+  static const Duration _recommendationsCacheTtl = Duration(seconds: 60);
+  static const Duration _amenitiesCacheTtl = Duration(minutes: 5);
+
+  /// Khởi tạo `VillaRepositoryImpl` sử dụng bộ khách mạng `_client` và bộ nhớ đệm RAM `_cache`.
+  VillaRepositoryImpl(
+    this._client, {
+    ResponseMemoryCache? cache,
+  }) : _cache = cache ?? ResponseMemoryCache(maxEntries: 160);
+
+  /// Xóa bộ nhớ đệm chi tiết và lịch khả dụng cho một căn biệt thự (dùng sau khi gặp xung đột đặt phòng 409).
+  void invalidateAvailabilityCache(String villaId) {
+    _cache.invalidatePrefix('avail:$villaId:');
+    _cache.invalidatePrefix('unavail:$villaId:');
+    _cache.invalidatePrefix('villa:$villaId');
+  }
+
+  /// Xây dựng khóa bộ nhớ đệm chuẩn hóa bất biến theo thứ tự khóa từ điển truy vấn.
+  String _buildListCacheKey(Map<String, dynamic> queryParams) {
+    final sortedKeys = queryParams.keys.toList()..sort();
+    final parts = sortedKeys.map((k) => '$k=${queryParams[k]}').join('&');
+    return 'list:$parts';
+  }
 
   static const Set<String> _validPropertyTypes = {
     'apartment',
@@ -228,7 +253,7 @@ class VillaRepositoryImpl implements VillaRepository {
     return result.items;
   }
 
-  /// Truy vấn phân trang danh sách biệt thự từ `/api/listings` kết hợp bộ lọc bảo vệ phía client.
+  /// Truy vấn phân trang danh sách biệt thự từ `/api/listings` kết hợp bộ nhớ đệm RAM TTL 45 giây và bộ lọc bảo vệ phía client.
   @override
   Future<PaginatedResult<Villa>> getVillasPaginated({
     String? searchQuery,
@@ -252,31 +277,38 @@ class VillaRepositoryImpl implements VillaRepository {
     int limit = 12,
     CancelToken? cancelToken,
   }) async {
-    try {
+    final queryParams = _buildSearchQueryParams(
+      searchQuery: searchQuery,
+      locationGroup: locationGroup,
+      lat: lat,
+      lng: lng,
+      radius: radius,
+      propertyType: propertyType,
+      priceMin: priceMin,
+      priceMax: priceMax,
+      minGuests: minGuests,
+      bedrooms: bedrooms,
+      beds: beds,
+      bathrooms: bathrooms,
+      pets: pets,
+      amenities: amenities,
+      checkIn: checkIn,
+      checkOut: checkOut,
+      sort: sort,
+      page: page,
+      limit: limit,
+    );
+    final cacheKey = _buildListCacheKey(queryParams);
+    final cached = _cache.get<PaginatedResult<Villa>>(cacheKey);
+    if (cached != null) {
+      return cached;
+    }
+
+    Future<PaginatedResult<Villa>> fetchFromNetwork() async {
       final response = await _client.dio.get<Map<String, dynamic>>(
         '/api/listings',
         cancelToken: cancelToken,
-        queryParameters: _buildSearchQueryParams(
-          searchQuery: searchQuery,
-          locationGroup: locationGroup,
-          lat: lat,
-          lng: lng,
-          radius: radius,
-          propertyType: propertyType,
-          priceMin: priceMin,
-          priceMax: priceMax,
-          minGuests: minGuests,
-          bedrooms: bedrooms,
-          beds: beds,
-          bathrooms: bathrooms,
-          pets: pets,
-          amenities: amenities,
-          checkIn: checkIn,
-          checkOut: checkOut,
-          sort: sort,
-          page: page,
-          limit: limit,
-        ),
+        queryParameters: queryParams,
       );
       final parsed = DioClient.parsePaginated<Villa>(
         response.data,
@@ -307,43 +339,61 @@ class VillaRepositoryImpl implements VillaRepository {
         items: filteredItems,
         pagination: parsed.pagination,
       );
+    }
+
+    try {
+      if (cancelToken == null) {
+        return await _cache.getOrFetch<PaginatedResult<Villa>>(
+          cacheKey,
+          ttl: _listCacheTtl,
+          fetcher: fetchFromNetwork,
+        );
+      }
+      final fresh = await fetchFromNetwork();
+      _cache.put<PaginatedResult<Villa>>(cacheKey, fresh, _listCacheTtl);
+      return fresh;
     } catch (e) {
       throw DioClient.handleError(e);
     }
   }
 
-  /// Tải chi tiết biệt thự từ `/api/listings/:id` và đồng thời nạp song song lịch kín phòng 6 tháng cùng nội quy.
+  /// Tải chi tiết biệt thự từ `/api/listings/:id` song song với lịch kín phòng gộp 6 tháng (`1 RTT`) và bộ nhớ đệm Single-Flight.
   ///
-  /// Giải thuật làm giàu dữ liệu song song chịu lỗi (Concurrent Graceful Hydration):
-  /// Sau khi ánh xạ thực thể `Villa` gốc, kích hoạt đồng thời `Future.wait` cho `getUnavailableDates`
-  /// và `getVillaRules`. Nếu một nhánh phụ gặp lỗi mạng cục bộ, hệ thống tự động lùi về giá trị mặc định
-  /// an toàn thay vì làm hỏng toàn bộ trang chi tiết biệt thự.
+  /// Giải thuật giảm độ trễ trang chi tiết từ 8 request xuống tối đa 2 request song song (`1 RTT` + RAM Cache):
+  /// 1. Kiểm tra bộ nhớ đệm RAM `villa:$id` (TTL 45s) và gộp Single-Flight khi nhiều provider cùng đọc một mã căn.
+  /// 2. Bắn song song `GET /api/listings/:id` và `getUnavailableDates(id, monthsAhead: 6)` (chỉ 1 HTTP batch request).
+  /// 3. Tận dụng nội quy (`checkInFrom`, `checkOutBefore`, `smokingAllowed`, `petsAllowed`, `partyAllowed`, `quietHours`)
+  ///    đã được nhúng trực tiếp trong phản hồi chi tiết từ backend để bỏ qua hoàn toàn request `/rules` dư thừa;
+  ///    chỉ gọi dự phòng `getVillaRules(id)` nếu máy chủ chưa trả kèm trường nội quy.
   @override
   Future<Villa?> getVillaById(String id) async {
     try {
-      final response =
-          await _client.dio.get<Map<String, dynamic>>('/api/listings/$id');
-      final body = response.data;
-      final data = (body?['data'] as Map<String, dynamic>?) ?? body;
-      if (data == null) return null;
-      var villa = _mapJsonToVilla(data);
+      return await _cache.getOrFetch<Villa?>(
+        'villa:$id',
+        ttl: _detailCacheTtl,
+        fetcher: () async {
+          final detailFuture =
+              _client.dio.get<Map<String, dynamic>>('/api/listings/$id');
+          final unavailableFuture = getUnavailableDates(id, monthsAhead: 6)
+              .catchError((_) => <String>{});
 
-      // Fetch unavailable dates (6 months) & rules concurrently with graceful fallback
-      try {
-        final results = await Future.wait([
-          getUnavailableDates(id, monthsAhead: 6).catchError((_) => <String>{}),
-          getVillaRules(id).catchError((_) => const VillaRules()),
-        ]);
-        final unavailable = results[0] as Set<String>;
-        final rules = results[1] as VillaRules;
-        villa = villa.copyWith(
-          bookedDatesIso:
-              unavailable.isNotEmpty ? unavailable : villa.bookedDatesIso,
-          rules: rules,
-        );
-      } catch (_) {}
+          final response = await detailFuture;
+          final body = response.data;
+          final data = (body?['data'] as Map<String, dynamic>?) ?? body;
+          if (data == null) return null;
+          var villa = _mapJsonToVilla(data);
 
-      return villa;
+          final unavailable = await unavailableFuture;
+          final rules = villa.rules ??
+              await getVillaRules(id).catchError((_) => const VillaRules());
+
+          return villa.copyWith(
+            bookedDatesIso:
+                unavailable.isNotEmpty ? unavailable : villa.bookedDatesIso,
+            rules: rules,
+          );
+        },
+      );
     } catch (e) {
       throw DioClient.handleError(e);
     }
@@ -365,86 +415,212 @@ class VillaRepositoryImpl implements VillaRepository {
     }
   }
 
-  /// Truy vấn danh sách biệt thự gợi ý tương đồng từ `/api/listings/:id/recommendations`.
+  /// Truy vấn danh sách biệt thự gợi ý tương đồng từ `/api/listings/:id/recommendations` có bộ nhớ đệm RAM 60 giây.
   @override
   Future<List<Villa>> getRecommendations(
     String villaId, {
     int limit = 4,
   }) async {
     try {
-      final response = await _client.dio.get<Map<String, dynamic>>(
-        '/api/listings/$villaId/recommendations',
-        queryParameters: {'limit': limit},
+      return await _cache.getOrFetch<List<Villa>>(
+        'recs:$villaId:$limit',
+        ttl: _recommendationsCacheTtl,
+        fetcher: () async {
+          final response = await _client.dio.get<Map<String, dynamic>>(
+            '/api/listings/$villaId/recommendations',
+            queryParameters: {'limit': limit},
+          );
+          final data = DioClient.unwrapEnvelope(response.data);
+          List<dynamic> list = [];
+          if (data is List) {
+            list = data;
+          } else if (data is Map<String, dynamic> && data['items'] is List) {
+            list = data['items'] as List<dynamic>;
+          }
+          return list
+              .whereType<Map<String, dynamic>>()
+              .map(_mapJsonToVilla)
+              .toList();
+        },
       );
-      final data = DioClient.unwrapEnvelope(response.data);
-      List<dynamic> list = [];
-      if (data is List) {
-        list = data;
-      } else if (data is Map<String, dynamic> && data['items'] is List) {
-        list = data['items'] as List<dynamic>;
-      }
-      return list
-          .whereType<Map<String, dynamic>>()
-          .map(_mapJsonToVilla)
-          .toList();
     } catch (_) {
       return const [];
     }
   }
 
-  /// Quét song song lịch khả dụng của `monthsAhead` tháng tiếp theo để gom toàn bộ ngày đã kín phòng (`YYYY-MM-DD`).
+  /// Trích xuất khóa bộ nhớ đệm tháng dương lịch cho lịch khả dụng dùng chung giữa `getUnavailableDates` và `getNightlyPrices`.
+  String _availabilityMonthKey(String villaId, int year, int month) =>
+      'avail:$villaId:$year-$month';
+
+  /// Phân tách và lưu mảng `days` theo từng `(year, month)` vào `_cache` để `getNightlyPrices` tái sử dụng tức thì ở 0ms.
+  void _cacheDaysByMonth(
+    String villaId,
+    List<Map<String, dynamic>> days, {
+    int? fallbackYear,
+    int? fallbackMonth,
+  }) {
+    final grouped = <({int year, int month}), List<Map<String, dynamic>>>{};
+    for (final item in days) {
+      final dateStr = item['date']?.toString();
+      final parsed = dateStr != null ? BookingDate.tryParse(dateStr) : null;
+      if (parsed != null) {
+        final key = (year: parsed.year, month: parsed.month);
+        grouped.putIfAbsent(key, () => <Map<String, dynamic>>[]).add(item);
+      }
+    }
+    if (grouped.isEmpty && fallbackYear != null && fallbackMonth != null) {
+      _cache.put<List<Map<String, dynamic>>>(
+        _availabilityMonthKey(villaId, fallbackYear, fallbackMonth),
+        days,
+        _availabilityCacheTtl,
+      );
+      return;
+    }
+    for (final entry in grouped.entries) {
+      _cache.put<List<Map<String, dynamic>>>(
+        _availabilityMonthKey(villaId, entry.key.year, entry.key.month),
+        entry.value,
+        _availabilityCacheTtl,
+      );
+    }
+  }
+
+  /// Quét lịch khả dụng của `monthsAhead` tháng tiếp theo bằng 1 yêu cầu gộp duy nhất (`months=N`) kèm bộ nhớ đệm dùng chung.
+  ///
+  /// Giải thuật gộp truy vấn lịch khả dụng đa tháng (Batched Calendar Fetch & Shared Month Cache):
+  /// 1. Nếu toàn bộ `monthsAhead` tháng đều đã nằm trong `_cache`, trích lọc ngày kín phòng ngay trên RAM (0 HTTP request).
+  /// 2. Ngược lại, dùng Single-Flight gửi 1 yêu cầu gộp `?month=M&year=Y&months=$monthsAhead` tới backend.
+  /// 3. Nhóm kết quả `days` theo từng tháng và ghi vào `_cache` để `getNightlyPrices` sử dụng lại không cần gọi mạng.
+  /// 4. Nếu máy chủ cũ chỉ trả đúng 1 tháng đơn lẻ (`data['months'] == null` nhưng có `data['month']`), tự động tải bù
+  ///    song song các tháng còn thiếu bằng `Future.wait` để đảm bảo tương thích ngược 100%.
   @override
   Future<Set<String>> getUnavailableDates(
     String villaId, {
     int monthsAhead = 6,
   }) async {
-    // Giải thuật truy vấn lịch kín phòng các tháng tiếp theo theo múi giờ Việt Nam (Asia/Ho_Chi_Minh, UTC+7):
     final now = BookingDate.todayVn();
-    final unavailable = <String>{};
-    final futures = <Future<void>>[];
+    final clampedMonths = monthsAhead.clamp(1, 6);
+    final targetMonths = [
+      for (var offset = 0; offset < clampedMonths; offset++)
+        DateTime.utc(now.year, now.month + offset, 1),
+    ];
 
-    for (var offset = 0; offset < monthsAhead; offset++) {
-      final target = DateTime.utc(now.year, now.month + offset, 1);
-      futures.add(() async {
+    // Kiểm tra nhanh nếu tất cả các tháng mục tiêu đều đã được nạp sẵn trên RAM
+    final allCached = targetMonths.every(
+      (m) =>
+          _cache.get<List<Map<String, dynamic>>>(
+            _availabilityMonthKey(villaId, m.year, m.month),
+          ) !=
+          null,
+    );
+    if (allCached) {
+      final unavailable = <String>{};
+      for (final m in targetMonths) {
+        final days = _cache.get<List<Map<String, dynamic>>>(
+              _availabilityMonthKey(villaId, m.year, m.month),
+            ) ??
+            const [];
+        for (final item in days) {
+          final isAvail = item['isAvailable'] as bool? ??
+              (item['is_available'] as bool? ?? true);
+          final dateStr = item['date']?.toString();
+          if (!isAvail && dateStr != null && dateStr.isNotEmpty) {
+            unavailable.add(dateStr);
+          }
+        }
+      }
+      return unavailable;
+    }
+
+    return _cache.getOrFetch<Set<String>>(
+      'unavail:$villaId:${now.year}-${now.month}:$clampedMonths',
+      ttl: _availabilityCacheTtl,
+      fetcher: () async {
+        final unavailable = <String>{};
+        void collectFromDays(List<Map<String, dynamic>> days) {
+          for (final item in days) {
+            final isAvail = item['isAvailable'] as bool? ??
+                (item['is_available'] as bool? ?? true);
+            final dateStr = item['date']?.toString();
+            if (!isAvail && dateStr != null && dateStr.isNotEmpty) {
+              unavailable.add(dateStr);
+            }
+          }
+        }
+
         try {
+          final first = targetMonths.first;
           final response = await _client.dio.get<Map<String, dynamic>>(
             '/api/listings/$villaId/availability',
             queryParameters: {
-              'month': target.month,
-              'year': target.year,
+              'month': first.month,
+              'year': first.year,
+              if (clampedMonths > 1) 'months': clampedMonths,
             },
           );
           final data = DioClient.unwrapEnvelope(response.data);
           if (data is Map<String, dynamic> && data['days'] is List) {
-            for (final item in data['days'] as List<dynamic>) {
-              if (item is Map<String, dynamic>) {
-                final isAvail = item['isAvailable'] as bool? ??
-                    (item['is_available'] as bool? ?? true);
-                final dateStr = item['date']?.toString();
-                if (!isAvail && dateStr != null && dateStr.isNotEmpty) {
-                  unavailable.add(dateStr);
-                }
-              }
+            final days = (data['days'] as List<dynamic>)
+                .whereType<Map<String, dynamic>>()
+                .toList();
+            collectFromDays(days);
+            _cacheDaysByMonth(
+              villaId,
+              days,
+              fallbackYear: first.year,
+              fallbackMonth: first.month,
+            );
+
+            // Dự phòng tương thích ngược nếu máy chủ cũ bỏ qua tham số `months` và chỉ trả 1 tháng cụ thể
+            final returnedMonths = (data['months'] as num?)?.toInt();
+            final serverScopedSingleMonth =
+                returnedMonths == null && data['month'] != null;
+            if (serverScopedSingleMonth && targetMonths.length > 1) {
+              final remaining = targetMonths.skip(1);
+              await Future.wait(
+                remaining.map((target) async {
+                  try {
+                    final res = await _client.dio.get<Map<String, dynamic>>(
+                      '/api/listings/$villaId/availability',
+                      queryParameters: {
+                        'month': target.month,
+                        'year': target.year,
+                      },
+                    );
+                    final monthData = DioClient.unwrapEnvelope(res.data);
+                    if (monthData is Map<String, dynamic> &&
+                        monthData['days'] is List) {
+                      final monthDays = (monthData['days'] as List<dynamic>)
+                          .whereType<Map<String, dynamic>>()
+                          .toList();
+                      collectFromDays(monthDays);
+                      _cacheDaysByMonth(
+                        villaId,
+                        monthDays,
+                        fallbackYear: target.year,
+                        fallbackMonth: target.month,
+                      );
+                    }
+                  } catch (_) {}
+                }),
+              );
             }
           }
         } catch (_) {}
-      }());
-    }
 
-    await Future.wait(futures);
-    return unavailable;
+        return unavailable;
+      },
+    );
   }
 
   /// Truy vấn và trích lọc danh sách giá theo từng đêm `NightlyPrice` trong khoảng lưu trú nửa mở `[checkIn, checkOut)`.
   ///
-  /// Giải thuật gom tháng dương lịch và lọc khoảng nửa mở `[checkIn, checkOut)`:
-  /// 1. **Gom tập tháng dương lịch (`months`)**: Dịch con trỏ `cursor` từ `checkIn` theo bước nhảy
-  ///    `15` ngày cho tới `checkOut`, đồng thời chèn tường minh tháng của `checkOut` vào `Set` để
-  ///    không bỏ sót bất kỳ tháng trung gian nào dù tháng chỉ có 28 ngày.
-  /// 2. **Truy vấn lịch máy chủ**: Gọi `/api/listings/:id/availability` cho từng cặp `(year, month)`.
-  /// 3. **Lọc nghiêm ngặt theo khoảng nửa mở `[checkIn, checkOut)`**: Chỉ giữ các ngày `parsedDate`
-  ///    thỏa mãn `!parsedDate.isBefore(checkIn) && parsedDate.isBefore(checkOut)` (tức `checkIn <= d < checkOut`),
-  ///    ánh xạ `price`, `isWeekend`, `isAvailable` và ghi chú `note` (ẩn ghi chú nếu đêm không khả dụng).
+  /// Giải thuật tái sử dụng bộ nhớ đệm tháng và tải song song (`Shared Cache + Parallel Month Fetch`):
+  /// 1. **Gom tập tháng dương lịch (`months`)** theo thứ tự thời gian tăng dần để kết quả luôn đúng thứ tự đêm.
+  /// 2. **Ưu tiên đọc RAM `_cache`**: Mọi tháng đã được `getUnavailableDates` nạp sẵn khi mở trang chi tiết sẽ trả về tức thì ở 0ms.
+  /// 3. **Tải song song các tháng còn thiếu**: Chỉ gọi `/api/listings/:id/availability?month=M&year=Y` đồng thời qua `Future.wait`
+  ///    cho các tháng chưa có trong RAM rồi lưu vào `_cache` (TTL 60s).
+  /// 4. **Lọc nghiêm ngặt theo khoảng nửa mở `[checkIn, checkOut)`**: Chỉ giữ `checkIn <= d < checkOut`.
   @override
   Future<List<NightlyPrice>> getNightlyPrices({
     required String villaId,
@@ -452,31 +628,44 @@ class VillaRepositoryImpl implements VillaRepository {
     required BookingDate checkOut,
   }) async {
     try {
-      // Giải thuật thu thập danh sách các tháng dương lịch nằm giữa checkIn và checkOut:
-      // Collect months spanned between checkIn and checkOut
-      final months = <({int year, int month})>{};
+      final monthSet = <({int year, int month})>{};
       var cursor = checkIn;
       while (!cursor.isAfter(checkOut)) {
-        months.add((year: cursor.year, month: cursor.month));
+        monthSet.add((year: cursor.year, month: cursor.month));
         cursor = cursor.addDays(15);
       }
-      months.add((year: checkOut.year, month: checkOut.month));
+      monthSet.add((year: checkOut.year, month: checkOut.month));
+      final sortedMonths = monthSet.toList()
+        ..sort((a, b) => a.year != b.year
+            ? a.year.compareTo(b.year)
+            : a.month.compareTo(b.month));
+
+      final daysByMonth = await Future.wait(
+        sortedMonths.map((m) async {
+          final key = _availabilityMonthKey(villaId, m.year, m.month);
+          return _cache.getOrFetch<List<Map<String, dynamic>>>(
+            key,
+            ttl: _availabilityCacheTtl,
+            fetcher: () async {
+              final response = await _client.dio.get<Map<String, dynamic>>(
+                '/api/listings/$villaId/availability',
+                queryParameters: {
+                  'month': m.month,
+                  'year': m.year,
+                },
+              );
+              final body = response.data;
+              final dataObj = body?['data'] as Map<String, dynamic>?;
+              final daysList = (dataObj?['days'] as List<dynamic>?) ?? const [];
+              return daysList.whereType<Map<String, dynamic>>().toList();
+            },
+          );
+        }),
+      );
 
       final allDays = <NightlyPrice>[];
-      for (final m in months) {
-        final response = await _client.dio.get<Map<String, dynamic>>(
-          '/api/listings/$villaId/availability',
-          queryParameters: {
-            'month': m.month,
-            'year': m.year,
-          },
-        );
-        final body = response.data;
-        final dataObj = body?['data'] as Map<String, dynamic>?;
-        final daysList = (dataObj?['days'] as List<dynamic>?) ?? [];
-
-        for (final item in daysList) {
-          final map = item as Map<String, dynamic>;
+      for (final daysList in daysByMonth) {
+        for (final map in daysList) {
           final dateStr = map['date']?.toString() ?? checkIn.toIsoDate();
           final parsedDate = BookingDate.parse(dateStr);
           if (!parsedDate.isBefore(checkIn) && parsedDate.isBefore(checkOut)) {
@@ -521,22 +710,28 @@ class VillaRepositoryImpl implements VillaRepository {
     }
   }
 
-  /// Tải danh mục tiện ích chuẩn từ `/api/amenities` phục vụ đồng bộ bộ lọc tìm kiếm.
+  /// Tải danh mục tiện ích chuẩn từ `/api/amenities` phục vụ đồng bộ bộ lọc tìm kiếm (có bộ nhớ đệm RAM 5 phút).
   @override
   Future<List<Map<String, dynamic>>> getAmenitiesCatalog() async {
     try {
-      final response =
-          await _client.dio.get<Map<String, dynamic>>('/api/amenities');
-      final data = DioClient.unwrapEnvelope(response.data);
-      if (data is List) {
-        return data.whereType<Map<String, dynamic>>().toList();
-      }
-      if (data is Map<String, dynamic> && data['items'] is List) {
-        return (data['items'] as List)
-            .whereType<Map<String, dynamic>>()
-            .toList();
-      }
-      return const [];
+      return await _cache.getOrFetch<List<Map<String, dynamic>>>(
+        'amenities:catalog',
+        ttl: _amenitiesCacheTtl,
+        fetcher: () async {
+          final response =
+              await _client.dio.get<Map<String, dynamic>>('/api/amenities');
+          final data = DioClient.unwrapEnvelope(response.data);
+          if (data is List) {
+            return data.whereType<Map<String, dynamic>>().toList();
+          }
+          if (data is Map<String, dynamic> && data['items'] is List) {
+            return (data['items'] as List)
+                .whereType<Map<String, dynamic>>()
+                .toList();
+          }
+          return const [];
+        },
+      );
     } catch (_) {
       return const [];
     }
@@ -770,10 +965,15 @@ class VillaRepositoryImpl implements VillaRepository {
       );
     }
 
-    // Rules if embedded
+    // Rules if embedded (either nested `rules` object or flattened top-level policy fields from GET /api/listings/:id)
     VillaRules? rules;
     if (json['rules'] is Map<String, dynamic>) {
       rules = VillaRules.fromJson(json['rules'] as Map<String, dynamic>);
+    } else if (json.containsKey('smokingAllowed') ||
+        json.containsKey('petsAllowed') ||
+        json.containsKey('partyAllowed') ||
+        json.containsKey('quietHours')) {
+      rules = VillaRules.fromJson(json);
     }
 
     // Badges

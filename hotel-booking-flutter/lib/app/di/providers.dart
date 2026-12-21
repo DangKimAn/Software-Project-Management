@@ -19,9 +19,9 @@ import '../../features/villas/domain/repositories/villa_repository.dart';
 
 // --- Core Providers ---
 
-/// Provider cung cấp dịch vụ lưu trữ bảo mật phần cứng (`Keychain` trên iOS / `EncryptedSharedPreferences` trên Android).
+/// Provider cung cấp dịch vụ lưu trữ bảo mật phần cứng tích hợp bộ nhớ đệm ghi xuyên thấu trên RAM (`Keychain` / `EncryptedSharedPreferences`).
 final secureStorageProvider = Provider<SecureStorageService>((ref) {
-  return const SecureStorageService();
+  return SecureStorageService.withMemoryCache();
 });
 
 /// Provider cung cấp `DioClient` trung tâm tích hợp tự động đính kèm JWT, làm mới phiên đơn luồng và hủy kết nối khi giải phóng.
@@ -878,12 +878,20 @@ final villaPaginatedProvider =
   }
 });
 
-/// Loads villa detail live from Backend API.
+/// Loads villa detail live from Backend API (with in-memory SWR caching in repository).
 /// Provider tải chi tiết một căn biệt thự theo mã `id` trực tiếp từ REST API.
 final villaDetailProvider =
     FutureProvider.autoDispose.family<Villa?, String>((ref, id) async {
   final repository = ref.watch(villaRepositoryProvider);
   return repository.getVillaById(id);
+});
+
+/// Provider tải bất đồng bộ lịch các đêm đã kín phòng (6 tháng tới) tách riêng khỏi luồng dựng trang chi tiết,
+/// giúp `VillaDetailScreen` mở tức thì mà không bị chặn bởi các truy vấn lịch.
+final villaUnavailableDatesProvider =
+    FutureProvider.autoDispose.family<Set<String>, String>((ref, id) async {
+  final repository = ref.watch(villaRepositoryProvider);
+  return repository.getUnavailableDates(id, monthsAhead: 6);
 });
 
 /// Loads nearby/similar recommendations for a villa.
