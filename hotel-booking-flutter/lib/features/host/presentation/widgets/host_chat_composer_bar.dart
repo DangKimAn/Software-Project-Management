@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_radii.dart';
+import '../../../../app/theme/app_spacing.dart';
+import '../../../../app/theme/app_typography.dart';
 
 /// Thanh hiển thị trạng thái thu âm tin nhắn thoại của Host chống tràn ngang ở mức phóng chữ 1.3x–2.0x.
 class HostVoiceRecordingBar extends StatelessWidget {
@@ -28,46 +31,53 @@ class HostVoiceRecordingBar extends StatelessWidget {
     return Container(
       key: const Key('host_voice_recording_bar'),
       padding: EdgeInsets.symmetric(
-        horizontal: isScaled ? 10 : 16,
-        vertical: 8,
+        horizontal: isScaled ? AppSpacing.s12 : AppSpacing.s16,
+        vertical: AppSpacing.s8,
       ),
-      color: const Color(0xFFFFF1F2),
+      color: AppColors.brandSoft,
       child: Row(
         children: [
           const Icon(LucideIcons.mic, color: AppColors.error, size: 18),
-          const SizedBox(width: 6),
+          const SizedBox(width: AppSpacing.s8),
           Expanded(
             child: Text(
               'Đang ghi âm... 00:$formattedSec',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
+              style: AppTypography.bodyMedium.copyWith(
+                fontSize: 13,
                 color: AppColors.error,
                 fontWeight: FontWeight.w600,
-                fontSize: 13,
               ),
             ),
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: AppSpacing.s8),
           Flexible(
             flex: 0,
             child: TextButton(
               key: const Key('host_voice_recording_cancel_btn'),
               style: TextButton.styleFrom(
-                minimumSize: const Size(0, 36),
-                padding: EdgeInsets.symmetric(horizontal: isScaled ? 8 : 12),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                minimumSize: const Size(
+                  AppSpacing.touchMin,
+                  AppSpacing.touchMin,
+                ),
+                padding: EdgeInsets.symmetric(
+                  horizontal: isScaled ? AppSpacing.s8 : AppSpacing.s12,
+                  vertical: AppSpacing.s8,
+                ),
               ),
               onPressed: onCancel,
-              child: const Text(
+              child: Text(
                 'Hủy',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: AppColors.textSecondary),
+                style: AppTypography.labelMedium.copyWith(
+                  color: AppColors.textSecondary,
+                ),
               ),
             ),
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: AppSpacing.s4),
           Flexible(
             flex: 0,
             child: ElevatedButton.icon(
@@ -76,21 +86,25 @@ class HostVoiceRecordingBar extends StatelessWidget {
                 backgroundColor: AppColors.primary,
                 foregroundColor: Colors.white,
                 shape: const StadiumBorder(),
-                minimumSize: const Size(0, 36),
-                padding: EdgeInsets.symmetric(
-                  horizontal: isScaled ? 10 : 12,
-                  vertical: 6,
+                minimumSize: const Size(
+                  AppSpacing.touchMin,
+                  AppSpacing.touchMin,
                 ),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: EdgeInsets.symmetric(
+                  horizontal: isScaled ? AppSpacing.s12 : AppSpacing.s16,
+                  vertical: AppSpacing.s8,
+                ),
                 elevation: 0,
               ),
               onPressed: onSend,
               icon: const Icon(LucideIcons.send, size: 14),
-              label: const Text(
+              label: Text(
                 'Gửi',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12),
+                style: AppTypography.labelMedium.copyWith(
+                  color: Colors.white,
+                ),
               ),
             ),
           ),
@@ -139,218 +153,266 @@ class HostChatComposerBar extends StatelessWidget {
   /// Dựng thanh công cụ đính kèm, ô nhập tin nhắn và nút gửi/biểu tượng cảm xúc nhanh.
   @override
   Widget build(BuildContext context) {
-    // Giải thuật tính toán mật độ nút công cụ thanh chat theo độ rộng màn hình và hệ số phóng chữ (1.3x–2.0x):
-    // Thu gọn khoảng cách ngang và vùng bao icon phụ khi màn hình hẹp hoặc phóng chữ lớn để TextField luôn giữ độ rộng nhập liệu thoải mái.
+    // Giải thuật thích ứng thanh soạn thảo tin nhắn bảo toàn vùng chạm >= 44x44dp trên mọi khung nhìn (320dp..desktop):
+    // - Khi đủ bề rộng (>= 420dp và textScale < 1.3): xếp 1 hàng ngang gồm 4 nút công cụ (44x44dp), ô nhập liệu và nút gửi (44x44dp).
+    // - Khi màn hình hẹp (< 420dp) hoặc phóng chữ lớn (>= 1.3): tách thành bố cục 2 tầng (ô nhập + nút gửi ở trên, dải 4 nút công cụ 44x44dp ở dưới)
+    //   giúp giữ nguyên tất cả khóa Widget Key trong cây, không ép nhỏ vùng chạm dưới 44dp và không làm hẹp TextField.
     final textScale = MediaQuery.textScalerOf(context).scale(1.0);
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final compactToolbar = textScale >= 1.3 || constraints.maxWidth < 380;
-        final iconBtnWidth = compactToolbar ? 28.0 : 36.0;
-        final compactIconBtnStyle = compactToolbar
-            ? IconButton.styleFrom(
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                minimumSize: Size(iconBtnWidth, 36),
-                padding: EdgeInsets.zero,
-              )
-            : null;
-        final iconSize = compactToolbar ? 19.0 : 22.0;
-        final gap = compactToolbar ? 2.0 : 4.0;
-        final outerGap = compactToolbar ? 4.0 : 8.0;
-        final plusSize = compactToolbar ? 25.0 : 28.0;
+        final useTwoTierLayout = textScale >= 1.3 || constraints.maxWidth < 420;
+        const iconSize = 20.0;
+        final touchIconStyle = IconButton.styleFrom(
+          minimumSize: const Size(AppSpacing.touchMin, AppSpacing.touchMin),
+          padding: EdgeInsets.zero,
+        );
 
-        return Container(
-          padding: EdgeInsets.symmetric(
-            horizontal: compactToolbar ? 6 : 10,
-            vertical: 8,
-          ),
-          decoration: const BoxDecoration(
-            color: AppColors.surfaceBase,
-            border: Border(top: BorderSide(color: Color(0xFFF1F5F9))),
-          ),
-          child: Row(
-            children: [
-              InkWell(
-                key: const Key('chat_more_features_btn'),
-                onTap: onShowMoreOptions,
-                borderRadius: BorderRadius.circular(20),
-                child: Container(
-                  width: plusSize,
-                  height: plusSize,
-                  decoration: const BoxDecoration(
-                    color: AppColors.primary,
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(
-                    LucideIcons.plus,
-                    size: 16,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-              SizedBox(width: outerGap),
-              IconButton(
-                key: const Key('chat_camera_btn'),
-                style: compactIconBtnStyle,
-                icon: Icon(
-                  LucideIcons.camera,
-                  size: iconSize,
+        final plusBtn = InkWell(
+          key: const Key('chat_more_features_btn'),
+          onTap: onShowMoreOptions,
+          borderRadius: AppRadii.roundedPill,
+          child: SizedBox(
+            width: AppSpacing.touchMin,
+            height: AppSpacing.touchMin,
+            child: Center(
+              child: Container(
+                width: 28,
+                height: 28,
+                decoration: const BoxDecoration(
                   color: AppColors.primary,
+                  shape: BoxShape.circle,
                 ),
-                tooltip: 'Chụp ảnh',
-                padding: EdgeInsets.zero,
-                constraints: BoxConstraints(
-                  minWidth: iconBtnWidth,
-                  maxWidth: iconBtnWidth + 4,
-                  minHeight: 40,
+                child: const Icon(
+                  LucideIcons.plus,
+                  size: 16,
+                  color: Colors.white,
                 ),
-                onPressed: onOpenCamera,
               ),
-              SizedBox(width: gap),
-              IconButton(
-                key: const Key('chat_gallery_btn'),
-                style: compactIconBtnStyle,
-                icon: Icon(
-                  LucideIcons.image,
-                  size: iconSize,
-                  color: AppColors.primary,
-                ),
-                tooltip: 'Gửi hình ảnh',
-                padding: EdgeInsets.zero,
-                constraints: BoxConstraints(
-                  minWidth: iconBtnWidth,
-                  maxWidth: iconBtnWidth + 4,
-                  minHeight: 40,
-                ),
-                onPressed: onPickGalleryImage,
+            ),
+          ),
+        );
+
+        final cameraBtn = IconButton(
+          key: const Key('chat_camera_btn'),
+          style: touchIconStyle,
+          icon: const Icon(
+            LucideIcons.camera,
+            size: iconSize,
+            color: AppColors.primary,
+          ),
+          tooltip: 'Chụp ảnh',
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(
+            minWidth: AppSpacing.touchMin,
+            minHeight: AppSpacing.touchMin,
+          ),
+          onPressed: onOpenCamera,
+        );
+
+        final galleryBtn = IconButton(
+          key: const Key('chat_gallery_btn'),
+          style: touchIconStyle,
+          icon: const Icon(
+            LucideIcons.image,
+            size: iconSize,
+            color: AppColors.primary,
+          ),
+          tooltip: 'Gửi hình ảnh',
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(
+            minWidth: AppSpacing.touchMin,
+            minHeight: AppSpacing.touchMin,
+          ),
+          onPressed: onPickGalleryImage,
+        );
+
+        final micBtn = IconButton(
+          key: const Key('chat_mic_btn'),
+          style: touchIconStyle,
+          icon: Icon(
+            isRecordingVoice ? LucideIcons.square : LucideIcons.mic,
+            size: iconSize,
+            color: isRecordingVoice ? AppColors.error : AppColors.primary,
+          ),
+          tooltip: isRecordingVoice ? 'Dừng ghi âm' : 'Tin nhắn thoại',
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(
+            minWidth: AppSpacing.touchMin,
+            minHeight: AppSpacing.touchMin,
+          ),
+          onPressed: onToggleVoiceRecording,
+        );
+
+        final inputField = Expanded(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 96),
+            child: Container(
+              decoration: const BoxDecoration(
+                color: AppColors.surfaceMuted,
+                borderRadius: AppRadii.roundedInput,
               ),
-              SizedBox(width: gap),
-              IconButton(
-                key: const Key('chat_mic_btn'),
-                style: compactIconBtnStyle,
-                icon: Icon(
-                  isRecordingVoice ? LucideIcons.square : LucideIcons.mic,
-                  size: iconSize,
-                  color: isRecordingVoice ? AppColors.error : AppColors.primary,
-                ),
-                tooltip: isRecordingVoice ? 'Dừng ghi âm' : 'Tin nhắn thoại',
-                padding: EdgeInsets.zero,
-                constraints: BoxConstraints(
-                  minWidth: iconBtnWidth,
-                  maxWidth: iconBtnWidth + 4,
-                  minHeight: 40,
-                ),
-                onPressed: onToggleVoiceRecording,
-              ),
-              SizedBox(width: outerGap),
-              Expanded(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minWidth: 96),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF1F5F9),
-                      borderRadius: BorderRadius.circular(22),
+              child: TextField(
+                key: const Key('host_message_input'),
+                controller: controller,
+                focusNode: focusNode,
+                textInputAction: TextInputAction.send,
+                style: AppTypography.bodyMedium,
+                onSubmitted: (_) {
+                  if (!sendingMessage) {
+                    onSendMessage();
+                  }
+                },
+                decoration: InputDecoration(
+                  hintText: 'Nhắn tin',
+                  hintMaxLines: 1,
+                  hintStyle: AppTypography.bodyMuted.copyWith(
+                    color: const Color(0xFF94A3B8),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  filled: false,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.s16,
+                    vertical: AppSpacing.s12,
+                  ),
+                  isDense: true,
+                  suffixIconConstraints: const BoxConstraints(
+                    minWidth: AppSpacing.touchMin,
+                    minHeight: AppSpacing.touchMin,
+                  ),
+                  suffixIcon: IconButton(
+                    key: const Key('chat_input_smile_btn'),
+                    style: touchIconStyle,
+                    icon: const Icon(
+                      LucideIcons.smile,
+                      size: iconSize,
+                      color: AppColors.primary,
                     ),
-                    child: TextField(
-                      key: const Key('host_message_input'),
-                      controller: controller,
-                      focusNode: focusNode,
-                      textInputAction: TextInputAction.send,
-                      onSubmitted: (_) {
-                        if (!sendingMessage) {
-                          onSendMessage();
-                        }
-                      },
-                      decoration: InputDecoration(
-                        hintText: 'Nhắn tin',
-                        hintMaxLines: 1,
-                        hintStyle: const TextStyle(
-                          color: Color(0xFF94A3B8),
-                          fontSize: 14.5,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        border: InputBorder.none,
-                        contentPadding: EdgeInsets.symmetric(
-                          horizontal: compactToolbar ? 12 : 16,
-                          vertical: 10,
-                        ),
-                        isDense: true,
-                        suffixIconConstraints: const BoxConstraints(
-                          minWidth: 32,
-                          maxWidth: 36,
-                          minHeight: 34,
-                        ),
-                        suffixIcon: IconButton(
-                          key: const Key('chat_input_smile_btn'),
-                          style: compactIconBtnStyle,
-                          icon: const Icon(
-                            LucideIcons.smile,
-                            size: 19,
-                            color: AppColors.primary,
-                          ),
-                          tooltip: 'Biểu tượng cảm xúc',
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 32,
-                            minHeight: 34,
-                          ),
-                          onPressed: onShowEmojiSelector,
-                        ),
-                      ),
+                    tooltip: 'Biểu tượng cảm xúc',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: AppSpacing.touchMin,
+                      minHeight: AppSpacing.touchMin,
                     ),
+                    onPressed: onShowEmojiSelector,
                   ),
                 ),
               ),
-              SizedBox(width: outerGap),
-              if (controller.text.trim().isEmpty)
-                InkWell(
-                  key: const Key('chat_quick_emoji_btn'),
-                  onTap: onSendQuickEmoji,
-                  onLongPress: onChooseQuickEmoji,
-                  borderRadius: BorderRadius.circular(20),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 3,
-                      vertical: 2,
-                    ),
+            ),
+          ),
+        );
+
+        // Giải thuật lắng nghe ô nhập tin nhắn cục bộ (`ValueListenableBuilder<TextEditingValue>`):
+        // Chỉ rebuild đúng nút Gửi/Cảm xúc nhanh 48x48dp khi nội dung ô nhập rỗng <-> có chữ,
+        // loại bỏ hoàn toàn lệnh `setState(() {})` trên toàn bộ HostPortalScreen 24.000 dòng sau mỗi phím gõ.
+        final trailingAction = ValueListenableBuilder<TextEditingValue>(
+          valueListenable: controller,
+          builder: (context, value, _) {
+            if (value.text.trim().isEmpty) {
+              return InkWell(
+                key: const Key('chat_quick_emoji_btn'),
+                onTap: onSendQuickEmoji,
+                onLongPress: onChooseQuickEmoji,
+                borderRadius: AppRadii.roundedPill,
+                child: SizedBox(
+                  width: AppSpacing.touchMin,
+                  height: AppSpacing.touchMin,
+                  child: Center(
                     child: (quickEmoji != null && quickEmoji!.isNotEmpty)
                         ? SizedBox(
-                            width: compactToolbar ? 26 : 30,
-                            height: compactToolbar ? 26 : 30,
+                            width: 28,
+                            height: 28,
                             child: FittedBox(
                               fit: BoxFit.scaleDown,
                               child: Text(
                                 quickEmoji!,
-                                style: const TextStyle(fontSize: 24),
+                                style: const TextStyle(
+                                  fontSize: 24,
+                                  height: 1.2,
+                                ),
                               ),
                             ),
                           )
                         : Icon(
                             quickIcon,
-                            size: compactToolbar ? 20 : 22,
+                            size: 20,
                             color: AppColors.primary,
                           ),
                   ),
-                )
-              else
-                IconButton(
-                  key: const Key('host_message_send_btn'),
-                  style: compactIconBtnStyle,
-                  padding: EdgeInsets.zero,
-                  constraints: BoxConstraints(
-                    minWidth: compactToolbar ? 34 : 40,
-                    minHeight: 40,
-                  ),
-                  icon: const Icon(
-                    LucideIcons.send,
-                    size: 20,
-                    color: AppColors.primary,
-                  ),
-                  tooltip: 'Gửi tin nhắn',
-                  onPressed: sendingMessage ? null : onSendMessage,
                 ),
-            ],
+              );
+            }
+            return IconButton(
+              key: const Key('host_message_send_btn'),
+              style: touchIconStyle,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(
+                minWidth: AppSpacing.touchMin,
+                minHeight: AppSpacing.touchMin,
+              ),
+              icon: const Icon(
+                LucideIcons.send,
+                size: iconSize,
+                color: AppColors.primary,
+              ),
+              tooltip: 'Gửi tin nhắn',
+              onPressed: sendingMessage ? null : onSendMessage,
+            );
+          },
+        );
+
+        return Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.s12,
+            vertical: AppSpacing.s8,
           ),
+          decoration: const BoxDecoration(
+            color: AppColors.surfaceBase,
+            border: Border(top: BorderSide(color: AppColors.surfaceMuted)),
+          ),
+          child: useTwoTierLayout
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        inputField,
+                        const SizedBox(width: AppSpacing.s8),
+                        trailingAction,
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.s4),
+                    Row(
+                      children: [
+                        plusBtn,
+                        const SizedBox(width: AppSpacing.s4),
+                        cameraBtn,
+                        const SizedBox(width: AppSpacing.s4),
+                        galleryBtn,
+                        const SizedBox(width: AppSpacing.s4),
+                        micBtn,
+                      ],
+                    ),
+                  ],
+                )
+              : Row(
+                  children: [
+                    plusBtn,
+                    const SizedBox(width: AppSpacing.s4),
+                    cameraBtn,
+                    const SizedBox(width: AppSpacing.s4),
+                    galleryBtn,
+                    const SizedBox(width: AppSpacing.s4),
+                    micBtn,
+                    const SizedBox(width: AppSpacing.s8),
+                    inputField,
+                    const SizedBox(width: AppSpacing.s8),
+                    trailingAction,
+                  ],
+                ),
         );
       },
     );

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hotel_booking_flutter/app/di/providers.dart';
+import 'package:hotel_booking_flutter/core/haptics/app_haptics.dart';
 import 'package:hotel_booking_flutter/l10n/l10n.dart';
 // CONFLICT-RESOLVED: Điều phối toàn bộ dữ liệu quản trị qua `AdminPortalViewModel` thay vì gọi trực tiếp Repository trên Screen (FLUTTER_RULES.md Mục 2).
 import 'package:hotel_booking_flutter/features/admin/presentation/view_models/admin_portal_view_model.dart';
@@ -22,6 +23,8 @@ import 'package:hotel_booking_flutter/shared/widgets/app_header.dart';
 import 'package:hotel_booking_flutter/shared/widgets/app_image.dart';
 import 'package:hotel_booking_flutter/shared/widgets/app_semantic_icons.dart';
 import 'package:hotel_booking_flutter/app/theme/app_colors.dart';
+import 'package:hotel_booking_flutter/app/theme/app_radii.dart';
+import 'package:hotel_booking_flutter/app/theme/app_spacing.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 /// Mô hình cấu hình một mục điều hướng thanh bên của Cổng Quản trị viên (Admin Studio).
@@ -518,6 +521,7 @@ class _AdminPortalScreenState extends ConsumerState<AdminPortalScreen> {
 
   void _selectTab(BuildContext context, String tabId, String route) {
     if (_currentTab != tabId) {
+      AppHaptics.selection();
       setState(() {
         _currentTab = tabId;
       });
@@ -1173,8 +1177,7 @@ class _AdminPortalScreenState extends ConsumerState<AdminPortalScreen> {
           orElse: () => 0,
         );
     final email = user?.email.trim() ?? '';
-    final displayEmail =
-        email.isNotEmpty ? email : 'admin@vungtaustay.com';
+    final displayEmail = email.isNotEmpty ? email : 'admin@vungtaustay.com';
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1185,406 +1188,415 @@ class _AdminPortalScreenState extends ConsumerState<AdminPortalScreen> {
             width: math.max(constraints.maxWidth, 1260),
             child: Row(
               children: [
-        InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: () => _selectTab(context, 'tong-quan', '/admin'),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: AdminStudioTokens.bentoSolidDark,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: const Center(
-                  child: AppBrandIcon.minhThanhLogo(
-                    size: 18,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              const Text(
-                'The Palm Villa',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -0.4,
-                  color: AdminStudioTokens.bentoSolidDark,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: AdminStudioTokens.bentoDivider,
-                    width: 1.2,
-                  ),
-                ),
-                child: const Text(
-                  'Admin',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: AdminStudioTokens.bentoNavInk,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(width: 14),
-        Expanded(
-          child: Center(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Container(
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: AdminStudioTokens.bentoCardBorder,
-                    width: 1,
-                  ),
-                  boxShadow: AdminStudioTokens.bentoCardShadow,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: _bentoDesktopTabs.map((tab) {
-                    final (id, label, route) = tab;
-                    final selected = _currentTab == id;
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 1),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(999),
-                        onTap: () => _selectTab(context, id, route),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 160),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 7,
-                          ),
-                          decoration: BoxDecoration(
-                            color: selected
-                                ? AdminStudioTokens.bentoSolidDark
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            label,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: selected
-                                  ? Colors.white
-                                  : AdminStudioTokens.bentoNavInk,
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                ),
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(width: 12),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Tooltip(
-              message: 'Tin nhắn hỗ trợ',
-              child: InkWell(
-                borderRadius: BorderRadius.circular(999),
-                onTap: () =>
-                    _selectTab(context, 'tin-nhan', '/admin/tin-nhan'),
-                child: Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: _currentTab == 'tin-nhan'
-                        ? AdminStudioTokens.bentoSolidDark
-                        : Colors.white,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: AdminStudioTokens.bentoCardBorder,
-                      width: 1,
-                    ),
-                    boxShadow: AdminStudioTokens.bentoCardShadow,
-                  ),
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    alignment: Alignment.center,
+                InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () => _selectTab(context, 'tong-quan', '/admin'),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(
-                        LucideIcons.messageSquare,
-                        size: 17,
-                        color: _currentTab == 'tin-nhan'
-                            ? Colors.white
-                            : AdminStudioTokens.bentoSolidDark,
-                      ),
-                      if (unreadMessages > 0)
-                        Positioned(
-                          top: 6,
-                          right: 6,
-                          child: Container(
-                            width: 8,
-                            height: 8,
-                            decoration: BoxDecoration(
-                              color: AdminStudioTokens.bentoRoseCta,
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: Colors.white,
-                                width: 1.5,
-                              ),
-                            ),
+                      Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: AdminStudioTokens.bentoSolidDark,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Center(
+                          child: AppBrandIcon.minhThanhLogo(
+                            size: 18,
+                            color: Colors.white,
                           ),
                         ),
+                      ),
+                      const SizedBox(width: 10),
+                      const Text(
+                        'The Palm Villa',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.4,
+                          color: AdminStudioTokens.bentoSolidDark,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: AdminStudioTokens.bentoDivider,
+                            width: 1.2,
+                          ),
+                        ),
+                        child: const Text(
+                          'Admin',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: AdminStudioTokens.bentoNavInk,
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                 ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            const NotificationBell(),
-            const SizedBox(width: 8),
-            // Phương án A: Bấm vào Profile Pill mở PopupMenuButton thả xuống
-            PopupMenuButton<String>(
-              tooltip: 'Tài khoản Admin',
-              offset: const Offset(0, 48),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
-                side: const BorderSide(
-                  color: AdminStudioTokens.bentoCardBorder,
-                ),
-              ),
-              color: Colors.white,
-              elevation: 10,
-              onSelected: (value) {
-                switch (value) {
-                  case 'logs':
-                    _selectTab(context, 'nhat-ky', '/admin/nhat-ky');
-                    break;
-                  case 'roles':
-                    _selectTab(context, 'phan-quyen', '/admin/phan-quyen');
-                    break;
-                  case 'home':
-                    _navigateExternalRoute(context, '/');
-                    break;
-                  case 'logout':
-                    _handleAdminLogout(inDrawer: false);
-                    break;
-                }
-              },
-              itemBuilder: (ctx) => [
-                PopupMenuItem<String>(
-                  enabled: false,
-                  child: Row(
-                    children: [
-                      AdminStudioAvatar(
-                        name: adminDisplayName,
-                        imageUrl: user?.avatarUrl,
-                        size: 34,
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Center(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: AdminStudioTokens.bentoCardBorder,
+                            width: 1,
+                          ),
+                          boxShadow: AdminStudioTokens.bentoCardShadow,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: _bentoDesktopTabs.map((tab) {
+                            final (id, label, route) = tab;
+                            final selected = _currentTab == id;
+                            return Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 1),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(999),
+                                onTap: () => _selectTab(context, id, route),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 160),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 7,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: selected
+                                        ? AdminStudioTokens.bentoSolidDark
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    label,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: selected
+                                          ? Colors.white
+                                          : AdminStudioTokens.bentoNavInk,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Tooltip(
+                      message: 'Tin nhắn hỗ trợ',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: () =>
+                            _selectTab(context, 'tin-nhan', '/admin/tin-nhan'),
+                        child: Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: _currentTab == 'tin-nhan'
+                                ? AdminStudioTokens.bentoSolidDark
+                                : Colors.white,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: AdminStudioTokens.bentoCardBorder,
+                              width: 1,
+                            ),
+                            boxShadow: AdminStudioTokens.bentoCardShadow,
+                          ),
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            alignment: Alignment.center,
+                            children: [
+                              Icon(
+                                LucideIcons.messageSquare,
+                                size: 17,
+                                color: _currentTab == 'tin-nhan'
+                                    ? Colors.white
+                                    : AdminStudioTokens.bentoSolidDark,
+                              ),
+                              if (unreadMessages > 0)
+                                Positioned(
+                                  top: 6,
+                                  right: 6,
+                                  child: Container(
+                                    width: 8,
+                                    height: 8,
+                                    decoration: BoxDecoration(
+                                      color: AdminStudioTokens.bentoRoseCta,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: Colors.white,
+                                        width: 1.5,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    const NotificationBell(),
+                    const SizedBox(width: 8),
+                    // Phương án A: Bấm vào Profile Pill mở PopupMenuButton thả xuống
+                    PopupMenuButton<String>(
+                      tooltip: 'Tài khoản Admin',
+                      offset: const Offset(0, 48),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(20),
+                        side: const BorderSide(
+                          color: AdminStudioTokens.bentoCardBorder,
+                        ),
+                      ),
+                      color: Colors.white,
+                      elevation: 10,
+                      onSelected: (value) {
+                        switch (value) {
+                          case 'logs':
+                            _selectTab(context, 'nhat-ky', '/admin/nhat-ky');
+                            break;
+                          case 'roles':
+                            _selectTab(
+                                context, 'phan-quyen', '/admin/phan-quyen');
+                            break;
+                          case 'home':
+                            _navigateExternalRoute(context, '/');
+                            break;
+                          case 'logout':
+                            _handleAdminLogout(inDrawer: false);
+                            break;
+                        }
+                      },
+                      itemBuilder: (ctx) => [
+                        PopupMenuItem<String>(
+                          enabled: false,
+                          child: Row(
+                            children: [
+                              AdminStudioAvatar(
+                                name: adminDisplayName,
+                                imageUrl: user?.avatarUrl,
+                                size: 34,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      adminDisplayName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: AdminStudioTokens.bentoSolidDark,
+                                      ),
+                                    ),
+                                    Text(
+                                      displayEmail,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: Color(0xFF6B7684),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              const AdminSolidBadge(
+                                label: 'Admin',
+                                backgroundColor:
+                                    AdminStudioTokens.bentoSolidDark,
+                                minWidth: 0,
+                                padding: EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 3),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const PopupMenuDivider(),
+                        const PopupMenuItem<String>(
+                          value: 'logs',
+                          child: Row(
+                            children: [
+                              Icon(LucideIcons.fileText,
+                                  size: 16,
+                                  color: AdminStudioTokens.bentoSolidDark),
+                              SizedBox(width: 10),
+                              Text(
+                                'Nhật ký hệ thống',
+                                style: TextStyle(
+                                    fontSize: 13, fontWeight: FontWeight.w600),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const PopupMenuItem<String>(
+                          value: 'roles',
+                          child: Row(
+                            children: [
+                              Icon(LucideIcons.shieldCheck,
+                                  size: 16,
+                                  color: AdminStudioTokens.bentoSolidDark),
+                              SizedBox(width: 10),
+                              Text(
+                                'Phân quyền hệ thống',
+                                style: TextStyle(
+                                    fontSize: 13, fontWeight: FontWeight.w600),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const PopupMenuDivider(),
+                        const PopupMenuItem<String>(
+                          value: 'home',
+                          child: Row(
+                            children: [
+                              Icon(AppSemanticIcons.home,
+                                  size: 16,
+                                  color: AdminStudioTokens.bentoSolidDark),
+                              SizedBox(width: 10),
+                              Text(
+                                'Về trang khách',
+                                style: TextStyle(
+                                    fontSize: 13, fontWeight: FontWeight.w600),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const PopupMenuItem<String>(
+                          value: 'logout',
+                          child: Row(
+                            children: [
+                              Icon(AppSemanticIcons.logout,
+                                  size: 16,
+                                  color: AdminStudioTokens.bentoRoseCta),
+                              SizedBox(width: 10),
+                              Text(
+                                'Đăng xuất',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: AdminStudioTokens.bentoRoseCta,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      child: Container(
+                        padding: const EdgeInsets.fromLTRB(5, 4, 8, 4),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: AdminStudioTokens.bentoCardBorder,
+                            width: 1,
+                          ),
+                          boxShadow: AdminStudioTokens.bentoCardShadow,
+                        ),
+                        child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(
-                              adminDisplayName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: AdminStudioTokens.bentoSolidDark,
-                              ),
+                            AdminStudioAvatar(
+                              name: adminDisplayName,
+                              imageUrl: user?.avatarUrl,
+                              size: 32,
                             ),
-                            Text(
-                              displayEmail,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 11,
+                            const SizedBox(width: 8),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  adminDisplayName,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: AdminStudioTokens.bentoSolidDark,
+                                    height: 1.2,
+                                  ),
+                                ),
+                                Text(
+                                  displayEmail,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: Color(0xFF6B7684),
+                                    height: 1.25,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(width: 4),
+                            const Icon(
+                              LucideIcons.chevronDown,
+                              size: 14,
+                              color: Color(0xFF6B7684),
+                            ),
+                            const SizedBox(width: 2),
+                            IconButton(
+                              key: const Key('admin_portal_home_btn'),
+                              icon: const Icon(
+                                AppSemanticIcons.home,
+                                size: 15,
                                 color: Color(0xFF6B7684),
                               ),
+                              tooltip: 'Về trang khách',
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 26,
+                                minHeight: 26,
+                              ),
+                              onPressed: () =>
+                                  _navigateExternalRoute(context, '/'),
+                            ),
+                            IconButton(
+                              key: const Key('admin_portal_logout_btn'),
+                              icon: const Icon(
+                                AppSemanticIcons.logout,
+                                size: 15,
+                                color: Color(0xFF6B7684),
+                              ),
+                              tooltip: 'Đăng xuất',
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 26,
+                                minHeight: 26,
+                              ),
+                              onPressed: () =>
+                                  _handleAdminLogout(inDrawer: false),
                             ),
                           ],
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      const AdminSolidBadge(
-                        label: 'Admin',
-                        backgroundColor: AdminStudioTokens.bentoSolidDark,
-                        minWidth: 0,
-                        padding:
-                            EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      ),
-                    ],
-                  ),
-                ),
-                const PopupMenuDivider(),
-                const PopupMenuItem<String>(
-                  value: 'logs',
-                  child: Row(
-                    children: [
-                      Icon(LucideIcons.fileText,
-                          size: 16, color: AdminStudioTokens.bentoSolidDark),
-                      SizedBox(width: 10),
-                      Text(
-                        'Nhật ký hệ thống',
-                        style: TextStyle(
-                            fontSize: 13, fontWeight: FontWeight.w600),
-                      ),
-                    ],
-                  ),
-                ),
-                const PopupMenuItem<String>(
-                  value: 'roles',
-                  child: Row(
-                    children: [
-                      Icon(LucideIcons.shieldCheck,
-                          size: 16, color: AdminStudioTokens.bentoSolidDark),
-                      SizedBox(width: 10),
-                      Text(
-                        'Phân quyền hệ thống',
-                        style: TextStyle(
-                            fontSize: 13, fontWeight: FontWeight.w600),
-                      ),
-                    ],
-                  ),
-                ),
-                const PopupMenuDivider(),
-                const PopupMenuItem<String>(
-                  value: 'home',
-                  child: Row(
-                    children: [
-                      Icon(AppSemanticIcons.home,
-                          size: 16, color: AdminStudioTokens.bentoSolidDark),
-                      SizedBox(width: 10),
-                      Text(
-                        'Về trang khách',
-                        style: TextStyle(
-                            fontSize: 13, fontWeight: FontWeight.w600),
-                      ),
-                    ],
-                  ),
-                ),
-                const PopupMenuItem<String>(
-                  value: 'logout',
-                  child: Row(
-                    children: [
-                      Icon(AppSemanticIcons.logout,
-                          size: 16, color: AdminStudioTokens.bentoRoseCta),
-                      SizedBox(width: 10),
-                      Text(
-                        'Đăng xuất',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: AdminStudioTokens.bentoRoseCta,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(5, 4, 8, 4),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: AdminStudioTokens.bentoCardBorder,
-                    width: 1,
-                  ),
-                  boxShadow: AdminStudioTokens.bentoCardShadow,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    AdminStudioAvatar(
-                      name: adminDisplayName,
-                      imageUrl: user?.avatarUrl,
-                      size: 32,
-                    ),
-                    const SizedBox(width: 8),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          adminDisplayName,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: AdminStudioTokens.bentoSolidDark,
-                            height: 1.2,
-                          ),
-                        ),
-                        Text(
-                          displayEmail,
-                          style: const TextStyle(
-                            fontSize: 10,
-                            color: Color(0xFF6B7684),
-                            height: 1.2,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(width: 4),
-                    const Icon(
-                      LucideIcons.chevronDown,
-                      size: 14,
-                      color: Color(0xFF6B7684),
-                    ),
-                    const SizedBox(width: 2),
-                    IconButton(
-                      key: const Key('admin_portal_home_btn'),
-                      icon: const Icon(
-                        AppSemanticIcons.home,
-                        size: 15,
-                        color: Color(0xFF6B7684),
-                      ),
-                      tooltip: 'Về trang khách',
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(
-                        minWidth: 26,
-                        minHeight: 26,
-                      ),
-                      onPressed: () => _navigateExternalRoute(context, '/'),
-                    ),
-                    IconButton(
-                      key: const Key('admin_portal_logout_btn'),
-                      icon: const Icon(
-                        AppSemanticIcons.logout,
-                        size: 15,
-                        color: Color(0xFF6B7684),
-                      ),
-                      tooltip: 'Đăng xuất',
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(
-                        minWidth: 26,
-                        minHeight: 26,
-                      ),
-                      onPressed: () => _handleAdminLogout(inDrawer: false),
                     ),
                   ],
                 ),
-              ),
-            ),
-          ],
-        ),
               ],
             ),
           ),
@@ -1992,365 +2004,250 @@ class _AdminOverviewTabState extends ConsumerState<_AdminOverviewTab> {
                 )
               else ...[
                 AdminStudioGroupCard(
-                title: 'Hoạt động hệ thống',
-                trailing: AdminStudioCircleButton(
-                  icon: LucideIcons.ellipsis,
-                  tooltip: 'Làm mới số liệu hoạt động',
-                  visualSize: 34,
-                  iconSize: 15,
-                  onTap: _loading ? null : _load,
+                  title: 'Hoạt động hệ thống',
+                  trailing: AdminStudioCircleButton(
+                    icon: LucideIcons.ellipsis,
+                    tooltip: 'Làm mới số liệu hoạt động',
+                    visualSize: 34,
+                    iconSize: 15,
+                    onTap: _loading ? null : _load,
+                  ),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final textScale =
+                          MediaQuery.textScalerOf(context).scale(1);
+                      final cols = constraints.maxWidth >= 860
+                          ? 3
+                          : (constraints.maxWidth >= 310 && textScale <= 1.28)
+                              ? 2
+                              : 1;
+                      const gap = 10.0;
+                      final itemWidth =
+                          (constraints.maxWidth - (cols - 1) * gap) / cols;
+                      return Wrap(
+                        spacing: gap,
+                        runSpacing: gap,
+                        children: cards.asMap().entries.map((entry) {
+                          final idx = entry.key;
+                          final card = entry.value;
+                          return SizedBox(
+                            width: itemWidth,
+                            child: FadeSlideIn(
+                              delay: Duration(milliseconds: idx * 25),
+                              child: AdminStudioKpiCard(
+                                label: card.label,
+                                value: card.value,
+                                subtitle: card.subtitle,
+                                icon: card.icon,
+                                onTap: card.route != null &&
+                                        GoRouter.maybeOf(context) != null
+                                    ? () => context.go(card.route!)
+                                    : null,
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      );
+                    },
+                  ),
                 ),
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final textScale = MediaQuery.textScalerOf(context).scale(1);
-                    final cols = constraints.maxWidth >= 860
-                        ? 3
-                        : (constraints.maxWidth >= 310 && textScale <= 1.28)
-                            ? 2
-                            : 1;
-                    const gap = 10.0;
-                    final itemWidth =
-                        (constraints.maxWidth - (cols - 1) * gap) / cols;
-                    return Wrap(
-                      spacing: gap,
-                      runSpacing: gap,
-                      children: cards.asMap().entries.map((entry) {
-                        final idx = entry.key;
-                        final card = entry.value;
-                        return SizedBox(
-                          width: itemWidth,
-                          child: FadeSlideIn(
-                            delay: Duration(milliseconds: idx * 25),
-                            child: AdminStudioKpiCard(
-                              label: card.label,
-                              value: card.value,
-                              subtitle: card.subtitle,
-                              icon: card.icon,
-                              onTap: card.route != null &&
-                                      GoRouter.maybeOf(context) != null
-                                  ? () => context.go(card.route!)
-                                  : null,
+                const SizedBox(height: 16),
+                AdminStudioGroupCard(
+                  title: 'Biểu đồ doanh thu',
+                  trailing: Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (!_loading && series.length > 14)
+                        OutlinedButton(
+                          key:
+                              const Key('admin_revenue_toggle_full_series_btn'),
+                          style: _kCompactPillOutlinedStyle,
+                          onPressed: () => setState(
+                            () => _showFullRevenueSeries =
+                                !_showFullRevenueSeries,
+                          ),
+                          child: Text(
+                            _showFullRevenueSeries
+                                ? 'Thu gọn 14 kỳ'
+                                : 'Xem đủ ${series.length} kỳ',
+                          ),
+                        ),
+                      if (!_loading && stats != null)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 7,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(
+                              AdminStudioTokens.pillRadius,
+                            ),
+                            boxShadow: AdminStudioTokens.cardShadow,
+                          ),
+                          child: Text(
+                            'Chủ nhà nhận: ${MoneyFormatter.formatVnd(stats.hostRevenue.round(), fallback: '0 ₫')}',
+                            style: AdminStudioTokens.metaCaption.copyWith(
+                              fontWeight: FontWeight.w500,
+                              color: AdminStudioTokens.inkPrimary,
                             ),
                           ),
-                        );
-                      }).toList(),
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 16),
-              AdminStudioGroupCard(
-                title: 'Biểu đồ doanh thu',
-                trailing: Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    if (!_loading && series.length > 14)
-                      OutlinedButton(
-                        key: const Key('admin_revenue_toggle_full_series_btn'),
-                        style: _kCompactPillOutlinedStyle,
-                        onPressed: () => setState(
-                          () =>
-                              _showFullRevenueSeries = !_showFullRevenueSeries,
                         ),
-                        child: Text(
-                          _showFullRevenueSeries
-                              ? 'Thu gọn 14 kỳ'
-                              : 'Xem đủ ${series.length} kỳ',
-                        ),
-                      ),
-                    if (!_loading && stats != null)
                       Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 7,
+                        width: 34,
+                        height: 34,
+                        decoration: const BoxDecoration(
+                          color: AdminStudioTokens.obsidian,
+                          shape: BoxShape.circle,
                         ),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(
-                            AdminStudioTokens.pillRadius,
-                          ),
-                          boxShadow: AdminStudioTokens.cardShadow,
-                        ),
-                        child: Text(
-                          'Chủ nhà nhận: ${MoneyFormatter.formatVnd(stats.hostRevenue.round(), fallback: '0 ₫')}',
-                          style: AdminStudioTokens.metaCaption.copyWith(
-                            fontWeight: FontWeight.w500,
-                            color: AdminStudioTokens.inkPrimary,
+                        child: const Center(
+                          child: Icon(
+                            AppSemanticIcons.revenue,
+                            size: 15,
+                            color: Colors.white,
                           ),
                         ),
                       ),
-                    Container(
-                      width: 34,
-                      height: 34,
-                      decoration: const BoxDecoration(
-                        color: AdminStudioTokens.obsidian,
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Center(
-                        child: Icon(
-                          AppSemanticIcons.revenue,
-                          size: 15,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                child: _loading
-                    ? const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 32),
-                        child: Center(
-                          child: SizedBox(
-                            width: 24,
-                            height: 24,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: AdminStudioTokens.obsidian,
+                    ],
+                  ),
+                  child: _loading
+                      ? const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 32),
+                          child: Center(
+                            child: SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: AdminStudioTokens.obsidian,
+                              ),
                             ),
                           ),
-                        ),
-                      )
-                    : _error != null
-                        ? const AdminStudioInnerCard(
-                            padding: EdgeInsets.symmetric(
-                              vertical: 22,
-                              horizontal: 16,
-                            ),
-                            child: Text(
-                              'Không thể hiển thị biểu đồ doanh thu do lỗi tải số liệu.',
-                              textAlign: TextAlign.center,
-                              style: AdminStudioTokens.cardSubtitle,
-                            ),
-                          )
-                        : Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              if (stats != null && stats.pendingStayRevenue > 0)
-                                AdminStudioInnerCard(
-                                  margin: const EdgeInsets.only(bottom: 10),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 11,
-                                  ),
-                                  child: Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      const Padding(
-                                        padding: EdgeInsets.only(top: 2),
-                                        child: Icon(
-                                          LucideIcons.clock,
-                                          size: 15,
-                                          color: AdminStudioTokens.iconInk,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 9),
-                                      Expanded(
-                                        child: Text(
-                                          'Tiền chờ lưu trú (tạm giữ): ${MoneyFormatter.formatVnd(stats.pendingStayRevenue.round(), fallback: '0 ₫')} · ${stats.pendingStayBookingCount} đơn chưa check-out (Chủ nhà dự kiến: ${MoneyFormatter.formatVnd(stats.pendingStayHostRevenue.round(), fallback: '0 ₫')})',
-                                          style: AdminStudioTokens.metaCaption
-                                              .copyWith(
-                                            color: AdminStudioTokens.inkPrimary,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              if (series.isEmpty)
-                                const AdminStudioInnerCard(
-                                  padding: EdgeInsets.symmetric(
-                                    vertical: 26,
-                                    horizontal: 16,
-                                  ),
-                                  child: Text(
-                                    'Chưa có dữ liệu chuỗi doanh thu trong khoảng thời gian đã chọn.',
-                                    textAlign: TextAlign.center,
-                                    style: AdminStudioTokens.cardSubtitle,
-                                  ),
-                                )
-                              else
-                                LayoutBuilder(
-                                  builder: (context, chartConstraints) {
-                                    final textScale =
-                                        MediaQuery.textScalerOf(context)
-                                            .scale(1);
-                                    final compactChart =
-                                        chartConstraints.maxWidth < 460 ||
-                                            textScale > 1.25;
-                                    return Column(
+                        )
+                      : _error != null
+                          ? const AdminStudioInnerCard(
+                              padding: EdgeInsets.symmetric(
+                                vertical: 22,
+                                horizontal: 16,
+                              ),
+                              child: Text(
+                                'Không thể hiển thị biểu đồ doanh thu do lỗi tải số liệu.',
+                                textAlign: TextAlign.center,
+                                style: AdminStudioTokens.cardSubtitle,
+                              ),
+                            )
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (stats != null &&
+                                    stats.pendingStayRevenue > 0)
+                                  AdminStudioInnerCard(
+                                    margin: const EdgeInsets.only(bottom: 10),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 11,
+                                    ),
+                                    child: Row(
                                       crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
+                                          CrossAxisAlignment.start,
                                       children: [
-                                        if (_showFullRevenueSeries &&
-                                            visibleSeries.length > 14)
-                                          Padding(
-                                            padding: const EdgeInsets.only(
-                                              bottom: 12,
-                                            ),
-                                            child: SingleChildScrollView(
-                                              key: const Key(
-                                                'admin_revenue_horizontal_scroll',
-                                              ),
-                                              scrollDirection: Axis.horizontal,
-                                              child: Row(
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.end,
-                                                children: visibleSeries.map((
-                                                  pt,
-                                                ) {
-                                                  final barRatio =
-                                                      maxRevenue > 0
-                                                          ? (pt.grossRevenue /
-                                                                  maxRevenue)
-                                                              .clamp(0.08, 1.0)
-                                                          : 0.08;
-                                                  final shortLabel =
-                                                      pt.period.length >= 5
-                                                          ? pt.period.substring(
-                                                              pt.period.length -
-                                                                  5,
-                                                            )
-                                                          : pt.period;
-                                                  return Padding(
-                                                    padding:
-                                                        const EdgeInsets.only(
-                                                      right: 8,
-                                                    ),
-                                                    child: SizedBox(
-                                                      width: 44,
-                                                      child: Column(
-                                                        mainAxisSize:
-                                                            MainAxisSize.min,
-                                                        children: [
-                                                          Container(
-                                                            height:
-                                                                96 * barRatio,
-                                                            width: 22,
-                                                            decoration:
-                                                                BoxDecoration(
-                                                              color:
-                                                                  AdminStudioTokens
-                                                                      .obsidian,
-                                                              borderRadius:
-                                                                  BorderRadius
-                                                                      .circular(
-                                                                6,
-                                                              ),
-                                                            ),
-                                                          ),
-                                                          const SizedBox(
-                                                            height: 4,
-                                                          ),
-                                                          Text(
-                                                            shortLabel,
-                                                            maxLines: 1,
-                                                            overflow:
-                                                                TextOverflow
-                                                                    .ellipsis,
-                                                            style:
-                                                                AdminStudioTokens
-                                                                    .metaCaption
-                                                                    .copyWith(
-                                                              fontSize: 10,
-                                                            ),
-                                                          ),
-                                                        ],
-                                                      ),
-                                                    ),
-                                                  );
-                                                }).toList(),
-                                              ),
+                                        const Padding(
+                                          padding: EdgeInsets.only(top: 2),
+                                          child: Icon(
+                                            LucideIcons.clock,
+                                            size: 15,
+                                            color: AdminStudioTokens.iconInk,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 9),
+                                        Expanded(
+                                          child: Text(
+                                            'Tiền chờ lưu trú (tạm giữ): ${MoneyFormatter.formatVnd(stats.pendingStayRevenue.round(), fallback: '0 ₫')} · ${stats.pendingStayBookingCount} đơn chưa check-out (Chủ nhà dự kiến: ${MoneyFormatter.formatVnd(stats.pendingStayHostRevenue.round(), fallback: '0 ₫')})',
+                                            style: AdminStudioTokens.metaCaption
+                                                .copyWith(
+                                              color:
+                                                  AdminStudioTokens.inkPrimary,
                                             ),
                                           ),
-                                        ...visibleSeries.map((point) {
-                                          final ratio = maxRevenue > 0
-                                              ? (point.grossRevenue /
-                                                      maxRevenue)
-                                                  .clamp(0.05, 1.0)
-                                              : 0.05;
-                                          final amountLabel =
-                                              '${MoneyFormatter.formatVnd(point.grossRevenue.round(), fallback: '0 ₫')} (${point.bookingCount} đơn)';
-                                          return AdminStudioInnerCard(
-                                            margin: const EdgeInsets.only(
-                                                bottom: 8),
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 14,
-                                              vertical: 12,
-                                            ),
-                                            child: compactChart
-                                                ? Column(
-                                                    crossAxisAlignment:
-                                                        CrossAxisAlignment
-                                                            .start,
-                                                    children: [
-                                                      Wrap(
-                                                        spacing: 8,
-                                                        runSpacing: 4,
-                                                        alignment: WrapAlignment
-                                                            .spaceBetween,
-                                                        crossAxisAlignment:
-                                                            WrapCrossAlignment
-                                                                .center,
-                                                        children: [
-                                                          Row(
-                                                            mainAxisSize:
-                                                                MainAxisSize
-                                                                    .min,
-                                                            children: [
-                                                              const Icon(
-                                                                LucideIcons
-                                                                    .calendar,
-                                                                size: 13,
-                                                                color: AdminStudioTokens
-                                                                    .iconMuted,
-                                                              ),
-                                                              const SizedBox(
-                                                                width: 6,
-                                                              ),
-                                                              Text(
-                                                                point.period,
-                                                                style: AdminStudioTokens
-                                                                    .metaCaption,
-                                                              ),
-                                                            ],
-                                                          ),
-                                                          Text(
-                                                            amountLabel,
-                                                            style:
-                                                                AdminStudioTokens
-                                                                    .pillText
-                                                                    .copyWith(
-                                                              fontSize: 12.5,
-                                                              color:
-                                                                  AdminStudioTokens
-                                                                      .inkPrimary,
-                                                            ),
-                                                          ),
-                                                        ],
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                if (series.isEmpty)
+                                  const AdminStudioInnerCard(
+                                    padding: EdgeInsets.symmetric(
+                                      vertical: 26,
+                                      horizontal: 16,
+                                    ),
+                                    child: Text(
+                                      'Chưa có dữ liệu chuỗi doanh thu trong khoảng thời gian đã chọn.',
+                                      textAlign: TextAlign.center,
+                                      style: AdminStudioTokens.cardSubtitle,
+                                    ),
+                                  )
+                                else
+                                  LayoutBuilder(
+                                    builder: (context, chartConstraints) {
+                                      final textScale =
+                                          MediaQuery.textScalerOf(context)
+                                              .scale(1);
+                                      final compactChart =
+                                          chartConstraints.maxWidth < 460 ||
+                                              textScale > 1.25;
+                                      return Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          if (_showFullRevenueSeries &&
+                                              visibleSeries.length > 14)
+                                            Padding(
+                                              padding: const EdgeInsets.only(
+                                                bottom: 12,
+                                              ),
+                                              child: SingleChildScrollView(
+                                                key: const Key(
+                                                  'admin_revenue_horizontal_scroll',
+                                                ),
+                                                scrollDirection:
+                                                    Axis.horizontal,
+                                                child: Row(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.end,
+                                                  children: visibleSeries.map((
+                                                    pt,
+                                                  ) {
+                                                    final barRatio =
+                                                        maxRevenue > 0
+                                                            ? (pt.grossRevenue /
+                                                                    maxRevenue)
+                                                                .clamp(
+                                                                    0.08, 1.0)
+                                                            : 0.08;
+                                                    final shortLabel = pt.period
+                                                                .length >=
+                                                            5
+                                                        ? pt.period.substring(
+                                                            pt.period.length -
+                                                                5,
+                                                          )
+                                                        : pt.period;
+                                                    return Padding(
+                                                      padding:
+                                                          const EdgeInsets.only(
+                                                        right: 8,
                                                       ),
-                                                      const SizedBox(height: 8),
-                                                      ClipRRect(
-                                                        borderRadius:
-                                                            BorderRadius
-                                                                .circular(
-                                                          AdminStudioTokens
-                                                              .pillRadius,
-                                                        ),
-                                                        child: Container(
-                                                          height: 7,
-                                                          color:
-                                                              AdminStudioTokens
-                                                                  .softCircle,
-                                                          alignment: Alignment
-                                                              .centerLeft,
-                                                          child:
-                                                              FractionallySizedBox(
-                                                            widthFactor: ratio,
-                                                            child: Container(
-                                                              height: 7,
+                                                      child: SizedBox(
+                                                        width: 44,
+                                                        child: Column(
+                                                          mainAxisSize:
+                                                              MainAxisSize.min,
+                                                          children: [
+                                                            Container(
+                                                              height:
+                                                                  96 * barRatio,
+                                                              width: 22,
                                                               decoration:
                                                                   BoxDecoration(
                                                                 color:
@@ -2359,48 +2256,104 @@ class _AdminOverviewTabState extends ConsumerState<_AdminOverviewTab> {
                                                                 borderRadius:
                                                                     BorderRadius
                                                                         .circular(
-                                                                  AdminStudioTokens
-                                                                      .pillRadius,
+                                                                  6,
                                                                 ),
                                                               ),
                                                             ),
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  )
-                                                : Row(
-                                                    children: [
-                                                      SizedBox(
-                                                        width: 102,
-                                                        child: Row(
-                                                          children: [
-                                                            const Icon(
-                                                              LucideIcons
-                                                                  .calendar,
-                                                              size: 13,
-                                                              color:
-                                                                  AdminStudioTokens
-                                                                      .iconMuted,
-                                                            ),
                                                             const SizedBox(
-                                                              width: 6,
+                                                              height: 4,
                                                             ),
-                                                            Expanded(
-                                                              child: Text(
-                                                                point.period,
-                                                                overflow:
-                                                                    TextOverflow
-                                                                        .ellipsis,
-                                                                style: AdminStudioTokens
-                                                                    .metaCaption,
+                                                            Text(
+                                                              shortLabel,
+                                                              maxLines: 1,
+                                                              overflow:
+                                                                  TextOverflow
+                                                                      .ellipsis,
+                                                              style:
+                                                                  AdminStudioTokens
+                                                                      .metaCaption
+                                                                      .copyWith(
+                                                                fontSize: 10,
                                                               ),
                                                             ),
                                                           ],
                                                         ),
                                                       ),
-                                                      Expanded(
-                                                        child: ClipRRect(
+                                                    );
+                                                  }).toList(),
+                                                ),
+                                              ),
+                                            ),
+                                          ...visibleSeries.map((point) {
+                                            final ratio = maxRevenue > 0
+                                                ? (point.grossRevenue /
+                                                        maxRevenue)
+                                                    .clamp(0.05, 1.0)
+                                                : 0.05;
+                                            final amountLabel =
+                                                '${MoneyFormatter.formatVnd(point.grossRevenue.round(), fallback: '0 ₫')} (${point.bookingCount} đơn)';
+                                            return AdminStudioInnerCard(
+                                              margin: const EdgeInsets.only(
+                                                  bottom: 8),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 14,
+                                                vertical: 12,
+                                              ),
+                                              child: compactChart
+                                                  ? Column(
+                                                      crossAxisAlignment:
+                                                          CrossAxisAlignment
+                                                              .start,
+                                                      children: [
+                                                        Wrap(
+                                                          spacing: 8,
+                                                          runSpacing: 4,
+                                                          alignment:
+                                                              WrapAlignment
+                                                                  .spaceBetween,
+                                                          crossAxisAlignment:
+                                                              WrapCrossAlignment
+                                                                  .center,
+                                                          children: [
+                                                            Row(
+                                                              mainAxisSize:
+                                                                  MainAxisSize
+                                                                      .min,
+                                                              children: [
+                                                                const Icon(
+                                                                  LucideIcons
+                                                                      .calendar,
+                                                                  size: 13,
+                                                                  color: AdminStudioTokens
+                                                                      .iconMuted,
+                                                                ),
+                                                                const SizedBox(
+                                                                  width: 6,
+                                                                ),
+                                                                Text(
+                                                                  point.period,
+                                                                  style: AdminStudioTokens
+                                                                      .metaCaption,
+                                                                ),
+                                                              ],
+                                                            ),
+                                                            Text(
+                                                              amountLabel,
+                                                              style:
+                                                                  AdminStudioTokens
+                                                                      .pillText
+                                                                      .copyWith(
+                                                                fontSize: 12.5,
+                                                                color: AdminStudioTokens
+                                                                    .inkPrimary,
+                                                              ),
+                                                            ),
+                                                          ],
+                                                        ),
+                                                        const SizedBox(
+                                                            height: 8),
+                                                        ClipRRect(
                                                           borderRadius:
                                                               BorderRadius
                                                                   .circular(
@@ -2408,7 +2361,7 @@ class _AdminOverviewTabState extends ConsumerState<_AdminOverviewTab> {
                                                                 .pillRadius,
                                                           ),
                                                           child: Container(
-                                                            height: 8,
+                                                            height: 7,
                                                             color:
                                                                 AdminStudioTokens
                                                                     .softCircle,
@@ -2419,7 +2372,7 @@ class _AdminOverviewTabState extends ConsumerState<_AdminOverviewTab> {
                                                               widthFactor:
                                                                   ratio,
                                                               child: Container(
-                                                                height: 8,
+                                                                height: 7,
                                                                 decoration:
                                                                     BoxDecoration(
                                                                   color: AdminStudioTokens
@@ -2435,36 +2388,105 @@ class _AdminOverviewTabState extends ConsumerState<_AdminOverviewTab> {
                                                             ),
                                                           ),
                                                         ),
-                                                      ),
-                                                      const SizedBox(width: 12),
-                                                      SizedBox(
-                                                        width: 156,
-                                                        child: Text(
-                                                          amountLabel,
-                                                          textAlign:
-                                                              TextAlign.right,
-                                                          style:
-                                                              AdminStudioTokens
-                                                                  .pillText
-                                                                  .copyWith(
-                                                            fontSize: 12,
-                                                            color:
-                                                                AdminStudioTokens
-                                                                    .inkPrimary,
+                                                      ],
+                                                    )
+                                                  : Row(
+                                                      children: [
+                                                        SizedBox(
+                                                          width: 102,
+                                                          child: Row(
+                                                            children: [
+                                                              const Icon(
+                                                                LucideIcons
+                                                                    .calendar,
+                                                                size: 13,
+                                                                color: AdminStudioTokens
+                                                                    .iconMuted,
+                                                              ),
+                                                              const SizedBox(
+                                                                width: 6,
+                                                              ),
+                                                              Expanded(
+                                                                child: Text(
+                                                                  point.period,
+                                                                  overflow:
+                                                                      TextOverflow
+                                                                          .ellipsis,
+                                                                  style: AdminStudioTokens
+                                                                      .metaCaption,
+                                                                ),
+                                                              ),
+                                                            ],
                                                           ),
                                                         ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                          );
-                                        }),
-                                      ],
-                                    );
-                                  },
-                                ),
-                            ],
-                          ),
-              ),
+                                                        Expanded(
+                                                          child: ClipRRect(
+                                                            borderRadius:
+                                                                BorderRadius
+                                                                    .circular(
+                                                              AdminStudioTokens
+                                                                  .pillRadius,
+                                                            ),
+                                                            child: Container(
+                                                              height: 8,
+                                                              color:
+                                                                  AdminStudioTokens
+                                                                      .softCircle,
+                                                              alignment: Alignment
+                                                                  .centerLeft,
+                                                              child:
+                                                                  FractionallySizedBox(
+                                                                widthFactor:
+                                                                    ratio,
+                                                                child:
+                                                                    Container(
+                                                                  height: 8,
+                                                                  decoration:
+                                                                      BoxDecoration(
+                                                                    color: AdminStudioTokens
+                                                                        .obsidian,
+                                                                    borderRadius:
+                                                                        BorderRadius
+                                                                            .circular(
+                                                                      AdminStudioTokens
+                                                                          .pillRadius,
+                                                                    ),
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                        const SizedBox(
+                                                            width: 12),
+                                                        SizedBox(
+                                                          width: 156,
+                                                          child: Text(
+                                                            amountLabel,
+                                                            textAlign:
+                                                                TextAlign.right,
+                                                            style:
+                                                                AdminStudioTokens
+                                                                    .pillText
+                                                                    .copyWith(
+                                                              fontSize: 12,
+                                                              color:
+                                                                  AdminStudioTokens
+                                                                      .inkPrimary,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                            );
+                                          }),
+                                        ],
+                                      );
+                                    },
+                                  ),
+                              ],
+                            ),
+                ),
               ],
             ],
           ),
@@ -2658,7 +2680,8 @@ class _AdminOverviewTabState extends ConsumerState<_AdminOverviewTab> {
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AdminStudioTokens.bentoCardBorder),
+                    border:
+                        Border.all(color: AdminStudioTokens.bentoCardBorder),
                   ),
                   child: Icon(
                     icon,
@@ -2862,8 +2885,7 @@ class _AdminOverviewTabState extends ConsumerState<_AdminOverviewTab> {
                       key: const Key('admin_revenue_toggle_full_series_btn'),
                       style: _kCompactPillOutlinedStyle,
                       onPressed: () => setState(
-                        () =>
-                            _showFullRevenueSeries = !_showFullRevenueSeries,
+                        () => _showFullRevenueSeries = !_showFullRevenueSeries,
                       ),
                       child: Text(
                         _showFullRevenueSeries ? 'Thu gọn' : 'Xem đủ',
@@ -2933,12 +2955,16 @@ class _AdminOverviewTabState extends ConsumerState<_AdminOverviewTab> {
                                     color: AdminStudioTokens.bentoSolidDark,
                                     borderRadius: BorderRadius.circular(999),
                                   ),
-                                  child: const Text(
-                                    'Peak',
-                                    style: TextStyle(
-                                      fontSize: 9,
-                                      fontWeight: FontWeight.w700,
-                                      color: Colors.white,
+                                  child: const FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      'Peak',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        height: 1.2,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -2970,7 +2996,8 @@ class _AdminOverviewTabState extends ConsumerState<_AdminOverviewTab> {
                                           .substring(pt.period.length - 5)
                                       : pt.period,
                                   style: const TextStyle(
-                                    fontSize: 9,
+                                    fontSize: 11,
+                                    height: 1.2,
                                     color: Color(0xFF6B7684),
                                   ),
                                 ),
@@ -3404,12 +3431,22 @@ class _IsometricVillaPainter extends CustomPainter {
     // 3. Two sun loungers beside the pool
     for (final lx in [8.0, 26.0]) {
       drawPoly(
-        [iso(lx, 24, 3), iso(lx + 11, 24, 3), iso(lx + 11, 46, 3), iso(lx, 46, 3)],
+        [
+          iso(lx, 24, 3),
+          iso(lx + 11, 24, 3),
+          iso(lx + 11, 46, 3),
+          iso(lx, 46, 3)
+        ],
         wallLight,
         thinStroke,
       );
       drawPoly(
-        [iso(lx, 24, 3), iso(lx + 11, 24, 3), iso(lx + 11, 30, 8), iso(lx, 30, 8)],
+        [
+          iso(lx, 24, 3),
+          iso(lx + 11, 24, 3),
+          iso(lx + 11, 30, 8),
+          iso(lx, 30, 8)
+        ],
         wallShade,
         thinStroke,
       );
@@ -4147,7 +4184,8 @@ class _AdminUsersTabState extends ConsumerState<_AdminUsersTab> {
                           final textScale =
                               MediaQuery.textScalerOf(context).scale(1);
                           final stackFilters =
-                              filterConstraints.maxWidth < 290 || textScale > 1.3;
+                              filterConstraints.maxWidth < 290 ||
+                                  textScale > 1.3;
 
                           Widget buildPillDropdown({
                             required String value,
@@ -4288,259 +4326,263 @@ class _AdminUsersTabState extends ConsumerState<_AdminUsersTab> {
               else
                 AdminStudioGroupCard(
                   title: 'Danh sách tài khoản',
-                trailing: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 11,
-                    vertical: 5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(
-                      AdminStudioTokens.pillRadius,
+                  trailing: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(
+                        AdminStudioTokens.pillRadius,
+                      ),
+                    ),
+                    child: Text(
+                      '$_total người dùng',
+                      style: AdminStudioTokens.metaCaption.copyWith(
+                        fontWeight: FontWeight.w500,
+                        color: AdminStudioTokens.inkPrimary,
+                      ),
                     ),
                   ),
-                  child: Text(
-                    '$_total người dùng',
-                    style: AdminStudioTokens.metaCaption.copyWith(
-                      fontWeight: FontWeight.w500,
-                      color: AdminStudioTokens.inkPrimary,
-                    ),
-                  ),
-                ),
-                child: _loading
-                    ? const Padding(
-                        padding: EdgeInsets.all(36),
-                        child: Center(
-                          child: SizedBox(
-                            width: 24,
-                            height: 24,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: AdminStudioTokens.obsidian,
-                            ),
-                          ),
-                        ),
-                      )
-                    : _users.isEmpty
-                        ? const AdminStudioInnerCard(
-                            padding: EdgeInsets.all(32),
-                            child: Center(
-                              child: Text(
-                                'Không có người dùng phù hợp.',
-                                style: AdminStudioTokens.cardSubtitle,
+                  child: _loading
+                      ? const Padding(
+                          padding: EdgeInsets.all(36),
+                          child: Center(
+                            child: SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: AdminStudioTokens.obsidian,
                               ),
                             ),
-                          )
-                        : Column(
-                            children: AdminModerationPolicy.sortAdminUsers(
-                              _users,
-                            ).map((u) {
-                              final userId = '${u['userId'] ?? u['id'] ?? ''}';
-                              final name =
-                                  AdminModerationPolicy.resolveUserDisplayName(
-                                u,
-                              );
-                              final avatarUrl = _resolveAdminUserAvatarUrl(
-                                u,
-                                actor: actor,
-                                userId: userId,
-                              );
-                              final rawEmail = '${u['email'] ?? ''}'.trim();
-                              final email =
-                                  rawEmail.isNotEmpty && rawEmail != '-'
-                                      ? rawEmail
-                                      : '';
-                              final rawPhone = '${u['phone'] ?? ''}'.trim();
-                              final hasPhone = rawPhone.isNotEmpty &&
-                                  rawPhone != '-' &&
-                                  rawPhone != 'null';
-                              final contactLine = [
-                                if (email.isNotEmpty) email,
-                                if (hasPhone) rawPhone,
-                              ].join(' · ');
+                          ),
+                        )
+                      : _users.isEmpty
+                          ? const AdminStudioInnerCard(
+                              padding: EdgeInsets.all(32),
+                              child: Center(
+                                child: Text(
+                                  'Không có người dùng phù hợp.',
+                                  style: AdminStudioTokens.cardSubtitle,
+                                ),
+                              ),
+                            )
+                          : Column(
+                              children: AdminModerationPolicy.sortAdminUsers(
+                                _users,
+                              ).map((u) {
+                                final userId =
+                                    '${u['userId'] ?? u['id'] ?? ''}';
+                                final name = AdminModerationPolicy
+                                    .resolveUserDisplayName(
+                                  u,
+                                );
+                                final avatarUrl = _resolveAdminUserAvatarUrl(
+                                  u,
+                                  actor: actor,
+                                  userId: userId,
+                                );
+                                final rawEmail = '${u['email'] ?? ''}'.trim();
+                                final email =
+                                    rawEmail.isNotEmpty && rawEmail != '-'
+                                        ? rawEmail
+                                        : '';
+                                final rawPhone = '${u['phone'] ?? ''}'.trim();
+                                final hasPhone = rawPhone.isNotEmpty &&
+                                    rawPhone != '-' &&
+                                    rawPhone != 'null';
+                                final contactLine = [
+                                  if (email.isNotEmpty) email,
+                                  if (hasPhone) rawPhone,
+                                ].join(' · ');
 
-                              final role =
-                                  AdminModerationPolicy.resolvePrimaryRole(u);
-                              // CONFLICT-RESOLVED: Hiển thị đúng nhãn & màu sắc theo từng trạng thái (active / inactive / suspended / deleted) và ẩn nút khóa trên tài khoản đã xóa.
-                              final statusInfo =
-                                  AdminStatusHelper.classifyUserStatus(
-                                u['status'],
-                              );
+                                final role =
+                                    AdminModerationPolicy.resolvePrimaryRole(u);
+                                // CONFLICT-RESOLVED: Hiển thị đúng nhãn & màu sắc theo từng trạng thái (active / inactive / suspended / deleted) và ẩn nút khóa trên tài khoản đã xóa.
+                                final statusInfo =
+                                    AdminStatusHelper.classifyUserStatus(
+                                  u['status'],
+                                );
 
-                              final userHeader = Row(
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: [
-                                  AdminStudioAvatar(
-                                    name: name,
-                                    imageUrl: avatarUrl,
-                                    size: 40,
-                                  ),
-                                  const SizedBox(width: 11),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Row(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.center,
-                                          children: [
-                                            Expanded(
-                                              child: Text(
-                                                name,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style:
-                                                    AdminStudioTokens.cardTitle,
-                                              ),
-                                            ),
-                                            const SizedBox(width: 8),
-                                            ConstrainedBox(
-                                              constraints: const BoxConstraints(
-                                                maxWidth: 88,
-                                              ),
-                                              child: Text(
-                                                role,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: AdminStudioTokens
-                                                    .cardSubtitle,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 5),
-                                        _buildUserStatusBadge(
-                                          statusInfo,
-                                          userId: userId,
-                                        ),
-                                      ],
+                                final userHeader = Row(
+                                  crossAxisAlignment: CrossAxisAlignment.center,
+                                  children: [
+                                    AdminStudioAvatar(
+                                      name: name,
+                                      imageUrl: avatarUrl,
+                                      size: 40,
                                     ),
-                                  ),
-                                ],
-                              );
-
-                              final canActOnUser =
-                                  canManageUsers && _actionUserId != userId;
-                              final canEditUser =
-                                  canActOnUser && !statusInfo.isDeleted;
-                              final statusActionIcon = statusInfo.isSuspended
-                                  ? LucideIcons.lockOpen
-                                  : statusInfo.isInactive
-                                      ? LucideIcons.userCheck
-                                      : LucideIcons.lock;
-                              final actionButtons = Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  Semantics(
-                                    button: true,
-                                    enabled: canEditUser,
-                                    label: 'Sửa',
-                                    child: Tooltip(
-                                      message: 'Sửa',
-                                      child: OutlinedButton(
-                                        key: ValueKey(
-                                          'admin-user-edit-$userId',
-                                        ),
-                                        style: _kCompactIconActionStyle,
-                                        onPressed: !canEditUser
-                                            ? null
-                                            : () => _openEditUserDialog(u),
-                                        child: const Icon(
-                                          LucideIcons.pencil,
-                                          size: 15.5,
-                                        ),
+                                    const SizedBox(width: 11),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Row(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.center,
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  name,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: AdminStudioTokens
+                                                      .cardTitle,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 8),
+                                              ConstrainedBox(
+                                                constraints:
+                                                    const BoxConstraints(
+                                                  maxWidth: 88,
+                                                ),
+                                                child: Text(
+                                                  role,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: AdminStudioTokens
+                                                      .cardSubtitle,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 5),
+                                          _buildUserStatusBadge(
+                                            statusInfo,
+                                            userId: userId,
+                                          ),
+                                        ],
                                       ),
                                     ),
-                                  ),
-                                  if (statusInfo.canToggleStatus &&
-                                      statusInfo.actionLabel != null)
+                                  ],
+                                );
+
+                                final canActOnUser =
+                                    canManageUsers && _actionUserId != userId;
+                                final canEditUser =
+                                    canActOnUser && !statusInfo.isDeleted;
+                                final statusActionIcon = statusInfo.isSuspended
+                                    ? LucideIcons.lockOpen
+                                    : statusInfo.isInactive
+                                        ? LucideIcons.userCheck
+                                        : LucideIcons.lock;
+                                final actionButtons = Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
                                     Semantics(
                                       button: true,
-                                      enabled: canActOnUser,
-                                      label: statusInfo.actionLabel!,
+                                      enabled: canEditUser,
+                                      label: 'Sửa',
                                       child: Tooltip(
-                                        message: statusInfo.actionLabel!,
+                                        message: 'Sửa',
                                         child: OutlinedButton(
                                           key: ValueKey(
-                                            'admin-user-lock-$userId',
+                                            'admin-user-edit-$userId',
                                           ),
                                           style: _kCompactIconActionStyle,
-                                          onPressed: !canActOnUser
+                                          onPressed: !canEditUser
                                               ? null
-                                              : () => _toggleUserStatus(u),
-                                          child: Icon(
-                                            statusActionIcon,
+                                              : () => _openEditUserDialog(u),
+                                          child: const Icon(
+                                            LucideIcons.pencil,
                                             size: 15.5,
                                           ),
                                         ),
                                       ),
                                     ),
-                                ],
-                              );
+                                    if (statusInfo.canToggleStatus &&
+                                        statusInfo.actionLabel != null)
+                                      Semantics(
+                                        button: true,
+                                        enabled: canActOnUser,
+                                        label: statusInfo.actionLabel!,
+                                        child: Tooltip(
+                                          message: statusInfo.actionLabel!,
+                                          child: OutlinedButton(
+                                            key: ValueKey(
+                                              'admin-user-lock-$userId',
+                                            ),
+                                            style: _kCompactIconActionStyle,
+                                            onPressed: !canActOnUser
+                                                ? null
+                                                : () => _toggleUserStatus(u),
+                                            child: Icon(
+                                              statusActionIcon,
+                                              size: 15.5,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                );
 
-                              return AdminStudioInnerCard(
-                                key: ValueKey('admin-user-row-$userId'),
-                                margin: const EdgeInsets.only(bottom: 10),
-                                padding: const EdgeInsets.all(14),
-                                child: LayoutBuilder(
-                                  builder: (context, rowConstraints) {
-                                    final textScale =
-                                        MediaQuery.textScalerOf(context)
-                                            .scale(1);
-                                    final isCompactRow =
-                                        rowConstraints.maxWidth < 340 ||
-                                            textScale > 1.25;
-                                    return Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        if (isCompactRow) ...[
-                                          userHeader,
-                                          const SizedBox(height: 10),
-                                          actionButtons,
-                                        ] else
-                                          Row(
-                                            children: [
-                                              Expanded(child: userHeader),
-                                              const SizedBox(width: 10),
-                                              actionButtons,
-                                            ],
-                                          ),
-                                        if (contactLine.isNotEmpty) ...[
-                                          const SizedBox(height: 10),
-                                          Row(
-                                            children: [
-                                              const Icon(
-                                                LucideIcons.mail,
-                                                size: 13,
-                                                color:
-                                                    AdminStudioTokens.iconMuted,
-                                              ),
-                                              const SizedBox(width: 6),
-                                              Expanded(
-                                                child: Text(
-                                                  contactLine,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: AdminStudioTokens
-                                                      .metaCaption,
+                                return AdminStudioInnerCard(
+                                  key: ValueKey('admin-user-row-$userId'),
+                                  margin: const EdgeInsets.only(bottom: 10),
+                                  padding: const EdgeInsets.all(14),
+                                  child: LayoutBuilder(
+                                    builder: (context, rowConstraints) {
+                                      final textScale =
+                                          MediaQuery.textScalerOf(context)
+                                              .scale(1);
+                                      final isCompactRow =
+                                          rowConstraints.maxWidth < 340 ||
+                                              textScale > 1.25;
+                                      return Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          if (isCompactRow) ...[
+                                            userHeader,
+                                            const SizedBox(height: 10),
+                                            actionButtons,
+                                          ] else
+                                            Row(
+                                              children: [
+                                                Expanded(child: userHeader),
+                                                const SizedBox(width: 10),
+                                                actionButtons,
+                                              ],
+                                            ),
+                                          if (contactLine.isNotEmpty) ...[
+                                            const SizedBox(height: 10),
+                                            Row(
+                                              children: [
+                                                const Icon(
+                                                  LucideIcons.mail,
+                                                  size: 13,
+                                                  color: AdminStudioTokens
+                                                      .iconMuted,
                                                 ),
-                                              ),
-                                            ],
-                                          ),
+                                                const SizedBox(width: 6),
+                                                Expanded(
+                                                  child: Text(
+                                                    contactLine,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: AdminStudioTokens
+                                                        .metaCaption,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ],
                                         ],
-                                      ],
-                                    );
-                                  },
-                                ),
-                              );
-                            }).toList(),
-                          ),
-              ),
+                                      );
+                                    },
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                ),
               const SizedBox(height: 14),
               _AdminPaginationBar(
                 page: _page,
@@ -4593,8 +4635,8 @@ class _AdminUsersTabState extends ConsumerState<_AdminUsersTab> {
           break;
         case 'createdAt':
           cmp = '${a['createdAt'] ?? a['created_at'] ?? ''}'.compareTo(
-                '${b['createdAt'] ?? b['created_at'] ?? ''}',
-              );
+            '${b['createdAt'] ?? b['created_at'] ?? ''}',
+          );
           break;
         default:
           cmp = 0;
@@ -4628,8 +4670,8 @@ class _AdminUsersTabState extends ConsumerState<_AdminUsersTab> {
   }
 
   String _formatJoinedDate(Map<String, dynamic> u) {
-    final raw = '${u['createdAt'] ?? u['created_at'] ?? u['joinedAt'] ?? ''}'
-        .trim();
+    final raw =
+        '${u['createdAt'] ?? u['created_at'] ?? u['joinedAt'] ?? ''}'.trim();
     if (raw.isEmpty || raw == 'null') return '—';
     final dt = DateTime.tryParse(raw)?.toLocal();
     if (dt == null) return raw;
@@ -4649,7 +4691,8 @@ class _AdminUsersTabState extends ConsumerState<_AdminUsersTab> {
     final role = AdminModerationPolicy.resolvePrimaryRole(u);
     final (roleLabel, roleBg) = _roleBadgeMeta(role);
     final statusInfo = AdminStatusHelper.classifyUserStatus(u['status']);
-    final avatarUrl = _resolveAdminUserAvatarUrl(u, actor: actor, userId: userId);
+    final avatarUrl =
+        _resolveAdminUserAvatarUrl(u, actor: actor, userId: userId);
 
     await showGeneralDialog<void>(
       context: context,
@@ -4667,11 +4710,11 @@ class _AdminUsersTabState extends ConsumerState<_AdminUsersTab> {
             ),
             elevation: 16,
             child: SizedBox(
-              width: 460,
+              width: math.min(460, MediaQuery.sizeOf(ctx).width),
               height: double.infinity,
               child: SafeArea(
                 child: Padding(
-                  padding: const EdgeInsets.all(24),
+                  padding: const EdgeInsets.all(AppSpacing.s24),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -6215,11 +6258,12 @@ class _AdminModerationTabState extends ConsumerState<_AdminModerationTab> {
       final price = double.tryParse('${item['basePrice'] ?? 0}') ?? 0;
       final bedrooms = '${item['bedrooms'] ?? 4}';
       final bathrooms = '${item['bathrooms'] ?? 4}';
-      final statusRaw = '${item['status'] ?? 'pending_approval'}'.trim().toLowerCase();
-      final isPending = const {'', 'pending_approval', 'pending'}.contains(statusRaw);
-      final canActPending = canModerate &&
-          _processingId != listingId &&
-          isPending;
+      final statusRaw =
+          '${item['status'] ?? 'pending_approval'}'.trim().toLowerCase();
+      final isPending =
+          const {'', 'pending_approval', 'pending'}.contains(statusRaw);
+      final canActPending =
+          canModerate && _processingId != listingId && isPending;
       final isSelected =
           '${previewItem?['listingId'] ?? previewItem?['id'] ?? ''}' ==
               listingId;
@@ -6359,8 +6403,9 @@ class _AdminModerationTabState extends ConsumerState<_AdminModerationTab> {
                           fontWeight: FontWeight.w700,
                         ),
                       ),
-                      onPressed:
-                          !canActPending ? null : () => _handleApprove(listingId),
+                      onPressed: !canActPending
+                          ? null
+                          : () => _handleApprove(listingId),
                       child: Text(
                         _processingId == listingId ? 'Đang duyệt...' : 'Duyệt',
                       ),
@@ -6458,9 +6503,7 @@ class _AdminModerationTabState extends ConsumerState<_AdminModerationTab> {
                 ),
               ),
               child: Text(
-                _loading
-                    ? 'Đang tải danh sách...'
-                    : '$_total bài chờ duyệt',
+                _loading ? 'Đang tải danh sách...' : '$_total bài chờ duyệt',
                 style: AdminStudioTokens.metaCaption.copyWith(
                   fontWeight: FontWeight.w500,
                   color: AdminStudioTokens.inkPrimary,
@@ -6493,211 +6536,358 @@ class _AdminModerationTabState extends ConsumerState<_AdminModerationTab> {
                       )
                     : Column(
                         children: _listings.map((item) {
-                              final listingId =
-                                  '${item['listingId'] ?? item['id'] ?? ''}';
-                              final cover = _extractCoverImage(item);
-                              final address = [
-                                item['addressLine'],
-                                item['ward'],
-                                item['district'],
-                                item['city'],
-                              ]
-                                  .where(
-                                    (e) => e != null && '$e'.trim().isNotEmpty,
-                                  )
-                                  .join(', ');
-                              final price = double.tryParse(
-                                    '${item['basePrice'] ?? 0}',
-                                  ) ??
-                                  0;
-                              final hasViewed =
-                                  _viewedListingIds.contains(listingId);
+                          final listingId =
+                              '${item['listingId'] ?? item['id'] ?? ''}';
+                          final cover = _extractCoverImage(item);
+                          final address = [
+                            item['addressLine'],
+                            item['ward'],
+                            item['district'],
+                            item['city'],
+                          ]
+                              .where(
+                                (e) => e != null && '$e'.trim().isNotEmpty,
+                              )
+                              .join(', ');
+                          final price = double.tryParse(
+                                '${item['basePrice'] ?? 0}',
+                              ) ??
+                              0;
+                          final hasViewed =
+                              _viewedListingIds.contains(listingId);
 
-                              return GestureDetector(
-                                onTap: () => setState(
-                                  () => _selectedPreviewListing = item,
-                                ),
-                                child: AdminStudioInnerCard(
-                                  key: ValueKey(
-                                    'admin-moderation-row-$listingId',
-                                  ),
-                                margin: const EdgeInsets.only(bottom: 10),
-                                padding: const EdgeInsets.all(14),
-                                child: Wrap(
-                                  spacing: 12,
-                                  runSpacing: 12,
-                                  alignment: WrapAlignment.spaceBetween,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  children: [
-                                    Wrap(
-                                      spacing: 12,
-                                      runSpacing: 10,
-                                      crossAxisAlignment:
-                                          WrapCrossAlignment.center,
-                                      children: [
-                                        if (cover.isNotEmpty)
-                                          ClipRRect(
-                                            borderRadius:
-                                                BorderRadius.circular(15),
-                                            child: AppImage(
-                                              imageUrl: cover,
-                                              width: 92,
-                                              height: 66,
-                                            ),
-                                          )
-                                        else
-                                          Container(
+                          return GestureDetector(
+                            onTap: () => setState(
+                              () => _selectedPreviewListing = item,
+                            ),
+                            child: AdminStudioInnerCard(
+                              key: ValueKey(
+                                'admin-moderation-row-$listingId',
+                              ),
+                              margin: const EdgeInsets.only(bottom: 10),
+                              padding: const EdgeInsets.all(14),
+                              child: Wrap(
+                                spacing: 12,
+                                runSpacing: 12,
+                                alignment: WrapAlignment.spaceBetween,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Wrap(
+                                    spacing: 12,
+                                    runSpacing: 10,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      if (cover.isNotEmpty)
+                                        ClipRRect(
+                                          borderRadius:
+                                              BorderRadius.circular(15),
+                                          child: AppImage(
+                                            imageUrl: cover,
                                             width: 92,
                                             height: 66,
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 4,
-                                            ),
-                                            alignment: Alignment.center,
-                                            decoration: BoxDecoration(
-                                              color:
-                                                  AdminStudioTokens.softCircle,
-                                              borderRadius:
-                                                  BorderRadius.circular(15),
-                                            ),
-                                            child: const FittedBox(
-                                              fit: BoxFit.scaleDown,
-                                              child: Text(
-                                                'Chưa có ảnh',
-                                                maxLines: 2,
-                                                overflow: TextOverflow.ellipsis,
-                                                textAlign: TextAlign.center,
-                                                style: AdminStudioTokens
-                                                    .metaCaption,
-                                              ),
+                                          ),
+                                        )
+                                      else
+                                        Container(
+                                          width: 92,
+                                          height: 66,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 4,
+                                          ),
+                                          alignment: Alignment.center,
+                                          decoration: BoxDecoration(
+                                            color: AdminStudioTokens.softCircle,
+                                            borderRadius:
+                                                BorderRadius.circular(15),
+                                          ),
+                                          child: const FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            child: Text(
+                                              'Chưa có ảnh',
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              textAlign: TextAlign.center,
+                                              style:
+                                                  AdminStudioTokens.metaCaption,
                                             ),
                                           ),
-                                        ConstrainedBox(
-                                          constraints: const BoxConstraints(
-                                            maxWidth: 320,
-                                          ),
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                '${item['title'] ?? 'Chỗ nghỉ'}',
-                                                style:
-                                                    AdminStudioTokens.cardTitle,
-                                              ),
-                                              const SizedBox(height: 2),
-                                              Text(
-                                                '${item['propertyType'] ?? 'villa'}${hasViewed ? ' · Đã xem chi tiết' : ''}',
-                                                style: AdminStudioTokens
-                                                    .cardSubtitle,
-                                              ),
-                                              if (address.isNotEmpty) ...[
-                                                const SizedBox(height: 3),
-                                                Row(
-                                                  mainAxisSize:
-                                                      MainAxisSize.min,
-                                                  children: [
-                                                    const Icon(
-                                                      LucideIcons.mapPin,
-                                                      size: 12.5,
-                                                      color: AdminStudioTokens
-                                                          .iconMuted,
+                                        ),
+                                      ConstrainedBox(
+                                        constraints: const BoxConstraints(
+                                          maxWidth: 320,
+                                        ),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              '${item['title'] ?? 'Chỗ nghỉ'}',
+                                              style:
+                                                  AdminStudioTokens.cardTitle,
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              '${item['propertyType'] ?? 'villa'}${hasViewed ? ' · Đã xem chi tiết' : ''}',
+                                              style: AdminStudioTokens
+                                                  .cardSubtitle,
+                                            ),
+                                            if (address.isNotEmpty) ...[
+                                              const SizedBox(height: 3),
+                                              Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  const Icon(
+                                                    LucideIcons.mapPin,
+                                                    size: 12.5,
+                                                    color: AdminStudioTokens
+                                                        .iconMuted,
+                                                  ),
+                                                  const SizedBox(width: 4),
+                                                  Flexible(
+                                                    child: Text(
+                                                      address,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: AdminStudioTokens
+                                                          .metaCaption,
                                                     ),
-                                                    const SizedBox(width: 4),
-                                                    Flexible(
-                                                      child: Text(
-                                                        address,
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                        style: AdminStudioTokens
-                                                            .metaCaption,
-                                                      ),
-                                                    ),
-                                                  ],
-                                                ),
-                                              ],
-                                              const SizedBox(height: 4),
-                                              Text(
-                                                MoneyFormatter.formatVnd(
-                                                  price.round(),
-                                                  fallback: '0 ₫',
-                                                ),
-                                                style: AdminStudioTokens
-                                                    .pillText
-                                                    .copyWith(
-                                                  fontSize: 13.5,
-                                                  color: AdminStudioTokens
-                                                      .inkPrimary,
-                                                ),
+                                                  ),
+                                                ],
                                               ),
                                             ],
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              MoneyFormatter.formatVnd(
+                                                price.round(),
+                                                fallback: '0 ₫',
+                                              ),
+                                              style: AdminStudioTokens.pillText
+                                                  .copyWith(
+                                                fontSize: 13.5,
+                                                color: AdminStudioTokens
+                                                    .inkPrimary,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: [
+                                      OutlinedButton(
+                                        style: _kCompactPillOutlinedStyle,
+                                        onPressed: _modalActionLoading
+                                            ? null
+                                            : () => _viewDetail(listingId),
+                                        child: const Text('Xem chi tiết'),
+                                      ),
+                                      if (const {
+                                        '',
+                                        'pending_approval',
+                                        'pending',
+                                      }.contains(
+                                        '${item['status'] ?? 'pending_approval'}'
+                                            .trim()
+                                            .toLowerCase(),
+                                      )) ...[
+                                        ElevatedButton(
+                                          style: _kCompactPillElevatedStyle,
+                                          onPressed: !canModerate ||
+                                                  _processingId == listingId
+                                              ? null
+                                              : () => _handleApprove(listingId),
+                                          child: Text(
+                                            _processingId == listingId
+                                                ? 'Đang duyệt...'
+                                                : 'Duyệt',
                                           ),
                                         ),
-                                      ],
-                                    ),
-                                    Wrap(
-                                      spacing: 6,
-                                      runSpacing: 6,
-                                      children: [
                                         OutlinedButton(
                                           style: _kCompactPillOutlinedStyle,
-                                          onPressed: _modalActionLoading
+                                          onPressed: !canModerate ||
+                                                  _processingId == listingId
                                               ? null
-                                              : () => _viewDetail(listingId),
-                                          child: const Text('Xem chi tiết'),
+                                              : () => _openRejectDialog(item),
+                                          child: const Text('Từ chối'),
                                         ),
-                                        if (const {
-                                          '',
-                                          'pending_approval',
-                                          'pending',
-                                        }.contains(
-                                          '${item['status'] ?? 'pending_approval'}'
-                                              .trim()
-                                              .toLowerCase(),
-                                        )) ...[
-                                          ElevatedButton(
-                                            style: _kCompactPillElevatedStyle,
-                                            onPressed: !canModerate ||
-                                                    _processingId == listingId
-                                                ? null
-                                                : () => _handleApprove(listingId),
-                                            child: Text(
-                                              _processingId == listingId
-                                                  ? 'Đang duyệt...'
-                                                  : 'Duyệt',
-                                            ),
-                                          ),
-                                          OutlinedButton(
-                                            style: _kCompactPillOutlinedStyle,
-                                            onPressed: !canModerate ||
-                                                    _processingId == listingId
-                                                ? null
-                                                : () => _openRejectDialog(item),
-                                            child: const Text('Từ chối'),
-                                          ),
-                                        ],
                                       ],
-                                    ),
-                                  ],
-                                ),
+                                    ],
+                                  ),
+                                ],
                               ),
-                            );
-                          }).toList(),
-                        ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
           ),
-      if (!isDesktopSplit && paginationBar != null) ...[
-        const SizedBox(height: 14),
-        paginationBar,
+        if (!isDesktopSplit && paginationBar != null) ...[
+          const SizedBox(height: 14),
+          paginationBar,
+        ],
       ],
-    ],
-  );
+    );
 
-      if (isDesktopSplit) {
-        return Padding(
-          padding: _studioScrollPadding(context),
+    if (isDesktopSplit) {
+      return Padding(
+        padding: _studioScrollPadding(context),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!canModerate)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: AdminStudioInnerCard(
+                  warningHighlight: true,
+                  padding: EdgeInsets.all(14),
+                  child: Text(
+                    'Chỉ Quản trị viên (Admin) mới có quyền phê duyệt / từ chối bài đăng.',
+                    style: AdminStudioTokens.bodyRegular,
+                  ),
+                ),
+              ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: _AdminErrorBanner(
+                  message: _error!,
+                  isOffline: _isOffline,
+                  onRetry: _loading ? null : _fetchPending,
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Bài đăng',
+                    style: TextStyle(
+                      fontSize: 21,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.4,
+                      color: AdminStudioTokens.bentoSolidDark,
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: AdminStudioTokens.bentoCardBorder,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: const [
+                        ('pending_approval', 'Chờ duyệt'),
+                        ('active', 'Đang hoạt động'),
+                        ('rejected', 'Đã từ chối'),
+                        ('inactive', 'Đã ẩn'),
+                        ('all', 'Tất cả'),
+                      ].map((opt) {
+                        final selected = _statusFilter == opt.$1;
+                        return InkWell(
+                          key: Key(
+                            'admin_moderation_filter_${opt.$1}',
+                          ),
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: _loading
+                              ? null
+                              : () {
+                                  if (_statusFilter == opt.$1) {
+                                    return;
+                                  }
+                                  setState(() {
+                                    _statusFilter = opt.$1;
+                                    _page = 1;
+                                    _selectedPreviewListing = null;
+                                  });
+                                  _fetchPending();
+                                },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? AdminStudioTokens.bentoSolidDark
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              opt.$2,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: selected
+                                    ? Colors.white
+                                    : AdminStudioTokens.bentoNavInk,
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: Scrollbar(
+                            controller: _leftScrollCtrl,
+                            thumbVisibility: true,
+                            child: SingleChildScrollView(
+                              controller: _leftScrollCtrl,
+                              padding: const EdgeInsets.only(right: 10),
+                              child: leftQueue,
+                            ),
+                          ),
+                        ),
+                        if (paginationBar != null) ...[
+                          const SizedBox(height: 12),
+                          paginationBar,
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (previewItem != null) ...[
+                    const SizedBox(width: 16),
+                    SizedBox(
+                      width: 400,
+                      child: _buildDesktopModerationPreviewCard(previewItem),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return SingleChildScrollView(
+      padding: _studioScrollPadding(context),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: double.infinity),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (!canModerate)
                 const Padding(
@@ -6722,29 +6912,87 @@ class _AdminModerationTabState extends ConsumerState<_AdminModerationTab> {
                 ),
               Padding(
                 padding: const EdgeInsets.only(bottom: 14),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text(
-                      'Bài đăng',
-                      style: TextStyle(
-                        fontSize: 21,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.4,
-                        color: AdminStudioTokens.bentoSolidDark,
-                      ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.all(4),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: AdminStudioTokens.bentoCardBorder,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
+                child: isDesktopSplit
+                    ? Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'Bài đăng',
+                            style: TextStyle(
+                              fontSize: 21,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.4,
+                              color: AdminStudioTokens.bentoSolidDark,
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.all(4),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: AdminStudioTokens.bentoCardBorder,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: const [
+                                ('pending_approval', 'Chờ duyệt'),
+                                ('active', 'Đang hoạt động'),
+                                ('rejected', 'Đã từ chối'),
+                                ('inactive', 'Đã ẩn'),
+                                ('all', 'Tất cả'),
+                              ].map((opt) {
+                                final selected = _statusFilter == opt.$1;
+                                return InkWell(
+                                  key: Key(
+                                    'admin_moderation_filter_${opt.$1}',
+                                  ),
+                                  borderRadius: BorderRadius.circular(999),
+                                  onTap: _loading
+                                      ? null
+                                      : () {
+                                          if (_statusFilter == opt.$1) {
+                                            return;
+                                          }
+                                          setState(() {
+                                            _statusFilter = opt.$1;
+                                            _page = 1;
+                                            _selectedPreviewListing = null;
+                                          });
+                                          _fetchPending();
+                                        },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 7,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: selected
+                                          ? AdminStudioTokens.bentoSolidDark
+                                          : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      opt.$2,
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: selected
+                                            ? Colors.white
+                                            : AdminStudioTokens.bentoNavInk,
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                          ),
+                        ],
+                      )
+                    : Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
                         children: const [
                           ('pending_approval', 'Chờ duyệt'),
                           ('active', 'Đang hoạt động'),
@@ -6753,17 +7001,14 @@ class _AdminModerationTabState extends ConsumerState<_AdminModerationTab> {
                           ('all', 'Tất cả'),
                         ].map((opt) {
                           final selected = _statusFilter == opt.$1;
-                          return InkWell(
-                            key: Key(
-                              'admin_moderation_filter_${opt.$1}',
-                            ),
-                            borderRadius: BorderRadius.circular(999),
-                            onTap: _loading
+                          return ChoiceChip(
+                            key: Key('admin_moderation_filter_${opt.$1}'),
+                            label: Text(opt.$2),
+                            selected: selected,
+                            onSelected: _loading
                                 ? null
-                                : () {
-                                    if (_statusFilter == opt.$1) {
-                                      return;
-                                    }
+                                : (_) {
+                                    if (_statusFilter == opt.$1) return;
                                     setState(() {
                                       _statusFilter = opt.$1;
                                       _page = 1;
@@ -6771,235 +7016,29 @@ class _AdminModerationTabState extends ConsumerState<_AdminModerationTab> {
                                     });
                                     _fetchPending();
                                   },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 7,
-                              ),
-                              decoration: BoxDecoration(
-                                color: selected
-                                    ? AdminStudioTokens.bentoSolidDark
-                                    : Colors.transparent,
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Text(
-                                opt.$2,
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: selected
-                                      ? Colors.white
-                                      : AdminStudioTokens.bentoNavInk,
-                                ),
-                              ),
-                            ),
                           );
                         }).toList(),
                       ),
-                    ),
-                  ],
-                ),
               ),
-              Expanded(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+              if (isDesktopSplit && previewItem != null)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(
-                            child: Scrollbar(
-                              controller: _leftScrollCtrl,
-                              thumbVisibility: true,
-                              child: SingleChildScrollView(
-                                controller: _leftScrollCtrl,
-                                padding: const EdgeInsets.only(right: 10),
-                                child: leftQueue,
-                              ),
-                            ),
-                          ),
-                          if (paginationBar != null) ...[
-                            const SizedBox(height: 12),
-                            paginationBar,
-                          ],
-                        ],
-                      ),
+                    Expanded(child: leftQueue),
+                    const SizedBox(width: 16),
+                    SizedBox(
+                      width: 400,
+                      child: _buildDesktopModerationPreviewCard(previewItem),
                     ),
-                    if (previewItem != null) ...[
-                      const SizedBox(width: 16),
-                      SizedBox(
-                        width: 400,
-                        child: _buildDesktopModerationPreviewCard(previewItem),
-                      ),
-                    ],
                   ],
-                ),
-              ),
+                )
+              else
+                leftQueue,
             ],
           ),
-        );
-      }
-
-      return SingleChildScrollView(
-        padding: _studioScrollPadding(context),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: double.infinity),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (!canModerate)
-                  const Padding(
-                    padding: EdgeInsets.only(bottom: 12),
-                    child: AdminStudioInnerCard(
-                      warningHighlight: true,
-                      padding: EdgeInsets.all(14),
-                      child: Text(
-                        'Chỉ Quản trị viên (Admin) mới có quyền phê duyệt / từ chối bài đăng.',
-                        style: AdminStudioTokens.bodyRegular,
-                      ),
-                    ),
-                  ),
-                if (_error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: _AdminErrorBanner(
-                      message: _error!,
-                      isOffline: _isOffline,
-                      onRetry: _loading ? null : _fetchPending,
-                    ),
-                  ),
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 14),
-                  child: isDesktopSplit
-                      ? Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text(
-                              'Bài đăng',
-                              style: TextStyle(
-                                fontSize: 21,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: -0.4,
-                                color: AdminStudioTokens.bentoSolidDark,
-                              ),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.all(4),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(
-                                  color: AdminStudioTokens.bentoCardBorder,
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: const [
-                                  ('pending_approval', 'Chờ duyệt'),
-                                  ('active', 'Đang hoạt động'),
-                                  ('rejected', 'Đã từ chối'),
-                                  ('inactive', 'Đã ẩn'),
-                                  ('all', 'Tất cả'),
-                                ].map((opt) {
-                                  final selected = _statusFilter == opt.$1;
-                                  return InkWell(
-                                    key: Key(
-                                      'admin_moderation_filter_${opt.$1}',
-                                    ),
-                                    borderRadius: BorderRadius.circular(999),
-                                    onTap: _loading
-                                        ? null
-                                        : () {
-                                            if (_statusFilter == opt.$1) {
-                                              return;
-                                            }
-                                            setState(() {
-                                              _statusFilter = opt.$1;
-                                              _page = 1;
-                                              _selectedPreviewListing = null;
-                                            });
-                                            _fetchPending();
-                                          },
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 14,
-                                        vertical: 7,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: selected
-                                            ? AdminStudioTokens.bentoSolidDark
-                                            : Colors.transparent,
-                                        borderRadius:
-                                            BorderRadius.circular(999),
-                                      ),
-                                      child: Text(
-                                        opt.$2,
-                                        style: TextStyle(
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w600,
-                                          color: selected
-                                              ? Colors.white
-                                              : AdminStudioTokens.bentoNavInk,
-                                        ),
-                                      ),
-                                    ),
-                                  );
-                                }).toList(),
-                              ),
-                            ),
-                          ],
-                        )
-                      : Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: const [
-                            ('pending_approval', 'Chờ duyệt'),
-                            ('active', 'Đang hoạt động'),
-                            ('rejected', 'Đã từ chối'),
-                            ('inactive', 'Đã ẩn'),
-                            ('all', 'Tất cả'),
-                          ].map((opt) {
-                            final selected = _statusFilter == opt.$1;
-                            return ChoiceChip(
-                              key: Key('admin_moderation_filter_${opt.$1}'),
-                              label: Text(opt.$2),
-                              selected: selected,
-                              onSelected: _loading
-                                  ? null
-                                  : (_) {
-                                      if (_statusFilter == opt.$1) return;
-                                      setState(() {
-                                        _statusFilter = opt.$1;
-                                        _page = 1;
-                                        _selectedPreviewListing = null;
-                                      });
-                                      _fetchPending();
-                                    },
-                            );
-                          }).toList(),
-                        ),
-                ),
-                if (isDesktopSplit && previewItem != null)
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(child: leftQueue),
-                      const SizedBox(width: 16),
-                      SizedBox(
-                        width: 400,
-                        child: _buildDesktopModerationPreviewCard(previewItem),
-                      ),
-                    ],
-                  )
-                else
-                  leftQueue,
-              ],
-            ),
-          ),
         ),
-      );
+      ),
+    );
   }
 
   Widget _buildDesktopModerationPreviewCard(Map<String, dynamic> item) {
@@ -7016,7 +7055,9 @@ class _AdminModerationTabState extends ConsumerState<_AdminModerationTab> {
     final maxGuests = '${item['maxGuests'] ?? 10}';
     final bedrooms = '${item['bedrooms'] ?? 4}';
     final bathrooms = '${item['bathrooms'] ?? 4}';
-    final description = '${item['description'] ?? 'Biệt thự nghỉ dưỡng cao cấp tại Vũng Tàu.'}'.trim();
+    final description =
+        '${item['description'] ?? 'Biệt thự nghỉ dưỡng cao cấp tại Vũng Tàu.'}'
+            .trim();
     final isApproved = _statusFilter == 'active' ||
         '${item['status'] ?? ''}'.toLowerCase() == 'active';
 
@@ -7029,205 +7070,205 @@ class _AdminModerationTabState extends ConsumerState<_AdminModerationTab> {
           controller: _rightScrollCtrl,
           padding: const EdgeInsets.all(18),
           child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        'Chi tiết bài đăng',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: AdminStudioTokens.bentoSolidDark,
-                        ),
-                      ),
-                    ),
-                    const AdminSolidBadge(
-                      label: 'AI An toàn',
-                      backgroundColor: AdminStudioTokens.bentoSolidEmerald,
-                      minWidth: 0,
-                      padding: EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      'VILLA-$listingId',
-                      style: const TextStyle(
-                        fontSize: 11.5,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Chi tiết bài đăng',
+                      style: TextStyle(
+                        fontSize: 15,
                         fontWeight: FontWeight.w700,
-                        color: AdminStudioTokens.bentoRoseCta,
+                        color: AdminStudioTokens.bentoSolidDark,
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                if (cover.isNotEmpty)
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(18),
-                    child: AppImage(
-                      imageUrl: cover,
-                      width: double.infinity,
-                      height: 190,
-                      fit: BoxFit.cover,
-                    ),
-                  )
-                else
-                  Container(
-                    height: 160,
-                    width: double.infinity,
-                    decoration: BoxDecoration(
-                      color: AdminStudioTokens.bentoSoftPanel,
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    alignment: Alignment.center,
-                    child: const Text(
-                      'Chưa có ảnh đại diện',
-                      style: AdminStudioTokens.metaCaption,
                     ),
                   ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        title,
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w700,
-                          color: AdminStudioTokens.bentoSolidDark,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    AdminSolidBadge(
-                      label: 'VILLA-$listingId',
-                      backgroundColor: AdminStudioTokens.bentoSoftPanel,
-                      foregroundColor: AdminStudioTokens.bentoRoseCta,
-                      minWidth: 0,
-                    ),
-                  ],
-                ),
-                if (address.isNotEmpty) ...[
-                  const SizedBox(height: 4),
+                  const AdminSolidBadge(
+                    label: 'AI An toàn',
+                    backgroundColor: AdminStudioTokens.bentoSolidEmerald,
+                    minWidth: 0,
+                    padding: EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                  ),
+                  const SizedBox(width: 8),
                   Text(
-                    address,
+                    'VILLA-$listingId',
                     style: const TextStyle(
-                      fontSize: 12,
-                      color: Color(0xFF6B7684),
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: AdminStudioTokens.bentoRoseCta,
                     ),
                   ),
                 ],
-                const SizedBox(height: 14),
+              ),
+              const SizedBox(height: 12),
+              if (cover.isNotEmpty)
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(18),
+                  child: AppImage(
+                    imageUrl: cover,
+                    width: double.infinity,
+                    height: 190,
+                    fit: BoxFit.cover,
+                  ),
+                )
+              else
                 Container(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  decoration: const BoxDecoration(
-                    border: Border.symmetric(
-                      horizontal: BorderSide(
-                        color: AdminStudioTokens.bentoCardBorder,
+                  height: 160,
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: AdminStudioTokens.bentoSoftPanel,
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  alignment: Alignment.center,
+                  child: const Text(
+                    'Chưa có ảnh đại diện',
+                    style: AdminStudioTokens.metaCaption,
+                  ),
+                ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        color: AdminStudioTokens.bentoSolidDark,
                       ),
                     ),
                   ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  const SizedBox(width: 8),
+                  AdminSolidBadge(
+                    label: 'VILLA-$listingId',
+                    backgroundColor: AdminStudioTokens.bentoSoftPanel,
+                    foregroundColor: AdminStudioTokens.bentoRoseCta,
+                    minWidth: 0,
+                  ),
+                ],
+              ),
+              if (address.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  address,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Color(0xFF6B7684),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                decoration: const BoxDecoration(
+                  border: Border.symmetric(
+                    horizontal: BorderSide(
+                      color: AdminStudioTokens.bentoCardBorder,
+                    ),
+                  ),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  children: [
+                    _previewSpecCell('$maxGuests khách', 'Sức chứa'),
+                    _previewSpecCell('$bedrooms phòng', 'Phòng ngủ'),
+                    _previewSpecCell('$bathrooms WC', 'Phòng tắm'),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Giới thiệu biệt thự',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: AdminStudioTokens.bentoSolidDark,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                description,
+                maxLines: 4,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  color: Color(0xFF4B5563),
+                  height: 1.45,
+                ),
+              ),
+              if (isApproved) ...[
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AdminStudioTokens.bentoSoftPanel,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: AdminStudioTokens.bentoCardBorder,
+                    ),
+                  ),
+                  child: const Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _previewSpecCell('$maxGuests khách', 'Sức chứa'),
-                      _previewSpecCell('$bedrooms phòng', 'Phòng ngủ'),
-                      _previewSpecCell('$bathrooms WC', 'Phòng tắm'),
+                      Text(
+                        'Lịch trống của căn (chuẩn Guest)',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      SizedBox(height: 6),
+                      Text(
+                        'Ngày trống hiển thị bình thường · Ngày đã đặt hiển thị gạch ngang.',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: Color(0xFF6B7684),
+                        ),
+                      ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 12),
-                const Text(
-                  'Giới thiệu biệt thự',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: AdminStudioTokens.bentoSolidDark,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  description,
-                  maxLines: 4,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    color: Color(0xFF4B5563),
-                    height: 1.45,
-                  ),
-                ),
-                if (isApproved) ...[
-                  const SizedBox(height: 14),
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: AdminStudioTokens.bentoSoftPanel,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: AdminStudioTokens.bentoCardBorder,
-                      ),
-                    ),
-                    child: const Column(
+              ],
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Lịch trống của căn (chuẩn Guest)',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
+                          '${MoneyFormatter.formatVnd(price.round(), fallback: '0 ₫')} / đêm',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: AdminStudioTokens.bentoRoseCta,
                           ),
                         ),
-                        SizedBox(height: 6),
-                        Text(
-                          'Ngày trống hiển thị bình thường · Ngày đã đặt hiển thị gạch ngang.',
+                        const Text(
+                          'Giá niêm yết chủ nhà',
                           style: TextStyle(
-                            fontSize: 11.5,
+                            fontSize: 11,
                             color: Color(0xFF6B7684),
                           ),
                         ),
                       ],
                     ),
                   ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    style: _kCompactPillOutlinedStyle,
+                    onPressed: () => _viewDetail(listingId),
+                    child: const Text('Mở toàn bộ'),
+                  ),
                 ],
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${MoneyFormatter.formatVnd(price.round(), fallback: '0 ₫')} / đêm',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w800,
-                              color: AdminStudioTokens.bentoRoseCta,
-                            ),
-                          ),
-                          const Text(
-                            'Giá niêm yết chủ nhà',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: Color(0xFF6B7684),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    OutlinedButton(
-                      style: _kCompactPillOutlinedStyle,
-                      onPressed: () => _viewDetail(listingId),
-                      child: const Text('Mở toàn bộ'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
+      ),
     );
   }
 
@@ -9067,207 +9108,190 @@ class _AdminRolesTabState extends ConsumerState<_AdminRolesTab> {
                 children: AdminModerationPolicy.sortAdminUsers(
                   _users,
                 ).map((u) {
-                              final userId = '${u['userId'] ?? u['id'] ?? ''}';
-                              final name =
-                                  AdminModerationPolicy.resolveUserDisplayName(
-                                u,
+                  final userId = '${u['userId'] ?? u['id'] ?? ''}';
+                  final name = AdminModerationPolicy.resolveUserDisplayName(
+                    u,
+                  );
+                  final avatarUrl = _resolveAdminUserAvatarUrl(
+                    u,
+                    actor: actor,
+                    userId: userId,
+                  );
+                  final email = '${u['email'] ?? '-'}';
+                  final rawRole = AdminModerationPolicy.resolvePrimaryRole(u);
+                  final currentRole =
+                      _supportedRoles.contains(rawRole) ? rawRole : 'guest';
+                  final draftRole = _draftRoles[userId] ?? currentRole;
+                  final isChanged = draftRole != currentRole;
+
+                  final userInfo = Row(
+                    children: [
+                      AdminStudioAvatar(
+                        name: name,
+                        imageUrl: avatarUrl,
+                        size: 40,
+                      ),
+                      const SizedBox(width: 11),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AdminStudioTokens.cardTitle,
+                            ),
+                            const SizedBox(height: 1),
+                            Text(
+                              email,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AdminStudioTokens.cardSubtitle,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  );
+
+                  Widget buildRoleControls({
+                    required bool expandDropdown,
+                  }) {
+                    final selectedRole = _supportedRoles.contains(draftRole)
+                        ? draftRole
+                        : 'guest';
+
+                    final dropdownPill = _buildAdminRoleDropdown(
+                      selectedRole: selectedRole,
+                      isChanged: isChanged,
+                      expandDropdown: expandDropdown,
+                      onChanged: !canManageRoles
+                          ? null
+                          : (next) {
+                              if (next == null) return;
+                              setState(
+                                () => _draftRoles[userId] = next,
                               );
-                              final avatarUrl = _resolveAdminUserAvatarUrl(
-                                u,
-                                actor: actor,
-                                userId: userId,
-                              );
-                              final email = '${u['email'] ?? '-'}';
-                              final rawRole =
-                                  AdminModerationPolicy.resolvePrimaryRole(u);
-                              final currentRole =
-                                  _supportedRoles.contains(rawRole)
-                                      ? rawRole
-                                      : 'guest';
-                              final draftRole =
-                                  _draftRoles[userId] ?? currentRole;
-                              final isChanged = draftRole != currentRole;
+                            },
+                    );
 
-                              final userInfo = Row(
-                                children: [
-                                  AdminStudioAvatar(
-                                    name: name,
-                                    imageUrl: avatarUrl,
-                                    size: 40,
-                                  ),
-                                  const SizedBox(width: 11),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(
-                                          name,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: AdminStudioTokens.cardTitle,
-                                        ),
-                                        const SizedBox(height: 1),
-                                        Text(
-                                          email,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: AdminStudioTokens.cardSubtitle,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              );
+                    final saveButton = ElevatedButton(
+                      style: _kCompactPillElevatedStyle.copyWith(
+                        minimumSize: const WidgetStatePropertyAll(
+                          Size(66, 40),
+                        ),
+                        padding: const WidgetStatePropertyAll(
+                          EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 8,
+                          ),
+                        ),
+                        backgroundColor: WidgetStateProperty.resolveWith(
+                          (states) => states.contains(WidgetState.disabled)
+                              ? AdminStudioTokens.softCircle
+                              : AdminStudioTokens.obsidian,
+                        ),
+                        foregroundColor: WidgetStateProperty.resolveWith(
+                          (states) => states.contains(WidgetState.disabled)
+                              ? AdminStudioTokens.inkSubtle
+                              : Colors.white,
+                        ),
+                        elevation: const WidgetStatePropertyAll(0),
+                        side: WidgetStateProperty.resolveWith(
+                          (states) => states.contains(WidgetState.disabled)
+                              ? const BorderSide(
+                                  color: AdminStudioTokens.bentoCardBorder,
+                                )
+                              : BorderSide.none,
+                        ),
+                      ),
+                      onPressed: !canManageRoles ||
+                              !isChanged ||
+                              _savingUserId == userId
+                          ? null
+                          : () => _saveRole(u),
+                      child: Text(
+                        _savingUserId == userId ? 'Lưu...' : 'Lưu',
+                      ),
+                    );
 
-                              Widget buildRoleControls({
-                                required bool expandDropdown,
-                              }) {
-                                final selectedRole =
-                                    _supportedRoles.contains(draftRole)
-                                        ? draftRole
-                                        : 'guest';
+                    final cancelButton = OutlinedButton(
+                      style: _kCompactPillOutlinedStyle.copyWith(
+                        minimumSize: const WidgetStatePropertyAll(
+                          Size(54, 40),
+                        ),
+                        padding: const WidgetStatePropertyAll(
+                          EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                        ),
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          _draftRoles[userId] = currentRole;
+                        });
+                      },
+                      child: const Text('Hủy'),
+                    );
 
-                                final dropdownPill = _buildAdminRoleDropdown(
-                                  selectedRole: selectedRole,
-                                  isChanged: isChanged,
-                                  expandDropdown: expandDropdown,
-                                  onChanged: !canManageRoles
-                                      ? null
-                                      : (next) {
-                                          if (next == null) return;
-                                          setState(
-                                            () => _draftRoles[userId] = next,
-                                          );
-                                        },
-                                );
+                    return Row(
+                      mainAxisSize:
+                          expandDropdown ? MainAxisSize.max : MainAxisSize.min,
+                      children: [
+                        if (expandDropdown)
+                          Expanded(child: dropdownPill)
+                        else
+                          dropdownPill,
+                        const SizedBox(width: 8),
+                        saveButton,
+                        if (isChanged) ...[
+                          const SizedBox(width: 6),
+                          cancelButton,
+                        ],
+                      ],
+                    );
+                  }
 
-                                final saveButton = ElevatedButton(
-                                  style: _kCompactPillElevatedStyle.copyWith(
-                                    minimumSize: const WidgetStatePropertyAll(
-                                      Size(66, 40),
-                                    ),
-                                    padding: const WidgetStatePropertyAll(
-                                      EdgeInsets.symmetric(
-                                        horizontal: 16,
-                                        vertical: 8,
-                                      ),
-                                    ),
-                                    backgroundColor:
-                                        WidgetStateProperty.resolveWith(
-                                      (states) =>
-                                          states.contains(WidgetState.disabled)
-                                              ? AdminStudioTokens.softCircle
-                                              : AdminStudioTokens.obsidian,
-                                    ),
-                                    foregroundColor:
-                                        WidgetStateProperty.resolveWith(
-                                      (states) =>
-                                          states.contains(WidgetState.disabled)
-                                              ? AdminStudioTokens.inkSubtle
-                                              : Colors.white,
-                                    ),
-                                    elevation: const WidgetStatePropertyAll(0),
-                                    side: WidgetStateProperty.resolveWith(
-                                      (states) => states
-                                              .contains(WidgetState.disabled)
-                                          ? const BorderSide(
-                                              color: AdminStudioTokens
-                                                  .bentoCardBorder,
-                                            )
-                                          : BorderSide.none,
-                                    ),
-                                  ),
-                                  onPressed: !canManageRoles ||
-                                          !isChanged ||
-                                          _savingUserId == userId
-                                      ? null
-                                      : () => _saveRole(u),
-                                  child: Text(
-                                    _savingUserId == userId ? 'Lưu...' : 'Lưu',
-                                  ),
-                                );
-
-                                final cancelButton = OutlinedButton(
-                                  style: _kCompactPillOutlinedStyle.copyWith(
-                                    minimumSize: const WidgetStatePropertyAll(
-                                      Size(54, 40),
-                                    ),
-                                    padding: const WidgetStatePropertyAll(
-                                      EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                        vertical: 8,
-                                      ),
-                                    ),
-                                  ),
-                                  onPressed: () {
-                                    setState(() {
-                                      _draftRoles[userId] = currentRole;
-                                    });
-                                  },
-                                  child: const Text('Hủy'),
-                                );
-
-                                return Row(
-                                  mainAxisSize: expandDropdown
-                                      ? MainAxisSize.max
-                                      : MainAxisSize.min,
-                                  children: [
-                                    if (expandDropdown)
-                                      Expanded(child: dropdownPill)
-                                    else
-                                      dropdownPill,
-                                    const SizedBox(width: 8),
-                                    saveButton,
-                                    if (isChanged) ...[
-                                      const SizedBox(width: 6),
-                                      cancelButton,
-                                    ],
-                                  ],
-                                );
-                              }
-
-                              return AdminStudioInnerCard(
-                                key: ValueKey('admin-role-row-$userId'),
-                                margin: const EdgeInsets.only(bottom: 10),
-                                padding: const EdgeInsets.all(14),
-                                selected: isChanged,
-                                child: LayoutBuilder(
-                                  builder: (context, rowConstraints) {
-                                    final textScale =
-                                        MediaQuery.textScalerOf(context)
-                                            .scale(1);
-                                    final isStackedRow =
-                                        rowConstraints.maxWidth < 520 ||
-                                            textScale > 1.25;
-                                    if (isStackedRow) {
-                                      return Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.stretch,
-                                        children: [
-                                          userInfo,
-                                          const SizedBox(height: 10),
-                                          buildRoleControls(
-                                            expandDropdown: true,
-                                          ),
-                                        ],
-                                      );
-                                    }
-                                    return Row(
-                                      children: [
-                                        Expanded(child: userInfo),
-                                        const SizedBox(width: 12),
-                                        buildRoleControls(
-                                          expandDropdown: false,
-                                        ),
-                                      ],
-                                    );
-                                },
+                  return AdminStudioInnerCard(
+                    key: ValueKey('admin-role-row-$userId'),
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.all(14),
+                    selected: isChanged,
+                    child: LayoutBuilder(
+                      builder: (context, rowConstraints) {
+                        final textScale =
+                            MediaQuery.textScalerOf(context).scale(1);
+                        final isStackedRow =
+                            rowConstraints.maxWidth < 520 || textScale > 1.25;
+                        if (isStackedRow) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              userInfo,
+                              const SizedBox(height: 10),
+                              buildRoleControls(
+                                expandDropdown: true,
                               ),
-                            );
-                          }).toList(),
+                            ],
+                          );
+                        }
+                        return Row(
+                          children: [
+                            Expanded(child: userInfo),
+                            const SizedBox(width: 12),
+                            buildRoleControls(
+                              expandDropdown: false,
+                            ),
+                          ],
                         );
+                      },
+                    ),
+                  );
+                }).toList(),
+              );
 
     final paginationBar = (!_loading && (_users.isNotEmpty || _totalPages > 1))
         ? _AdminPaginationBar(
@@ -9638,7 +9662,10 @@ class _AdminPlatformFeeTabState extends ConsumerState<_AdminPlatformFeeTab> {
   Widget _buildStatusBadge(String status) {
     final (Color bg, String label) = switch (status) {
       'active' => (AdminStudioTokens.bentoSolidEmerald, 'Đang áp dụng'),
-      'scheduled' => (AdminStudioTokens.bentoSolidAmber, 'Đã lên lịch (7 ngày)'),
+      'scheduled' => (
+          AdminStudioTokens.bentoSolidAmber,
+          'Đã lên lịch (7 ngày)'
+        ),
       'superseded' => (AdminStudioTokens.bentoSolidSlate, 'Hết hiệu lực'),
       _ => (AdminStudioTokens.bentoRoseCta, 'Đã hủy'),
     };
@@ -9709,341 +9736,352 @@ class _AdminPlatformFeeTabState extends ConsumerState<_AdminPlatformFeeTab> {
                 final leftFeeColumn = Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-            AdminStudioGroupCard(
-              title: 'Tổng quan phí nền tảng',
-              child: LayoutBuilder(
-                builder: (ctx, constraints) {
-                  final isNarrow = constraints.maxWidth < 520 ||
-                      MediaQuery.textScalerOf(ctx).scale(1) > 1.35;
-                  final cards = [
-                    AdminStudioKpiCard(
-                      label: 'Phí sàn hiện tại',
-                      value: '$activeFeePct%',
-                      subtitle: 'Áp dụng chung toàn bộ ứng dụng',
-                      icon: LucideIcons.badgePercent,
-                    ),
-                    AdminStudioKpiCard(
-                      label: 'Tổng phí đã thu',
-                      value: MoneyFormatter.formatVnd(_totalPlatformRevenue),
-                      subtitle: 'Doanh thu tích lũy nền tảng',
-                      icon: LucideIcons.wallet,
-                    ),
-                  ];
-
-                  if (isNarrow) {
-                    return Column(
-                      children: [
-                        cards[0],
-                        const SizedBox(height: 10),
-                        cards[1],
-                      ],
-                    );
-                  }
-                  return Row(
-                    children: [
-                      Expanded(child: cards[0]),
-                      const SizedBox(width: 10),
-                      Expanded(child: cards[1]),
-                    ],
-                  );
-                },
-              ),
-            ),
-
-            const SizedBox(height: 14),
-
-            // 2. Banner Scheduled (nếu có lịch chờ)
-            if (_scheduledFee != null) ...[
-              AdminStudioGroupCard(
-                title: 'Kế hoạch điều chỉnh phí đã được lên lịch',
-                trailing: _buildStatusBadge('scheduled'),
-                child: AdminStudioInnerCard(
-                  warningHighlight: true,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          const Icon(
-                            LucideIcons.calendarClock,
-                            color: AdminStudioTokens.warningInk,
-                            size: 18,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Mức phí mới: ${_scheduledFee!['feePct']}% (Thay đổi từ $activeFeePct%)',
-                              style: AdminStudioTokens.cardTitle,
+                    AdminStudioGroupCard(
+                      title: 'Tổng quan phí nền tảng',
+                      child: LayoutBuilder(
+                        builder: (ctx, constraints) {
+                          final isNarrow = constraints.maxWidth < 520 ||
+                              MediaQuery.textScalerOf(ctx).scale(1) > 1.35;
+                          final cards = [
+                            AdminStudioKpiCard(
+                              label: 'Phí sàn hiện tại',
+                              value: '$activeFeePct%',
+                              subtitle: 'Áp dụng chung toàn bộ ứng dụng',
+                              icon: LucideIcons.badgePercent,
                             ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Thời điểm có hiệu lực: ${_formatIsoDate(_scheduledFee!['effectiveAt']?.toString())}',
-                        style: AdminStudioTokens.cardSubtitle,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Thời gian còn lại: ${_formatCountdown((_scheduledFee!['countdownSeconds'] as num?)?.toInt() ?? 0)}',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: AdminStudioTokens.warningInk,
-                        ),
-                      ),
-                      if (_scheduledFee!['reason'] != null &&
-                          '${_scheduledFee!['reason']}'.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        Text(
-                          'Lý do thông báo: ${_scheduledFee!['reason']}',
-                          style: AdminStudioTokens.bodyRegular.copyWith(
-                            fontStyle: FontStyle.italic,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 14),
-                      Wrap(
-                        spacing: 12,
-                        runSpacing: 10,
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          const Text(
-                            'Toàn bộ Host đã được gửi thông báo. Các đơn đặt phòng tạo trước thời điểm hiệu lực vẫn áp dụng mức phí cũ.',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: AdminStudioTokens.inkSecondary,
+                            AdminStudioKpiCard(
+                              label: 'Tổng phí đã thu',
+                              value: MoneyFormatter.formatVnd(
+                                  _totalPlatformRevenue),
+                              subtitle: 'Doanh thu tích lũy nền tảng',
+                              icon: LucideIcons.wallet,
                             ),
-                          ),
-                          OutlinedButton(
-                            onPressed:
-                                _submitting ? null : _handleCancelSchedule,
-                            style: _kPillOutlinedStyle.copyWith(
-                              foregroundColor: const WidgetStatePropertyAll(
-                                AdminStudioTokens.dangerInk,
-                              ),
-                              side: const WidgetStatePropertyAll(
-                                BorderSide(color: AdminStudioTokens.dangerInk),
-                              ),
-                            ),
-                            child: const Text('Hủy lịch'),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-            ],
+                          ];
 
-            // 3. Form lên lịch điều chỉnh phí mới
-            AdminStudioGroupCard(
-              title: 'Lên lịch điều chỉnh phí nền tảng mới',
-              child: AdminStudioInnerCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Mức phí mới sẽ có hiệu lực sau đúng 7 ngày và hệ thống sẽ tự động gửi thông báo đến toàn bộ các Host.',
-                      style: AdminStudioTokens.cardSubtitle,
+                          if (isNarrow) {
+                            return Column(
+                              children: [
+                                cards[0],
+                                const SizedBox(height: 10),
+                                cards[1],
+                              ],
+                            );
+                          }
+                          return Row(
+                            children: [
+                              Expanded(child: cards[0]),
+                              const SizedBox(width: 10),
+                              Expanded(child: cards[1]),
+                            ],
+                          );
+                        },
+                      ),
                     ),
+
                     const SizedBox(height: 14),
-                    TextField(
-                      controller: _feeCtrl,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      style: AdminStudioTokens.bodyRegular,
-                      decoration: _multilineInputDecoration(
-                        labelText: 'Tỷ lệ phí mới (%)',
-                        hintText: 'Ví dụ: 12',
-                      ).copyWith(
-                        prefixIcon: const Icon(
-                          LucideIcons.percent,
-                          size: 16,
-                          color: AdminStudioTokens.iconMuted,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _reasonCtrl,
-                      maxLines: 2,
-                      style: AdminStudioTokens.bodyRegular,
-                      decoration: _multilineInputDecoration(
-                        labelText: 'Lý do điều chỉnh (gửi đến Host)',
-                        hintText:
-                            'Ví dụ: Nâng cấp hạ tầng dịch vụ và mở rộng tính năng hỗ trợ khách...',
-                      ).copyWith(
-                        prefixIcon: const Icon(
-                          LucideIcons.messageSquare,
-                          size: 16,
-                          color: AdminStudioTokens.iconMuted,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: ElevatedButton.icon(
-                        style: _kPillElevatedStyle,
-                        onPressed: (_submitting || _scheduledFee != null)
-                            ? null
-                            : _handleSchedule,
-                        icon: _submitting
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
+
+                    // 2. Banner Scheduled (nếu có lịch chờ)
+                    if (_scheduledFee != null) ...[
+                      AdminStudioGroupCard(
+                        title: 'Kế hoạch điều chỉnh phí đã được lên lịch',
+                        trailing: _buildStatusBadge('scheduled'),
+                        child: AdminStudioInnerCard(
+                          warningHighlight: true,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(
+                                    LucideIcons.calendarClock,
+                                    color: AdminStudioTokens.warningInk,
+                                    size: 18,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      'Mức phí mới: ${_scheduledFee!['feePct']}% (Thay đổi từ $activeFeePct%)',
+                                      style: AdminStudioTokens.cardTitle,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                'Thời điểm có hiệu lực: ${_formatIsoDate(_scheduledFee!['effectiveAt']?.toString())}',
+                                style: AdminStudioTokens.cardSubtitle,
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Thời gian còn lại: ${_formatCountdown((_scheduledFee!['countdownSeconds'] as num?)?.toInt() ?? 0)}',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: AdminStudioTokens.warningInk,
                                 ),
-                              )
-                            : const Icon(LucideIcons.send, size: 16),
-                        label: Text(
-                          _scheduledFee != null
-                              ? 'Đang có lịch chờ'
-                              : 'Lên lịch áp dụng (Sau 7 ngày) & Thông báo',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                              ),
+                              if (_scheduledFee!['reason'] != null &&
+                                  '${_scheduledFee!['reason']}'.isNotEmpty) ...[
+                                const SizedBox(height: 8),
+                                Text(
+                                  'Lý do thông báo: ${_scheduledFee!['reason']}',
+                                  style: AdminStudioTokens.bodyRegular.copyWith(
+                                    fontStyle: FontStyle.italic,
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: 14),
+                              Wrap(
+                                spacing: 12,
+                                runSpacing: 10,
+                                alignment: WrapAlignment.spaceBetween,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  const Text(
+                                    'Toàn bộ Host đã được gửi thông báo. Các đơn đặt phòng tạo trước thời điểm hiệu lực vẫn áp dụng mức phí cũ.',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: AdminStudioTokens.inkSecondary,
+                                    ),
+                                  ),
+                                  OutlinedButton(
+                                    onPressed: _submitting
+                                        ? null
+                                        : _handleCancelSchedule,
+                                    style: _kPillOutlinedStyle.copyWith(
+                                      foregroundColor:
+                                          const WidgetStatePropertyAll(
+                                        AdminStudioTokens.dangerInk,
+                                      ),
+                                      side: const WidgetStatePropertyAll(
+                                        BorderSide(
+                                            color: AdminStudioTokens.dangerInk),
+                                      ),
+                                    ),
+                                    child: const Text('Hủy lịch'),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+
+                    // 3. Form lên lịch điều chỉnh phí mới
+                    AdminStudioGroupCard(
+                      title: 'Lên lịch điều chỉnh phí nền tảng mới',
+                      child: AdminStudioInnerCard(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Mức phí mới sẽ có hiệu lực sau đúng 7 ngày và hệ thống sẽ tự động gửi thông báo đến toàn bộ các Host.',
+                              style: AdminStudioTokens.cardSubtitle,
+                            ),
+                            const SizedBox(height: 14),
+                            TextField(
+                              controller: _feeCtrl,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                      decimal: true),
+                              style: AdminStudioTokens.bodyRegular,
+                              decoration: _multilineInputDecoration(
+                                labelText: 'Tỷ lệ phí mới (%)',
+                                hintText: 'Ví dụ: 12',
+                              ).copyWith(
+                                prefixIcon: const Icon(
+                                  LucideIcons.percent,
+                                  size: 16,
+                                  color: AdminStudioTokens.iconMuted,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            TextField(
+                              controller: _reasonCtrl,
+                              maxLines: 2,
+                              style: AdminStudioTokens.bodyRegular,
+                              decoration: _multilineInputDecoration(
+                                labelText: 'Lý do điều chỉnh (gửi đến Host)',
+                                hintText:
+                                    'Ví dụ: Nâng cấp hạ tầng dịch vụ và mở rộng tính năng hỗ trợ khách...',
+                              ).copyWith(
+                                prefixIcon: const Icon(
+                                  LucideIcons.messageSquare,
+                                  size: 16,
+                                  color: AdminStudioTokens.iconMuted,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: ElevatedButton.icon(
+                                style: _kPillElevatedStyle,
+                                onPressed:
+                                    (_submitting || _scheduledFee != null)
+                                        ? null
+                                        : _handleSchedule,
+                                icon: _submitting
+                                    ? const SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : const Icon(LucideIcons.send, size: 16),
+                                label: Text(
+                                  _scheduledFee != null
+                                      ? 'Đang có lịch chờ'
+                                      : 'Lên lịch áp dụng (Sau 7 ngày) & Thông báo',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                  ],
-                ),
-              ),
-            ),
                   ],
                 );
 
                 // 4. Lịch sử thay đổi phí (Audit Timeline)
                 final historyCard = AdminStudioGroupCard(
                   title: 'Lịch sử thay đổi phí nền tảng',
-              child: _loading
-                  ? const AdminStudioInnerCard(
-                      child: Center(
-                        child: Padding(
-                          padding: EdgeInsets.all(20),
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: AdminStudioTokens.obsidian,
-                          ),
-                        ),
-                      ),
-                    )
-                  : _history.isEmpty
+                  child: _loading
                       ? const AdminStudioInnerCard(
-                          child: Padding(
-                            padding: EdgeInsets.all(16),
-                            child: Center(
-                              child: Text(
-                                'Chưa có lịch sử thay đổi.',
-                                style: AdminStudioTokens.cardSubtitle,
+                          child: Center(
+                            child: Padding(
+                              padding: EdgeInsets.all(20),
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: AdminStudioTokens.obsidian,
                               ),
                             ),
                           ),
                         )
-                      : Column(
-                          children: [
-                            for (var idx = 0; idx < _history.length; idx++) ...[
-                              if (idx > 0)
-                                const Divider(
-                                  height: 1,
-                                  thickness: 1,
-                                  color: AdminStudioTokens.bentoCardBorder,
+                      : _history.isEmpty
+                          ? const AdminStudioInnerCard(
+                              child: Padding(
+                                padding: EdgeInsets.all(16),
+                                child: Center(
+                                  child: Text(
+                                    'Chưa có lịch sử thay đổi.',
+                                    style: AdminStudioTokens.cardSubtitle,
+                                  ),
                                 ),
-                              Builder(
-                                builder: (ctx) {
-                                  final item = _history[idx];
-                                  final fee = item['feePct'] ?? 0;
-                                  final status = '${item['status']}';
-                                  final effectiveAt = _formatIsoDate(
-                                    item['effectiveAt']?.toString(),
-                                  );
-                                  final reason = item['reason'];
-
-                                  return Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 14,
-                                      horizontal: 4,
+                              ),
+                            )
+                          : Column(
+                              children: [
+                                for (var idx = 0;
+                                    idx < _history.length;
+                                    idx++) ...[
+                                  if (idx > 0)
+                                    const Divider(
+                                      height: 1,
+                                      thickness: 1,
+                                      color: AdminStudioTokens.bentoCardBorder,
                                     ),
-                                    child: Row(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.center,
-                                      children: [
-                                        Container(
-                                          width: 42,
-                                          height: 42,
-                                          padding: const EdgeInsets.all(5),
-                                          decoration: const BoxDecoration(
-                                            color: AdminStudioTokens.softCircle,
-                                            shape: BoxShape.circle,
-                                          ),
-                                          child: Center(
-                                            child: FittedBox(
-                                              fit: BoxFit.scaleDown,
-                                              child: Text(
-                                                '$fee%',
-                                                maxLines: 1,
-                                                style: const TextStyle(
-                                                  fontSize: 13,
-                                                  fontWeight: FontWeight.w600,
-                                                  color: AdminStudioTokens
-                                                      .inkPrimary,
+                                  Builder(
+                                    builder: (ctx) {
+                                      final item = _history[idx];
+                                      final fee = item['feePct'] ?? 0;
+                                      final status = '${item['status']}';
+                                      final effectiveAt = _formatIsoDate(
+                                        item['effectiveAt']?.toString(),
+                                      );
+                                      final reason = item['reason'];
+
+                                      return Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 14,
+                                          horizontal: 4,
+                                        ),
+                                        child: Row(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.center,
+                                          children: [
+                                            Container(
+                                              width: 42,
+                                              height: 42,
+                                              padding: const EdgeInsets.all(5),
+                                              decoration: const BoxDecoration(
+                                                color: AdminStudioTokens
+                                                    .softCircle,
+                                                shape: BoxShape.circle,
+                                              ),
+                                              child: Center(
+                                                child: FittedBox(
+                                                  fit: BoxFit.scaleDown,
+                                                  child: Text(
+                                                    '$fee%',
+                                                    maxLines: 1,
+                                                    style: const TextStyle(
+                                                      fontSize: 13,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      color: AdminStudioTokens
+                                                          .inkPrimary,
+                                                    ),
+                                                  ),
                                                 ),
                                               ),
                                             ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 12),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                'Mức phí: $fee%',
-                                                style:
-                                                    AdminStudioTokens.cardTitle,
-                                              ),
-                                              const SizedBox(height: 4),
-                                              Text(
-                                                'Thời điểm hiệu lực: $effectiveAt',
-                                                style: AdminStudioTokens
-                                                    .cardSubtitle,
-                                              ),
-                                              if (reason != null &&
-                                                  '$reason'.isNotEmpty) ...[
-                                                const SizedBox(height: 3),
-                                                Text(
-                                                  'Ghi chú: $reason',
-                                                  style: AdminStudioTokens
-                                                      .bodyRegular
-                                                      .copyWith(
-                                                    fontSize: 12,
-                                                    fontStyle: FontStyle.italic,
+                                            const SizedBox(width: 12),
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    'Mức phí: $fee%',
+                                                    style: AdminStudioTokens
+                                                        .cardTitle,
                                                   ),
-                                                ),
-                                              ],
-                                            ],
-                                          ),
+                                                  const SizedBox(height: 4),
+                                                  Text(
+                                                    'Thời điểm hiệu lực: $effectiveAt',
+                                                    style: AdminStudioTokens
+                                                        .cardSubtitle,
+                                                  ),
+                                                  if (reason != null &&
+                                                      '$reason'.isNotEmpty) ...[
+                                                    const SizedBox(height: 3),
+                                                    Text(
+                                                      'Ghi chú: $reason',
+                                                      style: AdminStudioTokens
+                                                          .bodyRegular
+                                                          .copyWith(
+                                                        fontSize: 12,
+                                                        fontStyle:
+                                                            FontStyle.italic,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ],
+                                              ),
+                                            ),
+                                            const SizedBox(width: 12),
+                                            ConstrainedBox(
+                                              constraints: const BoxConstraints(
+                                                maxWidth: 132,
+                                              ),
+                                              child: _buildStatusBadge(status),
+                                            ),
+                                          ],
                                         ),
-                                        const SizedBox(width: 12),
-                                        ConstrainedBox(
-                                          constraints: const BoxConstraints(
-                                            maxWidth: 132,
-                                          ),
-                                          child: _buildStatusBadge(status),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                },
-                              ),
-                            ],
-                          ],
-                        ),
+                                      );
+                                    },
+                                  ),
+                                ],
+                              ],
+                            ),
                 );
 
                 if (isDesktopFee) {
@@ -10149,9 +10187,9 @@ class _AdminDisbursementsTabState
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surfaceBase,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: const BorderSide(color: AppColors.border),
+        shape: const RoundedRectangleBorder(
+          borderRadius: AppRadii.roundedModal,
+          side: BorderSide(color: AppColors.border),
         ),
         title: const Row(
           children: [
@@ -10379,9 +10417,9 @@ class _AdminDisbursementsTabState
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surfaceBase,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: const BorderSide(color: AppColors.border),
+        shape: const RoundedRectangleBorder(
+          borderRadius: AppRadii.roundedModal,
+          side: BorderSide(color: AppColors.border),
         ),
         title: const Text(
           'Từ chối yêu cầu rút tiền',
@@ -10475,9 +10513,9 @@ class _AdminDisbursementsTabState
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surfaceBase,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: const BorderSide(color: AppColors.border),
+        shape: const RoundedRectangleBorder(
+          borderRadius: AppRadii.roundedModal,
+          side: BorderSide(color: AppColors.border),
         ),
         title: const Row(
           children: [
@@ -10629,9 +10667,9 @@ class _AdminDisbursementsTabState
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surfaceBase,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: const BorderSide(color: AppColors.border),
+        shape: const RoundedRectangleBorder(
+          borderRadius: AppRadii.roundedModal,
+          side: BorderSide(color: AppColors.border),
         ),
         title: const Text(
           'Từ chối hoàn tiền',
@@ -11285,9 +11323,11 @@ class _AdminDisbursementsTabState
                         ? bankName.substring(0, 6).toUpperCase()
                         : bankName.toUpperCase(),
                     style: const TextStyle(
-                        color: AppColors.textInverse,
-                        fontSize: 9,
-                        fontWeight: FontWeight.w700),
+                      color: AppColors.textInverse,
+                      fontSize: 11,
+                      height: 1.2,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -11340,9 +11380,11 @@ class _AdminDisbursementsTabState
                     side: const BorderSide(color: AppColors.border),
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(8)),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    minimumSize: const Size(0, 36),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.s16,
+                      vertical: AppSpacing.s8,
+                    ),
+                    minimumSize: const Size(0, AppSpacing.touchMin),
                   ),
                   child: const Text('Từ chối'),
                 ),
@@ -11360,8 +11402,10 @@ class _AdminDisbursementsTabState
                       shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(8)),
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 8),
-                      minimumSize: const Size(0, 36),
+                        horizontal: AppSpacing.s16,
+                        vertical: AppSpacing.s8,
+                      ),
+                      minimumSize: const Size(0, AppSpacing.touchMin),
                     ),
                   ),
                 if (status == 'approved')
@@ -11378,8 +11422,10 @@ class _AdminDisbursementsTabState
                       shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(8)),
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 8),
-                      minimumSize: const Size(0, 36),
+                        horizontal: AppSpacing.s16,
+                        vertical: AppSpacing.s8,
+                      ),
+                      minimumSize: const Size(0, AppSpacing.touchMin),
                     ),
                   ),
                 ElevatedButton.icon(
@@ -11399,9 +11445,11 @@ class _AdminDisbursementsTabState
                     elevation: 0,
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(8)),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    minimumSize: const Size(0, 36),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.s16,
+                      vertical: AppSpacing.s8,
+                    ),
+                    minimumSize: const Size(0, AppSpacing.touchMin),
                   ),
                 ),
               ],
@@ -11488,9 +11536,11 @@ class _AdminDisbursementsTabState
                         ? bankName.substring(0, 6).toUpperCase()
                         : bankName.toUpperCase(),
                     style: const TextStyle(
-                        color: AppColors.textInverse,
-                        fontSize: 9,
-                        fontWeight: FontWeight.w700),
+                      color: AppColors.textInverse,
+                      fontSize: 11,
+                      height: 1.2,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -11540,9 +11590,11 @@ class _AdminDisbursementsTabState
                     side: const BorderSide(color: AppColors.border),
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(8)),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    minimumSize: const Size(0, 36),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.s16,
+                      vertical: AppSpacing.s8,
+                    ),
+                    minimumSize: const Size(0, AppSpacing.touchMin),
                   ),
                   child: const Text('Từ chối'),
                 ),
@@ -11563,9 +11615,11 @@ class _AdminDisbursementsTabState
                     elevation: 0,
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(8)),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    minimumSize: const Size(0, 36),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.s16,
+                      vertical: AppSpacing.s8,
+                    ),
+                    minimumSize: const Size(0, AppSpacing.touchMin),
                   ),
                 ),
               ],
@@ -12111,7 +12165,9 @@ class _AdminLogsTabState extends ConsumerState<_AdminLogsTab> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        shape: const RoundedRectangleBorder(
+          borderRadius: AppRadii.roundedModal,
+        ),
         title: Row(
           children: [
             AdminSolidBadge(
@@ -12119,20 +12175,21 @@ class _AdminLogsTabState extends ConsumerState<_AdminLogsTab> {
               backgroundColor: badgeColor,
               minWidth: 84,
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: AppSpacing.s12),
             Expanded(
               child: Text(
                 '${row['action'] ?? 'Chi tiết nhật ký'}',
                 style: const TextStyle(
                   fontSize: 16,
+                  height: 1.3,
                   fontWeight: FontWeight.w700,
                 ),
               ),
             ),
           ],
         ),
-        content: SizedBox(
-          width: 480,
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
           child: SingleChildScrollView(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -12140,18 +12197,21 @@ class _AdminLogsTabState extends ConsumerState<_AdminLogsTab> {
               children: [
                 Text(
                   'Thời gian: ${_formatDateTime(row['createdAt']?.toString())}',
-                  style: const TextStyle(fontSize: 13, color: Color(0xFF4B5563)),
+                  style:
+                      const TextStyle(fontSize: 13, color: Color(0xFF4B5563)),
                 ),
                 const SizedBox(height: 6),
                 Text(
                   'Người thực hiện: ${row['actorName'] ?? 'Hệ thống'}',
-                  style: const TextStyle(fontSize: 13, color: Color(0xFF4B5563)),
+                  style:
+                      const TextStyle(fontSize: 13, color: Color(0xFF4B5563)),
                 ),
                 const SizedBox(height: 6),
                 Text(
                   'Đối tượng / IP: ${row['targetSummary'] ?? '—'}'
                   '${row['ipAddress'] != null ? ' · ${row['ipAddress']}' : ''}',
-                  style: const TextStyle(fontSize: 13, color: Color(0xFF4B5563)),
+                  style:
+                      const TextStyle(fontSize: 13, color: Color(0xFF4B5563)),
                 ),
                 const SizedBox(height: 14),
                 const Text(
@@ -12165,7 +12225,8 @@ class _AdminLogsTabState extends ConsumerState<_AdminLogsTab> {
                   decoration: BoxDecoration(
                     color: AdminStudioTokens.bentoSoftPanel,
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: AdminStudioTokens.bentoCardBorder),
+                    border:
+                        Border.all(color: AdminStudioTokens.bentoCardBorder),
                   ),
                   child: SelectableText(
                     metadataStr,
@@ -12294,7 +12355,8 @@ class _AdminLogsTabState extends ConsumerState<_AdminLogsTab> {
                       controller: _searchCtrl,
                       onChanged: (v) {
                         _debounce?.cancel();
-                        _debounce = Timer(const Duration(milliseconds: 350), () {
+                        _debounce =
+                            Timer(const Duration(milliseconds: 350), () {
                           if (!mounted) return;
                           setState(() {
                             _search = v.trim();

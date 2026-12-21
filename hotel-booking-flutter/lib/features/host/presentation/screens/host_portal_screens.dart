@@ -11,6 +11,9 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../app/di/providers.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../core/haptics/app_haptics.dart';
+import '../../../../app/theme/app_radii.dart';
+import '../../../../app/theme/app_spacing.dart';
 import '../../../../l10n/l10n.dart';
 import '../../../../shared/widgets/app_dialog.dart';
 import '../../../../shared/widgets/app_header.dart';
@@ -137,16 +140,18 @@ enum HostPortalSection {
   }
 }
 
+// Bộ định dạng VND tĩnh dùng chung giúp loại bỏ chi phí khởi tạo lại `NumberFormat.currency` hàng trăm lần mỗi khung hình.
+final NumberFormat _hostVndFormatter = NumberFormat.currency(
+  locale: 'vi_VN',
+  symbol: '₫',
+  decimalDigits: 0,
+);
+
 /// Định dạng giá trị số bất kỳ sang chuỗi tiền tệ `VND` nguyên chuẩn dành cho bảng biểu Chủ nhà.
 String formatHostVnd(dynamic value) {
   final numVal =
       value is num ? value.toDouble() : (double.tryParse('${value ?? 0}') ?? 0);
-  final formatter = NumberFormat.currency(
-    locale: 'vi_VN',
-    symbol: '₫',
-    decimalDigits: 0,
-  );
-  return formatter.format(numVal);
+  return _hostVndFormatter.format(numVal);
 }
 
 /// Giải thuật rút gọn số tiền `VND` theo đơn vị triệu (`Tr`) và nghìn (`k`) dùng dấu phẩy thập phân chuẩn tiếng Việt cho ô lịch hẹp.
@@ -406,12 +411,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       vsync: this,
       duration: const Duration(milliseconds: 220),
     );
-    _messageInputCtrl.addListener(() {
-      if (mounted) setState(() {});
-    });
-    _desktopSearchCtrl.addListener(() {
-      if (mounted) setState(() {});
-    });
+    // Đã tách lắng nghe `_messageInputCtrl` sang `HostChatComposerBar` và `_desktopSearchCtrl` sang `ValueListenableBuilder`
+    // để triệt tiêu hoàn toàn bão `setState(() {})` trên toàn màn hình 24.000 dòng sau mỗi phím bấm.
 
     final vnNow = DateTime.now().toUtc().add(const Duration(hours: 7));
     _calendarMonth = vnNow.month;
@@ -589,6 +590,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
   }
 
   void _switchSection(HostPortalSection section, {String? editListingId}) {
+    AppHaptics.selection();
     setState(() {
       _activeSection = section;
       _inChatDetailView = false;
@@ -729,7 +731,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(32)),
+        shape:
+            const RoundedRectangleBorder(borderRadius: AppRadii.roundedModal),
         title: const Text('Xác nhận xóa chỗ nghỉ'),
         content: Text(
           'Bạn chắc chắn muốn xóa chỗ nghỉ "$title"? Thao tác này không thể hoàn tác.',
@@ -807,7 +810,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
         context: context,
         builder: (ctx) => AlertDialog(
           shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(32)),
+              const RoundedRectangleBorder(borderRadius: AppRadii.roundedModal),
           title: Text('Hủy booking #$bookingId'),
           content: TextField(
             key: const Key('booking_cancel_reason_input'),
@@ -1022,7 +1025,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
         builder: (ctx) => AlertDialog(
           key: const Key('calendar_bulk_confirm_dialog'),
           shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(32)),
+              const RoundedRectangleBorder(borderRadius: AppRadii.roundedModal),
           title: const Text('Xác nhận cập nhật lịch lưu trú'),
           content: Text(
             'Bạn sắp cập nhật ${validation.editableDates.length} ngày đã chọn:\n'
@@ -1416,8 +1419,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       case 'month':
       default:
         final mStart = DateTime(_reportSelectedYear, _reportSelectedMonth, 1);
-        final mEnd =
-            DateTime(_reportSelectedYear, _reportSelectedMonth + 1, 0);
+        final mEnd = DateTime(_reportSelectedYear, _reportSelectedMonth + 1, 0);
         return (
           from: fmt(mStart),
           to: fmt(mEnd),
@@ -1733,9 +1735,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                         width: 38,
                         height: 4,
                         margin: const EdgeInsets.only(bottom: 14),
-                        decoration: BoxDecoration(
+                        decoration: const BoxDecoration(
                           color: HostStudioTokens.hairline,
-                          borderRadius: BorderRadius.circular(99),
+                          borderRadius: AppRadii.roundedPill,
                         ),
                       ),
                     ),
@@ -2197,9 +2199,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                   '')
               .toString()
               .trim();
-          final profileEmail = (authUser?.email ??
-                  _hostProfile?['email'] ??
-                  '')
+          final profileEmail = (authUser?.email ?? _hostProfile?['email'] ?? '')
               .toString()
               .trim();
           final headerEyebrow = isOverview
@@ -3823,14 +3823,14 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
   }
 
   DateTime _resolveHostSinceDate() {
-    final rawProfileDate = (_hostProfile?['hostApprovedAt'] ??
-            _hostProfile?['createdAt'] ??
-            '')
-        .toString()
-        .trim();
+    final rawProfileDate =
+        (_hostProfile?['hostApprovedAt'] ?? _hostProfile?['createdAt'] ?? '')
+            .toString()
+            .trim();
     final parsedProfile = DateTime.tryParse(rawProfileDate)?.toLocal();
     if (parsedProfile != null) {
-      return DateTime(parsedProfile.year, parsedProfile.month, parsedProfile.day);
+      return DateTime(
+          parsedProfile.year, parsedProfile.month, parsedProfile.day);
     }
 
     DateTime? earliest;
@@ -3887,10 +3887,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
   bool _canShiftBentoReportPeriod(int delta) {
     switch (_reportMode) {
       case 'week':
-        final shifted =
-            _reportSelectedWeekDate.add(Duration(days: 7 * delta));
-        final weekStart =
-            shifted.subtract(Duration(days: shifted.weekday - 1));
+        final shifted = _reportSelectedWeekDate.add(Duration(days: 7 * delta));
+        final weekStart = shifted.subtract(Duration(days: shifted.weekday - 1));
         return !_isReportWeekDisabled(
           DateTime(weekStart.year, weekStart.month, weekStart.day),
         );
@@ -3928,9 +3926,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     final isDesktop = MediaQuery.sizeOf(context).width >= 720;
     String pickerMode = _reportMode;
     String? drillReturnMode;
-    int yearGridStart = (_reportSelectedYear >= 2021 && _reportSelectedYear <= 2032)
-        ? 2021
-        : (_reportSelectedYear - 5);
+    int yearGridStart =
+        (_reportSelectedYear >= 2021 && _reportSelectedYear <= 2032)
+            ? 2021
+            : (_reportSelectedYear - 5);
 
     Widget buildContent(BuildContext ctx, StateSetter setSheetState) {
       return _buildReportPeriodPickerBody(
@@ -4021,7 +4020,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     final canPrevYear = _reportSelectedYear > minYear;
     final canNextYear = _reportSelectedYear < maxYear;
 
-    final selectedMonthDate = DateTime(_reportSelectedYear, _reportSelectedMonth, 1);
+    final selectedMonthDate =
+        DateTime(_reportSelectedYear, _reportSelectedMonth, 1);
     final canPrevMonth = selectedMonthDate.isAfter(minMonth);
     final canNextMonth = selectedMonthDate.isBefore(maxMonth);
 
@@ -4033,7 +4033,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     ];
 
     // Real Monday–Sunday weeks intersecting the selected month
-    final monthFirstDay = DateTime(_reportSelectedYear, _reportSelectedMonth, 1);
+    final monthFirstDay =
+        DateTime(_reportSelectedYear, _reportSelectedMonth, 1);
     final monthLastDay =
         DateTime(_reportSelectedYear, _reportSelectedMonth + 1, 0);
     final firstWeekStart =
@@ -4084,7 +4085,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
           padding: const EdgeInsets.all(4),
           decoration: BoxDecoration(
             color: HostStudioTokens.groupSurface,
-            borderRadius: BorderRadius.circular(99),
+            borderRadius: AppRadii.roundedPill,
             border: Border.all(color: HostStudioTokens.hairline),
           ),
           child: Row(
@@ -4095,10 +4096,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     color: pickerMode == t.key
                         ? HostStudioTokens.obsidian
                         : Colors.transparent,
-                    borderRadius: BorderRadius.circular(99),
+                    borderRadius: AppRadii.roundedPill,
                     child: InkWell(
                       key: Key('picker_tab_${t.key}'),
-                      borderRadius: BorderRadius.circular(99),
+                      borderRadius: AppRadii.roundedPill,
                       onTap: () => onChangeMode(t.key, returnTo: null),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 8),
@@ -4231,7 +4232,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
               final rangeText =
                   '${DateFormat('dd/MM').format(wStart)} – ${DateFormat('dd/MM/yyyy').format(wEnd)}';
               return Padding(
-                padding: EdgeInsets.only(bottom: wIdx == weeks.length - 1 ? 0 : 8),
+                padding:
+                    EdgeInsets.only(bottom: wIdx == weeks.length - 1 ? 0 : 8),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(12),
                   onTap: isDisabled
@@ -4531,7 +4533,12 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
               final cellWidth = ((constraints.maxWidth - 10) / 2)
                   .floorToDouble()
                   .clamp(120.0, 240.0);
-              const quarterMonths = ['T1 – T3', 'T4 – T6', 'T7 – T9', 'T10 – T12'];
+              const quarterMonths = [
+                'T1 – T3',
+                'T4 – T6',
+                'T7 – T9',
+                'T10 – T12'
+              ];
               return Wrap(
                 spacing: 10,
                 runSpacing: 10,
@@ -4991,8 +4998,13 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
 
   ({
     List<({String label, String value, String note})> kpis,
-    List<({String name, String revenueText, int sharePercent, double progress})>
-        topVillas,
+    List<
+        ({
+          String name,
+          String revenueText,
+          int sharePercent,
+          double progress
+        })> topVillas,
     List<({String label, double value, double amount, bool isPeak})> chartBars,
     String peakBadgeText,
   }) _computeBentoReportAnalytics() {
@@ -5037,8 +5049,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     for (final b in validBookings) {
       var nights = toNum(b['nights'] ?? b['totalNights']).round();
       if (nights <= 0) {
-        final ci = DateTime.tryParse('${b['checkInDate'] ?? b['checkIn'] ?? ''}');
-        final co = DateTime.tryParse('${b['checkOutDate'] ?? b['checkOut'] ?? ''}');
+        final ci =
+            DateTime.tryParse('${b['checkInDate'] ?? b['checkIn'] ?? ''}');
+        final co =
+            DateTime.tryParse('${b['checkOutDate'] ?? b['checkOut'] ?? ''}');
         if (ci != null && co != null && co.isAfter(ci)) {
           nights = co.difference(ci).inDays;
         }
@@ -5120,9 +5134,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     final totalTopRev =
         topSlice.fold<double>(0.0, (sum, item) => sum + item.amount);
     final topVillas = topSlice.map((item) {
-      final share = totalTopRev > 0
-          ? ((item.amount / totalTopRev) * 100).round()
-          : 0;
+      final share =
+          totalTopRev > 0 ? ((item.amount / totalTopRev) * 100).round() : 0;
       final progress =
           totalTopRev > 0 ? (item.amount / totalTopRev).clamp(0.0, 1.0) : 0.0;
       return (
@@ -5237,8 +5250,13 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     String exportedAt,
     List<({String label, String value, String note})> kpis,
     List<({String name, String revenueText, int sharePercent})> topVillas,
-    List<({String label, String grossText, String hostText, String bookingsText})>
-        seriesRows,
+    List<
+        ({
+          String label,
+          String grossText,
+          String hostText,
+          String bookingsText
+        })> seriesRows,
   }) _buildReportExportSnapshot() {
     final authUser = ref.read(authNotifierProvider).valueOrNull;
     final rawHostName = (_hostProfile?['fullName'] ??
@@ -5952,7 +5970,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        shape:
+            const RoundedRectangleBorder(borderRadius: AppRadii.roundedModal),
         title: Row(
           children: [
             Container(
@@ -7297,9 +7316,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                         width: 38,
                         height: 4,
                         margin: const EdgeInsets.only(bottom: 14),
-                        decoration: BoxDecoration(
+                        decoration: const BoxDecoration(
                           color: HostStudioTokens.hairline,
-                          borderRadius: BorderRadius.circular(99),
+                          borderRadius: AppRadii.roundedPill,
                         ),
                       ),
                     ),
@@ -7498,9 +7517,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                       width: 38,
                       height: 4,
                       margin: const EdgeInsets.only(bottom: 14),
-                      decoration: BoxDecoration(
+                      decoration: const BoxDecoration(
                         color: HostStudioTokens.hairline,
-                        borderRadius: BorderRadius.circular(99),
+                        borderRadius: AppRadii.roundedPill,
                       ),
                     ),
                   ),
@@ -8250,25 +8269,27 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                           child: OutlinedButton.icon(
                             key: const Key('guest_contact_call_phone_btn'),
                             style: OutlinedButton.styleFrom(
-                              minimumSize: const Size(0, 36),
+                              minimumSize: const Size(0, AppSpacing.touchMin),
                               backgroundColor: HostStudioTokens.cardSurface,
                               foregroundColor: HostStudioTokens.inkPrimary,
                               side: const BorderSide(
                                 color: HostStudioTokens.hairline,
                               ),
                               shape: const StadiumBorder(),
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 10),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppSpacing.s12,
+                              ),
                             ),
                             icon: const Icon(
                               LucideIcons.phoneCall,
-                              size: 13.5,
+                              size: 14,
                               color: HostStudioTokens.iconInk,
                             ),
                             label: const Text(
                               'Gọi điện',
                               style: TextStyle(
                                 fontSize: 12,
+                                height: 1.25,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
@@ -8276,22 +8297,23 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                 _launchPhoneCall(context, cleanPhone),
                           ),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: AppSpacing.s8),
                         Expanded(
                           child: ElevatedButton.icon(
                             key: const Key('guest_contact_zalo_btn'),
                             style: ElevatedButton.styleFrom(
-                              minimumSize: const Size(0, 36),
+                              minimumSize: const Size(0, AppSpacing.touchMin),
                               backgroundColor: const Color(0xFF0068FF),
                               foregroundColor: Colors.white,
                               elevation: 0,
                               shape: const StadiumBorder(),
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 10),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppSpacing.s12,
+                              ),
                             ),
                             icon: const Icon(
                               LucideIcons.messageCircle,
-                              size: 13.5,
+                              size: 14,
                               color: Colors.white,
                             ),
                             label: const Text(
@@ -8408,18 +8430,20 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     OutlinedButton.icon(
                       key: const Key('guest_contact_send_email_btn'),
                       style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 36),
+                        minimumSize: const Size(0, AppSpacing.touchMin),
                         backgroundColor: HostStudioTokens.cardSurface,
                         foregroundColor: HostStudioTokens.inkPrimary,
                         side: const BorderSide(
                           color: HostStudioTokens.hairline,
                         ),
                         shape: const StadiumBorder(),
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.s12,
+                        ),
                       ),
                       icon: const Icon(
                         LucideIcons.send,
-                        size: 13.5,
+                        size: 14,
                         color: HostStudioTokens.iconInk,
                       ),
                       label: const Text(
@@ -9764,19 +9788,22 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                   ),
                                 ),
                                 const SizedBox(height: 1),
-                                Text(
-                                  formatCompactHostVnd(day.effectivePrice),
-                                  maxLines: 1,
-                                  style: TextStyle(
-                                    fontSize: 9,
-                                    height: 1.1,
-                                    fontWeight: FontWeight.w600,
-                                    color: priceColor,
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    formatCompactHostVnd(day.effectivePrice),
+                                    maxLines: 1,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      height: 1.2,
+                                      fontWeight: FontWeight.w600,
+                                      color: priceColor,
+                                    ),
                                   ),
                                 ),
                                 if (isBooked)
                                   Container(
-                                    margin: const EdgeInsets.only(top: 1.5),
+                                    margin: const EdgeInsets.only(top: 2),
                                     width: 4,
                                     height: 4,
                                     decoration: const BoxDecoration(
@@ -9786,14 +9813,17 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                   )
                                 else if (isBlocked && !isSelected)
                                   const Padding(
-                                    padding: EdgeInsets.only(top: 0.5),
-                                    child: Text(
-                                      'Khóa',
-                                      style: TextStyle(
-                                        fontSize: 7.5,
-                                        height: 1.05,
-                                        fontWeight: FontWeight.w700,
-                                        color: Color(0xFFBE123C),
+                                    padding: EdgeInsets.only(top: 1),
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(
+                                        'Khóa',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          height: 1.2,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFFBE123C),
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -10594,9 +10624,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                         width: 38,
                         height: 4,
                         margin: const EdgeInsets.only(bottom: 14),
-                        decoration: BoxDecoration(
+                        decoration: const BoxDecoration(
                           color: HostStudioTokens.hairline,
-                          borderRadius: BorderRadius.circular(99),
+                          borderRadius: AppRadii.roundedPill,
                         ),
                       ),
                     ),
@@ -11034,9 +11064,12 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
         onTap: onTap,
         borderRadius: pillRadius,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 40),
+          constraints: const BoxConstraints(minHeight: AppSpacing.touchMin),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.s12,
+              vertical: AppSpacing.s8,
+            ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
@@ -11371,12 +11404,14 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                   'guest_card_${display.actions.canCheckIn ? 'checkin' : 'checkout'}_btn_$bookingId',
                 ),
                 style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(0, 42),
+                  minimumSize: const Size(0, AppSpacing.touchMin),
                   backgroundColor: HostStudioTokens.softCircle,
                   foregroundColor: HostStudioTokens.inkPrimary,
                   side: const BorderSide(color: HostStudioTokens.hairline),
                   shape: const StadiumBorder(),
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.s16,
+                  ),
                 ),
                 onPressed: _busyBookingActionId == bookingId
                     ? null
@@ -13470,12 +13505,12 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     foregroundColor: AppColors.textInverse,
                     elevation: 0,
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 8,
+                      horizontal: AppSpacing.s16,
+                      vertical: AppSpacing.s8,
                     ),
-                    minimumSize: const Size(0, 36),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
+                    minimumSize: const Size(0, AppSpacing.touchMin),
+                    shape: const RoundedRectangleBorder(
+                      borderRadius: AppRadii.roundedSm,
                     ),
                   ),
                 ),
@@ -14073,12 +14108,16 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
               );
             }
             return Center(
-              child: Text(
-                bank.code.length > 4 ? bank.code.substring(0, 4) : bank.code,
-                style: const TextStyle(
-                  fontSize: 8,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.textPrimary,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  bank.code.length > 4 ? bank.code.substring(0, 4) : bank.code,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    height: 1.2,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                  ),
                 ),
               ),
             );
@@ -14108,9 +14147,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       builder: (ctx) {
         return AlertDialog(
           backgroundColor: AppColors.surfaceBase,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: const BorderSide(color: AppColors.border),
+          shape: const RoundedRectangleBorder(
+            borderRadius: AppRadii.roundedModal,
+            side: BorderSide(color: AppColors.border),
           ),
           contentPadding: const EdgeInsets.all(20),
           content: Column(
@@ -14714,9 +14753,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                             style: ElevatedButton.styleFrom(
                               backgroundColor: AppColors.primary,
                               foregroundColor: Colors.white,
-                              minimumSize: const Size(130, 42),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
+                              minimumSize: const Size(130, AppSpacing.touchMin),
+                              shape: const RoundedRectangleBorder(
+                                borderRadius: AppRadii.roundedControl,
                               ),
                               elevation: 0,
                             ),
@@ -16692,11 +16731,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     String profileEmail = '',
   }) {
     final isCalendar = _activeSection == HostPortalSection.calendar;
-    final pinBookingsLayout =
-        _activeSection == HostPortalSection.bookings &&
+    final pinBookingsLayout = _activeSection == HostPortalSection.bookings &&
         constraints.maxHeight >= 520;
-    final pinMessagesLayout =
-        _activeSection == HostPortalSection.messages &&
+    final pinMessagesLayout = _activeSection == HostPortalSection.messages &&
         constraints.maxHeight >= 520;
     final topHeader = <Widget>[
       // 1. Top Bar: Logo, Nav pills, notifications, user profile
@@ -17025,7 +17062,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                   child: Material(
                     color: Colors.transparent,
                     child: InkWell(
-                      borderRadius: BorderRadius.circular(99),
+                      borderRadius: AppRadii.roundedPill,
                       onTap: () {
                         setState(() {
                           _listingStatusFilter = f.$1;
@@ -17038,7 +17075,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                           color: isSelected
                               ? const Color(0xFF111827)
                               : Colors.white,
-                          borderRadius: BorderRadius.circular(99),
+                          borderRadius: AppRadii.roundedPill,
                           border: Border.all(
                             color: isSelected
                                 ? const Color(0xFF111827)
@@ -17059,8 +17096,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     ),
                   ),
                 );
-                }).toList(),
-              ),
+              }).toList(),
+            ),
             const Text(
               'Sắp xếp: Mới nhất ∨',
               style: TextStyle(
@@ -17115,8 +17152,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                 runSpacing: 20,
                 children: List.generate(count, (index) {
                   final item = _listings[index];
-                  final title =
-                      (item['title'] ?? 'Palm Villa').toString();
+                  final title = (item['title'] ?? 'Palm Villa').toString();
                   final city = (item['city'] ?? 'Hồ Tràm').toString();
                   final ward = (item['ward'] ?? '').toString();
                   final locStr = ward.isNotEmpty ? '$ward, $city' : city;
@@ -17124,16 +17160,15 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                       item['bedrooms'] ??
                       item['rooms'] ??
                       3;
-                  final bathrooms = item['bathroomCount'] ??
-                      item['bathrooms'] ??
-                      2;
+                  final bathrooms =
+                      item['bathroomCount'] ?? item['bathrooms'] ?? 2;
                   final area = item['area'] ?? 200;
                   final guests = item['maxGuests'] ?? 6;
-                  final price = item['basePrice'] ??
-                      item['pricePerNight'] ??
-                      3500000;
+                  final price =
+                      item['basePrice'] ?? item['pricePerNight'] ?? 3500000;
                   final status = HostListingStatus.fromListingMap(item);
-                  final rawId = '${item['listingId'] ?? item['id'] ?? index + 1}';
+                  final rawId =
+                      '${item['listingId'] ?? item['id'] ?? index + 1}';
                   final idStr = '#PLM-$rawId';
 
                   final effectiveImage = _resolveListingRealImage(item, index);
@@ -17180,21 +17215,27 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                     padding: const EdgeInsets.symmetric(
                                         horizontal: 8, vertical: 3),
                                     decoration: BoxDecoration(
-                                      color: status == HostListingStatus.published
-                                          ? const Color(0xFFECFDF5)
-                                          : (status == HostListingStatus.pendingApproval
-                                              ? const Color(0xFFFFFBEB)
-                                              : const Color(0xFFF3F4F6)),
-                                      borderRadius: BorderRadius.circular(99),
+                                      color:
+                                          status == HostListingStatus.published
+                                              ? const Color(0xFFECFDF5)
+                                              : (status ==
+                                                      HostListingStatus
+                                                          .pendingApproval
+                                                  ? const Color(0xFFFFFBEB)
+                                                  : const Color(0xFFF3F4F6)),
+                                      borderRadius: AppRadii.roundedPill,
                                     ),
                                     child: Text(
                                       status.labelVi,
                                       style: TextStyle(
                                         fontSize: 11,
                                         fontWeight: FontWeight.w700,
-                                        color: status == HostListingStatus.published
+                                        color: status ==
+                                                HostListingStatus.published
                                             ? const Color(0xFF059669)
-                                            : (status == HostListingStatus.pendingApproval
+                                            : (status ==
+                                                    HostListingStatus
+                                                        .pendingApproval
                                                 ? const Color(0xFFD97706)
                                                 : const Color(0xFF4B5563)),
                                       ),
@@ -17208,7 +17249,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                     padding: const EdgeInsets.symmetric(
                                         horizontal: 8, vertical: 3),
                                     decoration: BoxDecoration(
-                                      color: Colors.white.withValues(alpha: 0.9),
+                                      color:
+                                          Colors.white.withValues(alpha: 0.9),
                                       borderRadius: BorderRadius.circular(6),
                                     ),
                                     child: Text(
@@ -17268,8 +17310,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                             children: [
                               RichText(
                                 text: TextSpan(
-                                  style: const TextStyle(
-                                      color: Color(0xFF111827)),
+                                  style:
+                                      const TextStyle(color: Color(0xFF111827)),
                                   children: [
                                     TextSpan(
                                       text: formatHostVnd(price),
@@ -17292,10 +17334,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                 children: [
                                   Material(
                                     color: const Color(0xFF111827),
-                                    borderRadius: BorderRadius.circular(99),
+                                    borderRadius: AppRadii.roundedPill,
                                     child: InkWell(
                                       key: Key('bento_listing_edit_btn_$rawId'),
-                                      borderRadius: BorderRadius.circular(99),
+                                      borderRadius: AppRadii.roundedPill,
                                       onTap: () {
                                         _switchSection(
                                           HostPortalSection.newProperty,
@@ -17371,11 +17413,11 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       role: BookingActionRole.host,
     );
 
-    final successfulBookings = _bookings.where(isSuccessfulHostBooking).toList();
+    final successfulBookings =
+        _bookings.where(isSuccessfulHostBooking).toList();
     final totalRevenueSum = successfulBookings.fold<num>(
       0,
-      (sum, b) =>
-          sum + ((b['totalPrice'] ?? b['totalAmount'] ?? 0) as num),
+      (sum, b) => sum + ((b['totalPrice'] ?? b['totalAmount'] ?? 0) as num),
     );
     final completionPct = _bookings.isNotEmpty
         ? ((successfulBookings.length / _bookings.length) * 100).round()
@@ -17391,10 +17433,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       ('cancelled', 'Đã hủy ($cancelledCount)'),
       ('payment_expired', 'Quá hạn thanh toán ($expiredCount)'),
     ];
-    final effectiveFilter =
-        filterItems.any((f) => f.$1 == _bookingStatusFilter)
-            ? _bookingStatusFilter
-            : 'all';
+    final effectiveFilter = filterItems.any((f) => f.$1 == _bookingStatusFilter)
+        ? _bookingStatusFilter
+        : 'all';
     final filteredBookings = _bookings
         .where(
           (b) => bookingMatchesDisplayStatus(
@@ -17462,8 +17503,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     'Lưu trú: $checkedInCount · Hoàn tất: $completedCount',
                 subtitleColor: const Color(0xFF059669),
                 isSelected: effectiveFilter == 'confirmed',
-                onTap: () =>
-                    setState(() => _bookingStatusFilter = 'confirmed'),
+                onTap: () => setState(() => _bookingStatusFilter = 'confirmed'),
               ),
             ),
             const SizedBox(width: 14),
@@ -17474,8 +17514,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                 subtitle: 'Hoàn tất: $completedCount · Tỷ lệ $completionPct%',
                 subtitleColor: const Color(0xFF059669),
                 isSelected: effectiveFilter == 'completed',
-                onTap: () =>
-                    setState(() => _bookingStatusFilter = 'completed'),
+                onTap: () => setState(() => _bookingStatusFilter = 'completed'),
               ),
             ),
           ],
@@ -17496,7 +17535,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                       child: Material(
                         color: Colors.transparent,
                         child: InkWell(
-                          borderRadius: BorderRadius.circular(99),
+                          borderRadius: AppRadii.roundedPill,
                           onTap: () {
                             setState(() {
                               _bookingStatusFilter = f.$1;
@@ -17509,7 +17548,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                               color: isSelected
                                   ? const Color(0xFF111827)
                                   : Colors.white,
-                              borderRadius: BorderRadius.circular(99),
+                              borderRadius: AppRadii.roundedPill,
                               border: Border.all(
                                 color: isSelected
                                     ? const Color(0xFF111827)
@@ -17638,16 +17677,14 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
               ? guestCountRaw.toInt()
               : int.tryParse('${guestCountRaw ?? ''}');
           final rawPrice = b['totalPrice'] ?? b['totalAmount'] ?? 0;
-          final num totalAmount = rawPrice is num
-              ? rawPrice
-              : (num.tryParse('$rawPrice') ?? 0);
+          final num totalAmount =
+              rawPrice is num ? rawPrice : (num.tryParse('$rawPrice') ?? 0);
           final display = getBookingDisplayStatus(
             b,
             role: BookingActionRole.host,
           );
-          final note = (b['specialRequests'] ?? b['note'] ?? '')
-              .toString()
-              .trim();
+          final note =
+              (b['specialRequests'] ?? b['note'] ?? '').toString().trim();
           return BookingExcelRow(
             bookingCode: idStr,
             guestName: guest,
@@ -17714,22 +17751,16 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
         itemBuilder: (context, index) {
           final b = filteredBookings[index];
           final idStr = '#PLM-${b['bookingId'] ?? b['id'] ?? index + 1}';
-          final guest = (b['guestName'] ??
-                  b['guestFullName'] ??
-                  'Khách lưu trú')
-              .toString();
+          final guest =
+              (b['guestName'] ?? b['guestFullName'] ?? 'Khách lưu trú')
+                  .toString();
           final property = (b['listingTitle'] ??
                   b['propertyTitle'] ??
                   'Palm Riverside Villa')
               .toString();
-          final checkIn = (b['checkInDate'] ?? '—')
-              .toString()
-              .split('T')
-              .first;
-          final checkOut = (b['checkOutDate'] ?? '—')
-              .toString()
-              .split('T')
-              .first;
+          final checkIn = (b['checkInDate'] ?? '—').toString().split('T').first;
+          final checkOut =
+              (b['checkOutDate'] ?? '—').toString().split('T').first;
           final price = b['totalPrice'] ?? b['totalAmount'] ?? 0;
           final display = getBookingDisplayStatus(
             b,
@@ -17829,12 +17860,12 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     alignment: Alignment.centerRight,
                     child: Material(
                       color: const Color(0xFF111827),
-                      borderRadius: BorderRadius.circular(99),
+                      borderRadius: AppRadii.roundedPill,
                       child: InkWell(
                         key: Key(
                           'bento_booking_detail_btn_${b['bookingId'] ?? b['id'] ?? index}',
                         ),
-                        borderRadius: BorderRadius.circular(99),
+                        borderRadius: AppRadii.roundedPill,
                         onTap: () => _showBentoBookingDetailDialog(
                           b,
                           idStr: idStr,
@@ -18013,10 +18044,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     );
     final actions = display.actions;
     final statusRaw = (b['status'] ?? '').toString().toLowerCase();
-    final isPending =
-        statusRaw == 'pending' || statusRaw == 'pending_payment';
-    final isCancelled =
-        statusRaw == 'cancelled' || statusRaw == 'rejected';
+    final isPending = statusRaw == 'pending' || statusRaw == 'pending_payment';
+    final isCancelled = statusRaw == 'cancelled' || statusRaw == 'rejected';
     final statusColor = isCancelled
         ? const Color(0xFFDC2626)
         : (isPending ? const Color(0xFFD97706) : const Color(0xFF059669));
@@ -18254,7 +18283,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     );
   }
 
-  String _resolveListingRealImage(Map<String, dynamic> item, int fallbackIndex) {
+  String _resolveListingRealImage(
+      Map<String, dynamic> item, int fallbackIndex) {
     final extracted = _extractListingCoverUrl(item);
     if (extracted.isNotEmpty) return extracted;
     final rawId = '${item['listingId'] ?? item['id'] ?? fallbackIndex + 1}';
@@ -18435,7 +18465,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                             !_bentoCalendarDropdownOpen),
                   ),
                   // Danh sách các villa còn lại nối liền bên dưới (tối đa 3 căn, >3 cuộn)
-                  if (_bentoCalendarDropdownOpen && otherListings.isNotEmpty) ...[
+                  if (_bentoCalendarDropdownOpen &&
+                      otherListings.isNotEmpty) ...[
                     const Divider(height: 1, color: Color(0xFFE5E7EB)),
                     ConstrainedBox(
                       constraints: const BoxConstraints(maxHeight: 264),
@@ -18447,8 +18478,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                           shrinkWrap: true,
                           padding: EdgeInsets.zero,
                           itemCount: otherListings.length,
-                          separatorBuilder: (_, __) =>
-                              const Divider(height: 1, color: Color(0xFFF3F4F6)),
+                          separatorBuilder: (_, __) => const Divider(
+                              height: 1, color: Color(0xFFF3F4F6)),
                           itemBuilder: (context, idx) {
                             final entry = otherListings[idx];
                             final id =
@@ -18596,15 +18627,17 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     )
                   else if (!isSelectedHeader)
                     _buildListingCalendarDotMatrix(listing),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: AppSpacing.s8),
                   OutlinedButton(
                     key: Key('bento_calendar_villa_detail_btn_$id'),
-                    onPressed: () => _switchSection(HostPortalSection.properties),
+                    onPressed: () =>
+                        _switchSection(HostPortalSection.properties),
                     style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(0, 26),
+                      minimumSize: const Size(0, AppSpacing.touchMin),
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 3),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        horizontal: AppSpacing.s12,
+                        vertical: AppSpacing.s8,
+                      ),
                       backgroundColor: Colors.white,
                       foregroundColor: const Color(0xFF111827),
                       side: const BorderSide(color: Color(0xFFD1D5DB)),
@@ -18613,7 +18646,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     child: const Text(
                       'Xem chi tiết',
                       style: TextStyle(
-                        fontSize: 11,
+                        fontSize: 12,
+                        height: 1.25,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -18659,7 +18693,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                 'Tháng $_calendarMonth $_calendarYear',
                 style: const TextStyle(
                   fontSize: 22,
-                  fontWeight: FontWeight.w800,
+                  height: 1.25,
+                  fontWeight: FontWeight.w700,
                   color: Color(0xFF111827),
                   letterSpacing: -0.3,
                 ),
@@ -18670,7 +18705,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                   OutlinedButton(
                     onPressed: _prevMonth,
                     style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(38, 36),
+                      minimumSize: const Size(
+                        AppSpacing.touchMin,
+                        AppSpacing.touchMin,
+                      ),
                       padding: EdgeInsets.zero,
                       side: const BorderSide(color: Color(0xFFE5E7EB)),
                       shape: const StadiumBorder(),
@@ -18678,11 +18716,14 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     child: const Icon(LucideIcons.chevronLeft,
                         size: 16, color: Color(0xFF111827)),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: AppSpacing.s8),
                   OutlinedButton(
                     onPressed: _nextMonth,
                     style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(38, 36),
+                      minimumSize: const Size(
+                        AppSpacing.touchMin,
+                        AppSpacing.touchMin,
+                      ),
                       padding: EdgeInsets.zero,
                       side: const BorderSide(color: Color(0xFFE5E7EB)),
                       shape: const StadiumBorder(),
@@ -18690,12 +18731,14 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     child: const Icon(LucideIcons.chevronRight,
                         size: 16, color: Color(0xFF111827)),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: AppSpacing.s8),
                   OutlinedButton(
                     onPressed: _goToCurrentMonth,
                     style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(76, 36),
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      minimumSize: const Size(76, AppSpacing.touchMin),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.s16,
+                      ),
                       side: const BorderSide(color: Color(0xFFE5E7EB)),
                       foregroundColor: const Color(0xFF111827),
                       shape: const StadiumBorder(),
@@ -18703,7 +18746,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     child: const Text(
                       'Hôm nay',
                       style: TextStyle(
-                          fontSize: 12.5, fontWeight: FontWeight.w700),
+                        fontSize: 12,
+                        height: 1.25,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ],
@@ -18855,9 +18901,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                   dayNumColor = Colors.white;
                   priceColor = Colors.white;
                 } else if (isBooked) {
-                  borderColor = isToday
-                      ? AppColors.primary
-                      : const Color(0xFFA7F3D0);
+                  borderColor =
+                      isToday ? AppColors.primary : const Color(0xFFA7F3D0);
                   bgColor = const Color(0xFFF8FAFC);
                   dayNumColor = const Color(0xFF64748B);
                   priceColor = const Color(0xFF94A3B8);
@@ -18941,14 +18986,17 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                 ),
                               ),
                               const SizedBox(height: 2),
-                              Text(
-                                formatCompactHostVnd(day.effectivePrice),
-                                maxLines: 1,
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  height: 1.1,
-                                  fontWeight: FontWeight.w600,
-                                  color: priceColor,
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  formatCompactHostVnd(day.effectivePrice),
+                                  maxLines: 1,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    height: 1.2,
+                                    fontWeight: FontWeight.w600,
+                                    color: priceColor,
+                                  ),
                                 ),
                               ),
                               if (isBooked)
@@ -18964,13 +19012,16 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                               else if (isBlocked && !isSelected)
                                 const Padding(
                                   padding: EdgeInsets.only(top: 1),
-                                  child: Text(
-                                    'Khóa',
-                                    style: TextStyle(
-                                      fontSize: 8.5,
-                                      height: 1.05,
-                                      fontWeight: FontWeight.w700,
-                                      color: Color(0xFFBE123C),
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      'Khóa',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        height: 1.2,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFFBE123C),
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -19312,10 +19363,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
           children: [
             Container(
               padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
+              decoration: const BoxDecoration(
                 color: Colors.white,
-                borderRadius: BorderRadius.circular(99),
-                boxShadow: const [
+                borderRadius: AppRadii.roundedPill,
+                boxShadow: [
                   BoxShadow(
                     color: Color(0x06000000),
                     blurRadius: 12,
@@ -19333,10 +19384,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                         color: _reportMode == m.key
                             ? const Color(0xFF111827)
                             : Colors.transparent,
-                        borderRadius: BorderRadius.circular(99),
+                        borderRadius: AppRadii.roundedPill,
                         child: InkWell(
                           key: Key('bento_report_mode_${m.key}'),
-                          borderRadius: BorderRadius.circular(99),
+                          borderRadius: AppRadii.roundedPill,
                           onTap: () {
                             if (_reportMode == m.key) return;
                             setState(() {
@@ -19381,11 +19432,12 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                   const SizedBox(width: 12),
                 ],
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                  decoration: BoxDecoration(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                  decoration: const BoxDecoration(
                     color: Colors.white,
-                    borderRadius: BorderRadius.circular(99),
-                    boxShadow: const [
+                    borderRadius: AppRadii.roundedPill,
+                    boxShadow: [
                       BoxShadow(
                         color: Color(0x06000000),
                         blurRadius: 12,
@@ -19407,7 +19459,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                       ),
                       InkWell(
                         key: const Key('bento_report_pick_period_btn'),
-                        borderRadius: BorderRadius.circular(99),
+                        borderRadius: AppRadii.roundedPill,
                         onTap: _showReportPeriodPickerSheet,
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
@@ -19586,16 +19638,16 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(title,
-                style: const TextStyle(
-                    fontSize: 13, fontWeight: FontWeight.w700)),
+                style:
+                    const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
             Text(amount,
-                style: const TextStyle(
-                    fontSize: 13, fontWeight: FontWeight.w800)),
+                style:
+                    const TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
           ],
         ),
         const SizedBox(height: 6),
         ClipRRect(
-          borderRadius: BorderRadius.circular(99),
+          borderRadius: AppRadii.roundedPill,
           child: LinearProgressIndicator(
             value: progress,
             backgroundColor: const Color(0xFFF3F4F6),
@@ -19747,8 +19799,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                             fontWeight: FontWeight.w900,
                             color: Color(0xFF111827))),
                     Text('★★★★★',
-                        style: TextStyle(
-                            fontSize: 18, color: Color(0xFFF59E0B))),
+                        style:
+                            TextStyle(fontSize: 18, color: Color(0xFFF59E0B))),
                     SizedBox(height: 4),
                     Text('Dựa trên 48 lượt đánh giá',
                         style: TextStyle(
@@ -19760,13 +19812,17 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
               Expanded(
                 child: Column(
                   children: [
-                    _buildRatingCriterionBar('Mức độ sạch sẽ', 0.99, '4.98 / 5.0'),
+                    _buildRatingCriterionBar(
+                        'Mức độ sạch sẽ', 0.99, '4.98 / 5.0'),
                     const SizedBox(height: 10),
-                    _buildRatingCriterionBar('Dịch vụ & Giao tiếp', 0.98, '4.96 / 5.0'),
+                    _buildRatingCriterionBar(
+                        'Dịch vụ & Giao tiếp', 0.98, '4.96 / 5.0'),
                     const SizedBox(height: 10),
-                    _buildRatingCriterionBar('Độ chính xác mô tả', 0.99, '4.97 / 5.0'),
+                    _buildRatingCriterionBar(
+                        'Độ chính xác mô tả', 0.99, '4.97 / 5.0'),
                     const SizedBox(height: 10),
-                    _buildRatingCriterionBar('Vị trí cảnh quan', 0.96, '4.92 / 5.0'),
+                    _buildRatingCriterionBar(
+                        'Vị trí cảnh quan', 0.96, '4.92 / 5.0'),
                   ],
                 ),
               ),
@@ -19847,8 +19903,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     SizedBox(height: 2),
                     Text(
                         '"Cảm ơn anh Long và gia đình rất nhiều ạ! Rất hân hạnh được đón tiếp gia đình mình trong các kỳ nghỉ tiếp theo!"',
-                        style: TextStyle(
-                            fontSize: 12, color: Color(0xFF6B7280))),
+                        style:
+                            TextStyle(fontSize: 12, color: Color(0xFF6B7280))),
                   ],
                 ),
               ),
@@ -19870,7 +19926,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
         ),
         Expanded(
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(99),
+            borderRadius: AppRadii.roundedPill,
             child: LinearProgressIndicator(
               value: value,
               minHeight: 6,
@@ -19882,7 +19938,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
         ),
         const SizedBox(width: 14),
         Text(score,
-            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+            style:
+                const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
       ],
     );
   }
@@ -19946,8 +20003,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
                 decoration: const BoxDecoration(
                   color: Color(0xFFF9FAFB),
-                  borderRadius:
-                      BorderRadius.vertical(top: Radius.circular(24)),
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
                   border: Border(bottom: BorderSide(color: Color(0xFFE5E7EB))),
                 ),
                 child: const Row(
@@ -19998,13 +20054,16 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                 ),
               ),
               _buildGuestRow('Lê Hoàng Long', '0912 ••• 888', '3 lần',
-                  '22.800.000 ₫', '★ VIP Diamond', isVip: true),
+                  '22.800.000 ₫', '★ VIP Diamond',
+                  isVip: true),
               const Divider(height: 1, color: Color(0xFFF3F4F6)),
               _buildGuestRow('Đặng Kim An', '0988 ••• 321', '1 lần',
-                  '2.500.000 ₫', 'Khách mới', isVip: false),
+                  '2.500.000 ₫', 'Khách mới',
+                  isVip: false),
               const Divider(height: 1, color: Color(0xFFF3F4F6)),
               _buildGuestRow('Nguyễn Thu Hà', '0903 ••• 999', '2 lần',
-                  '15.200.000 ₫', '★ VIP Gold', isVip: true),
+                  '15.200.000 ₫', '★ VIP Gold',
+                  isVip: true),
             ],
           ),
         ),
@@ -20036,14 +20095,13 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
           ),
           Expanded(
             child: Text(phone,
-                style:
-                    const TextStyle(fontSize: 13, color: Color(0xFF6B7280))),
+                style: const TextStyle(fontSize: 13, color: Color(0xFF6B7280))),
           ),
           SizedBox(
             width: 100,
             child: Text(count,
-                style: const TextStyle(
-                    fontSize: 13, fontWeight: FontWeight.w700)),
+                style:
+                    const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
           ),
           SizedBox(
             width: 140,
@@ -20060,9 +20118,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w700,
-                color: isVip
-                    ? const Color(0xFF059669)
-                    : const Color(0xFF4B5563),
+                color:
+                    isVip ? const Color(0xFF059669) : const Color(0xFF4B5563),
               ),
             ),
           ),
@@ -20072,15 +20129,14 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
               alignment: Alignment.centerRight,
               child: Material(
                 color: const Color(0xFF111827),
-                borderRadius: BorderRadius.circular(99),
+                borderRadius: AppRadii.roundedPill,
                 child: InkWell(
-                  borderRadius: BorderRadius.circular(99),
+                  borderRadius: AppRadii.roundedPill,
                   onTap: () {
                     _switchSection(HostPortalSection.messages);
                   },
                   child: const Padding(
-                    padding:
-                        EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                    padding: EdgeInsets.symmetric(horizontal: 14, vertical: 5),
                     child: Text('Nhắn tin',
                         style: TextStyle(
                             color: Colors.white,
@@ -20114,8 +20170,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     Map<String, dynamic>? matchedBooking;
     for (final b in _bookings) {
       final bId = '${b['bookingId'] ?? b['id'] ?? ''}'.trim();
-      final bGuest =
-          (b['guestName'] ?? b['userName'] ?? '').toString().trim().toLowerCase();
+      final bGuest = (b['guestName'] ?? b['userName'] ?? '')
+          .toString()
+          .trim()
+          .toLowerCase();
       if (convBookingId.isNotEmpty && bId == convBookingId) {
         matchedBooking = b;
         break;
@@ -20137,7 +20195,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       _showBentoBookingDetailDialog(
         {
           'guestName': activeName,
-          'listingTitle': activeConv['listingTitle'] ?? 'Palm Riverside Villa cao cấp',
+          'listingTitle':
+              activeConv['listingTitle'] ?? 'Palm Riverside Villa cao cấp',
           'checkInDate': activeConv['checkInDate'] ?? '2026-11-27',
           'checkOutDate': activeConv['checkOutDate'] ?? '2026-11-29',
           'guestCount': activeConv['guestCount'] ?? 8,
@@ -20310,8 +20369,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                 ? c['lastMessage']['createdAt']
                                 : null);
                         final time = _formatHostConversationTimestamp(rawDate);
-                        final unread =
-                            (c['unreadCount'] as num?)?.toInt() ?? 0;
+                        final unread = (c['unreadCount'] as num?)?.toInt() ?? 0;
                         final avatarUrl =
                             _resolveHostConversationParticipantAvatar(c);
 
@@ -20366,14 +20424,14 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
               children: [
                 // Chat header
                 Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 24, vertical: 14),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
                   decoration: const BoxDecoration(
                     color: Color(0xFFFAFAFA),
-                    borderRadius: BorderRadius.only(
-                        topRight: Radius.circular(24)),
-                    border: Border(
-                        bottom: BorderSide(color: Color(0xFFE5E7EB))),
+                    borderRadius:
+                        BorderRadius.only(topRight: Radius.circular(24)),
+                    border:
+                        Border(bottom: BorderSide(color: Color(0xFFE5E7EB))),
                   ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -20510,8 +20568,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                               final hasAttachments = attachments.isNotEmpty;
                               final isImageOnly = hasAttachments &&
                                   displayCaption == null &&
-                                  attachments
-                                      .every((u) => !_isChatAudioUrl(u));
+                                  attachments.every((u) => !_isChatAudioUrl(u));
                               final isAudioOnly = hasAttachments &&
                                   displayCaption == null &&
                                   attachments.length == 1 &&
@@ -20542,9 +20599,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                             ? AppColors.primary
                                             : Colors.white),
                                     borderRadius: bubbleRadius,
-                                    border: (isMe ||
-                                            isImageOnly ||
-                                            isAudioOnly)
+                                    border: (isMe || isImageOnly || isAudioOnly)
                                         ? null
                                         : Border.all(
                                             color: const Color(0xFFE5E7EB)),
@@ -20615,14 +20670,13 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                   ),
                 // Message input
                 Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 20, vertical: 12),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                   decoration: const BoxDecoration(
                     color: Colors.white,
-                    borderRadius: BorderRadius.only(
-                        bottomRight: Radius.circular(24)),
-                    border: Border(
-                        top: BorderSide(color: Color(0xFFE5E7EB))),
+                    borderRadius:
+                        BorderRadius.only(bottomRight: Radius.circular(24)),
+                    border: Border(top: BorderSide(color: Color(0xFFE5E7EB))),
                   ),
                   child: Row(
                     children: [
@@ -20671,9 +20725,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                       const SizedBox(width: 4),
                       Expanded(
                         child: Container(
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFF3F4F6),
-                            borderRadius: BorderRadius.circular(99),
+                          decoration: const BoxDecoration(
+                            color: Color(0xFFF3F4F6),
+                            borderRadius: AppRadii.roundedPill,
                           ),
                           child: TextField(
                             key: const Key('bento_chat_input_field'),
@@ -20703,10 +20757,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                       const SizedBox(width: 12),
                       Material(
                         color: Colors.transparent,
-                        borderRadius: BorderRadius.circular(99),
+                        borderRadius: AppRadii.roundedPill,
                         child: InkWell(
                           key: const Key('bento_chat_send_btn'),
-                          borderRadius: BorderRadius.circular(99),
+                          borderRadius: AppRadii.roundedPill,
                           onTap: _sendingMessage
                               ? null
                               : () => _submitBentoDesktopMessage(
@@ -20716,11 +20770,11 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                           child: Ink(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 20, vertical: 10),
-                            decoration: BoxDecoration(
-                              gradient: const LinearGradient(
+                            decoration: const BoxDecoration(
+                              gradient: LinearGradient(
                                 colors: [Color(0xFFE11D48), Color(0xFFBE123C)],
                               ),
-                              borderRadius: BorderRadius.circular(99),
+                              borderRadius: AppRadii.roundedPill,
                             ),
                             child: _sendingMessage
                                 ? const SizedBox(
@@ -20822,9 +20876,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                             Container(
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 6, vertical: 1),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFE11D48),
-                                borderRadius: BorderRadius.circular(99),
+                              decoration: const BoxDecoration(
+                                color: Color(0xFFE11D48),
+                                borderRadius: AppRadii.roundedPill,
                               ),
                               child: Text(
                                 '$unread',
@@ -20862,7 +20916,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                 padding: const EdgeInsets.all(22),
                 decoration: BoxDecoration(
                   color: const Color(0xFFF0FDFA),
-                  border: Border.all(color: const Color(0xFF0D9488), width: 1.5),
+                  border:
+                      Border.all(color: const Color(0xFF0D9488), width: 1.5),
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Column(
@@ -20989,8 +21044,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
                 decoration: const BoxDecoration(
                   color: Color(0xFFF9FAFB),
-                  borderRadius:
-                      BorderRadius.vertical(top: Radius.circular(24)),
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
                   border: Border(bottom: BorderSide(color: Color(0xFFE5E7EB))),
                 ),
                 child: const Row(
@@ -21029,8 +21083,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                 ),
               ),
               const Padding(
-                padding:
-                    EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+                padding: EdgeInsets.symmetric(horizontal: 24, vertical: 16),
                 child: Row(
                   children: [
                     Expanded(
@@ -21188,7 +21241,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                   bottom: -2,
                   child: InkWell(
                     onTap: _uploadingAvatar ? null : _handlePickAndUploadAvatar,
-                    borderRadius: BorderRadius.circular(99),
+                    borderRadius: AppRadii.roundedPill,
                     child: Container(
                       width: 24,
                       height: 24,
@@ -21306,10 +21359,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
   Widget _buildBentoSettingsBankPanel() {
     final bankItems =
         _vietnamBanks.isNotEmpty ? _vietnamBanks : kDefaultVietnamBanks;
-    final currentBankCode =
-        bankItems.any((b) => b.code == _selectedBankCode)
-            ? _selectedBankCode
-            : bankItems.first.code;
+    final currentBankCode = bankItems.any((b) => b.code == _selectedBankCode)
+        ? _selectedBankCode
+        : bankItems.first.code;
 
     final linkedAccountNumber = (_payoutAccounts.isNotEmpty
             ? (_payoutAccounts.first['accountNumber'] ??
@@ -21446,17 +21498,20 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       (
         id: 'flexible',
         title: 'Linh hoạt (Flexible)',
-        desc: 'Khách được hoàn tiền 100% nếu hủy trước ngày nhận phòng ít nhất 24 giờ.',
+        desc:
+            'Khách được hoàn tiền 100% nếu hủy trước ngày nhận phòng ít nhất 24 giờ.',
       ),
       (
         id: 'moderate',
         title: 'Trung bình (Moderate)',
-        desc: 'Hoàn 100% nếu hủy trước 5 ngày; hoàn 50% nếu hủy trong vòng 2–5 ngày.',
+        desc:
+            'Hoàn 100% nếu hủy trước 5 ngày; hoàn 50% nếu hủy trong vòng 2–5 ngày.',
       ),
       (
         id: 'strict',
         title: 'Nghiêm ngặt (Strict)',
-        desc: 'Hoàn 50% nếu hủy trước ít nhất 7 ngày; không hoàn tiền nếu hủy sát ngày.',
+        desc:
+            'Hoàn 50% nếu hủy trước ít nhất 7 ngày; không hoàn tiền nếu hủy sát ngày.',
       ),
     ];
 
@@ -21488,9 +21543,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                 child: Row(
                   children: [
                     Icon(
-                      selected
-                          ? LucideIcons.circleCheck
-                          : LucideIcons.circle,
+                      selected ? LucideIcons.circleCheck : LucideIcons.circle,
                       size: 20,
                       color: selected
                           ? const Color(0xFF111827)
@@ -21570,7 +21623,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
           contentPadding: EdgeInsets.zero,
           title: const Text('Đánh giá & phản hồi mới',
               style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-          subtitle: const Text('Thông báo khi khách hoàn tất đánh giá sau kỳ nghỉ',
+          subtitle: const Text(
+              'Thông báo khi khách hoàn tất đánh giá sau kỳ nghỉ',
               style: TextStyle(fontSize: 12.5, color: Color(0xFF6B7280))),
           value: _notifyNewReview,
           onChanged: (v) => setState(() => _notifyNewReview = v),
@@ -21680,9 +21734,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       padding: const EdgeInsets.only(bottom: 6),
       child: Material(
         color: isActive ? const Color(0xFF111827) : Colors.transparent,
-        borderRadius: BorderRadius.circular(99),
+        borderRadius: AppRadii.roundedPill,
         child: InkWell(
-          borderRadius: BorderRadius.circular(99),
+          borderRadius: AppRadii.roundedPill,
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -21899,8 +21953,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                           .trim();
                   await repo.sendConversationMessage(convId, ticketMsg);
                 } else {
-                  final created =
-                      await repo.openSupportConversation(firstMessage: ticketMsg);
+                  final created = await repo.openSupportConversation(
+                      firstMessage: ticketMsg);
                   final realId =
                       '${created['conversationId'] ?? created['id'] ?? ''}'
                           .trim();
@@ -22041,7 +22095,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                               ? null
                               : (val) {
                                   if (val != null) {
-                                    setDialogState(() => selectedCategory = val);
+                                    setDialogState(
+                                        () => selectedCategory = val);
                                   }
                                 },
                         ),
@@ -22059,7 +22114,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                           controller: subjectCtrl,
                           enabled: !isSubmitting,
                           decoration: InputDecoration(
-                            hintText: 'Ví dụ: Chưa nhận được tiền quyết toán đơn #...',
+                            hintText:
+                                'Ví dụ: Chưa nhận được tiền quyết toán đơn #...',
                             hintStyle: const TextStyle(
                               fontSize: 13,
                               color: Color(0xFF9CA3AF),
@@ -22340,8 +22396,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
           ),
           const SizedBox(height: 12),
           Text(title,
-              style:
-                  const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
               textAlign: TextAlign.center),
           const SizedBox(height: 4),
           Text(subtitle,
@@ -22471,10 +22526,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
               fit: BoxFit.scaleDown,
               child: Container(
                 padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
+                decoration: const BoxDecoration(
                   color: Colors.white,
-                  borderRadius: BorderRadius.circular(99),
-                  boxShadow: const [
+                  borderRadius: AppRadii.roundedPill,
+                  boxShadow: [
                     BoxShadow(
                       color: Color(0x0F000000),
                       blurRadius: 6,
@@ -22555,12 +22610,13 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
               color: Colors.transparent,
               child: InkWell(
                 key: const Key('host_bento_messages_btn'),
-                borderRadius: BorderRadius.circular(99),
+                borderRadius: AppRadii.roundedPill,
                 onTap: () => _switchSection(HostPortalSection.messages),
                 child: Builder(
                   builder: (context) {
                     final unreadCount = _conversations.fold<int>(0, (sum, c) {
-                      final count = (c['unreadCount'] ?? c['unread_count'] ?? 0);
+                      final count =
+                          (c['unreadCount'] ?? c['unread_count'] ?? 0);
                       if (count is num) return sum + count.toInt();
                       return sum;
                     });
@@ -22730,9 +22786,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
               ],
               child: Container(
                 padding: const EdgeInsets.fromLTRB(6, 6, 12, 6),
-                decoration: BoxDecoration(
+                decoration: const BoxDecoration(
                   color: Colors.white,
-                  borderRadius: BorderRadius.circular(99),
+                  borderRadius: AppRadii.roundedPill,
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -22783,8 +22839,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                           size: 16, color: Color(0xFF6B7684)),
                       tooltip: 'Về trang chủ',
                       padding: EdgeInsets.zero,
-                      constraints:
-                          const BoxConstraints(minWidth: 28, minHeight: 28),
+                      constraints: const BoxConstraints(
+                        minWidth: AppSpacing.touchMin,
+                        minHeight: AppSpacing.touchMin,
+                      ),
                       onPressed: () => _navigatePortalRoute(context, '/'),
                     ),
                     IconButton(
@@ -22793,8 +22851,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                           size: 16, color: Color(0xFF6B7684)),
                       tooltip: 'Đăng xuất',
                       padding: EdgeInsets.zero,
-                      constraints:
-                          const BoxConstraints(minWidth: 28, minHeight: 28),
+                      constraints: const BoxConstraints(
+                        minWidth: AppSpacing.touchMin,
+                        minHeight: AppSpacing.touchMin,
+                      ),
                       onPressed: () => _handlePortalLogout(inDrawer: false),
                     ),
                   ],
@@ -22858,13 +22918,13 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       color: Colors.transparent,
       child: InkWell(
         key: key,
-        borderRadius: BorderRadius.circular(99),
+        borderRadius: AppRadii.roundedPill,
         onTap: onTap,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
           decoration: BoxDecoration(
             color: isActive ? const Color(0xFF111827) : Colors.transparent,
-            borderRadius: BorderRadius.circular(99),
+            borderRadius: AppRadii.roundedPill,
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -22920,10 +22980,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
         Expanded(
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            decoration: BoxDecoration(
+            decoration: const BoxDecoration(
               color: Colors.white,
-              borderRadius: BorderRadius.circular(99),
-              boxShadow: const [
+              borderRadius: AppRadii.roundedPill,
+              boxShadow: [
                 BoxShadow(
                   color: Color(0x0A000000),
                   blurRadius: 4,
@@ -22962,18 +23022,24 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     onSubmitted: (val) => _handleDesktopSearch(val),
                   ),
                 ),
-                if (_desktopSearchCtrl.text.isNotEmpty)
-                  GestureDetector(
-                    onTap: () {
-                      _desktopSearchCtrl.clear();
-                      setState(() {});
-                    },
-                    child: const Padding(
-                      padding: EdgeInsets.all(4),
-                      child: Icon(LucideIcons.x,
-                          size: 14, color: Color(0xFF6B7684)),
-                    ),
-                  ),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _desktopSearchCtrl,
+                  builder: (_, value, __) {
+                    if (value.text.isEmpty) {
+                      return const SizedBox.shrink();
+                    }
+                    return GestureDetector(
+                      onTap: () {
+                        _desktopSearchCtrl.clear();
+                      },
+                      child: const Padding(
+                        padding: EdgeInsets.all(4),
+                        child: Icon(LucideIcons.x,
+                            size: 14, color: Color(0xFF6B7684)),
+                      ),
+                    );
+                  },
+                ),
               ],
             ),
           ),
@@ -22983,14 +23049,14 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
           color: Colors.transparent,
           child: InkWell(
             key: const Key('host_bento_add_property_btn'),
-            borderRadius: BorderRadius.circular(99),
+            borderRadius: AppRadii.roundedPill,
             onTap: () => _switchSection(HostPortalSection.newProperty),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 14),
-              decoration: BoxDecoration(
-                color: const Color(0xFFE11D48),
-                borderRadius: BorderRadius.circular(99),
-                boxShadow: const [
+              decoration: const BoxDecoration(
+                color: Color(0xFFE11D48),
+                borderRadius: AppRadii.roundedPill,
+                boxShadow: [
                   BoxShadow(
                     color: Color(0x4DE11D48),
                     blurRadius: 20,
@@ -23152,9 +23218,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                         Container(
                           padding: const EdgeInsets.symmetric(
                               horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFEEF1F3),
-                            borderRadius: BorderRadius.circular(99),
+                          decoration: const BoxDecoration(
+                            color: Color(0xFFEEF1F3),
+                            borderRadius: AppRadii.roundedPill,
                           ),
                           child: const Text(
                             '96%',
@@ -23234,9 +23300,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                         Container(
                           padding: const EdgeInsets.symmetric(
                               horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFEEF1F3),
-                            borderRadius: BorderRadius.circular(99),
+                          decoration: const BoxDecoration(
+                            color: Color(0xFFEEF1F3),
+                            borderRadius: AppRadii.roundedPill,
                           ),
                           child: const Text(
                             '+34%',
@@ -23307,9 +23373,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFEEF1F3),
-                        borderRadius: BorderRadius.circular(99),
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFEEF1F3),
+                        borderRadius: AppRadii.roundedPill,
                       ),
                       child: Text(
                         _computeBentoReportAnalytics().peakBadgeText,
@@ -23693,12 +23759,16 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                   shape: BoxShape.circle,
                 ),
                 child: Center(
-                  child: Text(
-                    '$badgeCount',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 9,
-                      fontWeight: FontWeight.w700,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      '$badgeCount',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        height: 1.2,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ),
