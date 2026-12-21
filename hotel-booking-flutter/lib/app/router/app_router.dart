@@ -1,9 +1,14 @@
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/config/app_config.dart';
+import '../../core/haptics/app_haptics.dart';
+import '../../features/villas/domain/entities/villa.dart';
+import '../theme/app_motion.dart';
 import '../../features/admin/presentation/screens/admin_portal_screens.dart';
 import '../../features/auth/domain/entities/user.dart';
 import '../../features/auth/presentation/screens/forgot_password_screen.dart';
@@ -489,9 +494,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/villas/:id',
         pageBuilder: (context, state) {
           final id = state.pathParameters['id'] ?? '';
+          final preview = state.extra is Villa ? state.extra as Villa : null;
           return _buildSlideTransitionPage(
             state: state,
-            child: VillaDetailScreen(villaId: id),
+            child: VillaDetailScreen(villaId: id, initialVilla: preview),
           );
         },
       ),
@@ -499,9 +505,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/villa/:villaId',
         pageBuilder: (context, state) {
           final id = state.pathParameters['villaId'] ?? '';
+          final preview = state.extra is Villa ? state.extra as Villa : null;
           return _buildSlideTransitionPage(
             state: state,
-            child: VillaDetailScreen(villaId: id),
+            child: VillaDetailScreen(villaId: id, initialVilla: preview),
           );
         },
       ),
@@ -675,16 +682,16 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/chu-nha/tong-quan',
-        pageBuilder: (context, state) => _buildProtectedSlidePage(
-          state: state,
+        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
+          shellKey: const ValueKey<String>('host_portal_shell_page'),
           accessLevel: RouteAccessLevel.hostOnly,
           child: const HostPortalScreen(section: 'tong-quan'),
         ),
       ),
       GoRoute(
         path: '/chu-nha/cho-nghi',
-        pageBuilder: (context, state) => _buildProtectedSlidePage(
-          state: state,
+        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
+          shellKey: const ValueKey<String>('host_portal_shell_page'),
           accessLevel: RouteAccessLevel.hostOnly,
           child: const HostPortalScreen(section: 'cho-nghi'),
         ),
@@ -705,24 +712,24 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/chu-nha/dat-phong',
-        pageBuilder: (context, state) => _buildProtectedSlidePage(
-          state: state,
+        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
+          shellKey: const ValueKey<String>('host_portal_shell_page'),
           accessLevel: RouteAccessLevel.hostOnly,
           child: const HostPortalScreen(section: 'dat-phong'),
         ),
       ),
       GoRoute(
         path: '/chu-nha/lich-luu-tru',
-        pageBuilder: (context, state) => _buildProtectedSlidePage(
-          state: state,
+        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
+          shellKey: const ValueKey<String>('host_portal_shell_page'),
           accessLevel: RouteAccessLevel.hostOnly,
           child: const HostPortalScreen(section: 'lich-luu-tru'),
         ),
       ),
       GoRoute(
         path: '/chu-nha/khach-luu-tru',
-        pageBuilder: (context, state) => _buildProtectedSlidePage(
-          state: state,
+        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
+          shellKey: const ValueKey<String>('host_portal_shell_page'),
           accessLevel: RouteAccessLevel.hostOnly,
           child: const HostPortalScreen(section: 'khach-luu-tru'),
         ),
@@ -757,48 +764,48 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/host/tin-nhan',
-        pageBuilder: (context, state) => _buildProtectedSlidePage(
-          state: state,
+        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
+          shellKey: const ValueKey<String>('host_portal_shell_page'),
           accessLevel: RouteAccessLevel.hostOnly,
           child: const HostPortalScreen(section: 'tin-nhan'),
         ),
       ),
       GoRoute(
         path: '/chu-nha/thanh-toan',
-        pageBuilder: (context, state) => _buildProtectedSlidePage(
-          state: state,
+        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
+          shellKey: const ValueKey<String>('host_portal_shell_page'),
           accessLevel: RouteAccessLevel.hostOnly,
           child: const HostPortalScreen(section: 'thanh-toan'),
         ),
       ),
       GoRoute(
         path: '/chu-nha/danh-gia',
-        pageBuilder: (context, state) => _buildProtectedSlidePage(
-          state: state,
+        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
+          shellKey: const ValueKey<String>('host_portal_shell_page'),
           accessLevel: RouteAccessLevel.hostOnly,
           child: const HostPortalScreen(section: 'danh-gia'),
         ),
       ),
       GoRoute(
         path: '/chu-nha/bao-cao',
-        pageBuilder: (context, state) => _buildProtectedSlidePage(
-          state: state,
+        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
+          shellKey: const ValueKey<String>('host_portal_shell_page'),
           accessLevel: RouteAccessLevel.hostOnly,
           child: const HostPortalScreen(section: 'bao-cao'),
         ),
       ),
       GoRoute(
         path: '/chu-nha/ho-tro',
-        pageBuilder: (context, state) => _buildProtectedSlidePage(
-          state: state,
+        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
+          shellKey: const ValueKey<String>('host_portal_shell_page'),
           accessLevel: RouteAccessLevel.hostOnly,
           child: const HostPortalScreen(section: 'ho-tro'),
         ),
       ),
       GoRoute(
         path: '/chu-nha/cai-dat',
-        pageBuilder: (context, state) => _buildProtectedSlidePage(
-          state: state,
+        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
+          shellKey: const ValueKey<String>('host_portal_shell_page'),
           accessLevel: RouteAccessLevel.hostOnly,
           child: const HostPortalScreen(section: 'cai-dat'),
         ),
@@ -807,72 +814,72 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       // ── Admin Portal (/admin/*) — Admin-only ──
       GoRoute(
         path: '/admin',
-        pageBuilder: (context, state) => _buildProtectedSlidePage(
-          state: state,
+        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
+          shellKey: const ValueKey<String>('admin_portal_shell_page'),
           accessLevel: RouteAccessLevel.adminOnly,
           child: const AdminPortalScreen(activeTab: 'tong-quan'),
         ),
       ),
       GoRoute(
         path: '/admin/nguoi-dung',
-        pageBuilder: (context, state) => _buildProtectedSlidePage(
-          state: state,
+        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
+          shellKey: const ValueKey<String>('admin_portal_shell_page'),
           accessLevel: RouteAccessLevel.adminOnly,
           child: const AdminPortalScreen(activeTab: 'nguoi-dung'),
         ),
       ),
       GoRoute(
         path: '/admin/kiem-duyet',
-        pageBuilder: (context, state) => _buildProtectedSlidePage(
-          state: state,
+        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
+          shellKey: const ValueKey<String>('admin_portal_shell_page'),
           accessLevel: RouteAccessLevel.adminOnly,
           child: const AdminPortalScreen(activeTab: 'kiem-duyet'),
         ),
       ),
       GoRoute(
         path: '/admin/ho-so-host',
-        pageBuilder: (context, state) => _buildProtectedSlidePage(
-          state: state,
+        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
+          shellKey: const ValueKey<String>('admin_portal_shell_page'),
           accessLevel: RouteAccessLevel.adminOnly,
           child: const AdminPortalScreen(activeTab: 'ho-so-host'),
         ),
       ),
       GoRoute(
         path: '/admin/phan-quyen',
-        pageBuilder: (context, state) => _buildProtectedSlidePage(
-          state: state,
+        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
+          shellKey: const ValueKey<String>('admin_portal_shell_page'),
           accessLevel: RouteAccessLevel.adminOnly,
           child: const AdminPortalScreen(activeTab: 'phan-quyen'),
         ),
       ),
       GoRoute(
         path: '/admin/phi-nen-tang',
-        pageBuilder: (context, state) => _buildProtectedSlidePage(
-          state: state,
+        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
+          shellKey: const ValueKey<String>('admin_portal_shell_page'),
           accessLevel: RouteAccessLevel.adminOnly,
           child: const AdminPortalScreen(activeTab: 'phi-nen-tang'),
         ),
       ),
       GoRoute(
         path: '/admin/chi-tra',
-        pageBuilder: (context, state) => _buildProtectedSlidePage(
-          state: state,
+        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
+          shellKey: const ValueKey<String>('admin_portal_shell_page'),
           accessLevel: RouteAccessLevel.adminOnly,
           child: const AdminPortalScreen(activeTab: 'chi-tra'),
         ),
       ),
       GoRoute(
         path: '/admin/bao-cao',
-        pageBuilder: (context, state) => _buildProtectedSlidePage(
-          state: state,
+        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
+          shellKey: const ValueKey<String>('admin_portal_shell_page'),
           accessLevel: RouteAccessLevel.adminOnly,
           child: const AdminPortalScreen(activeTab: 'bao-cao'),
         ),
       ),
       GoRoute(
         path: '/admin/nhat-ky',
-        pageBuilder: (context, state) => _buildProtectedSlidePage(
-          state: state,
+        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
+          shellKey: const ValueKey<String>('admin_portal_shell_page'),
           accessLevel: RouteAccessLevel.adminOnly,
           child: const AdminPortalScreen(activeTab: 'nhat-ky'),
         ),
@@ -881,8 +888,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/admin/tin-nhan',
         pageBuilder: (context, state) {
           final convId = state.uri.queryParameters['conversationId'];
-          return _buildProtectedSlidePage(
-            state: state,
+          return _buildProtectedPortalShellPage(
+            shellKey: const ValueKey<String>('admin_portal_shell_page'),
             accessLevel: RouteAccessLevel.adminOnly,
             child: AdminPortalScreen(
               activeTab: 'tin-nhan',
@@ -895,8 +902,26 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   );
 });
 
-/// Dựng trang chuyển cảnh trượt mượt kết hợp lớp bảo vệ phân quyền `RouteAuthGuard`.
-CustomTransitionPage<void> _buildProtectedSlidePage({
+/// Giải thuật duy trì vỏ ứng dụng bền vững (`Persistent Portal Shell Page`):
+/// Gắn cùng một `shellKey` cố định với `NoTransitionPage` cho toàn bộ tab con của Cổng Chủ nhà và Cổng Quản trị.
+/// Khi `context.go` chuyển giữa các tab, `Navigator` tái sử dụng trực tiếp Route và State hiện hành qua `didUpdateWidget`
+/// thay vì hủy/dựng lại toàn bộ màn hình và gọi lại API từ đầu.
+NoTransitionPage<void> _buildProtectedPortalShellPage({
+  required LocalKey shellKey,
+  required RouteAccessLevel accessLevel,
+  required Widget child,
+}) {
+  return NoTransitionPage<void>(
+    key: shellKey,
+    child: RouteAuthGuard(
+      accessLevel: accessLevel,
+      child: child,
+    ),
+  );
+}
+
+/// Dựng trang chuyển cảnh mượt chuẩn Apple kết hợp lớp bảo vệ phân quyền `RouteAuthGuard`.
+Page<void> _buildProtectedSlidePage({
   required GoRouterState state,
   required RouteAccessLevel accessLevel,
   required Widget child,
@@ -910,28 +935,36 @@ CustomTransitionPage<void> _buildProtectedSlidePage({
   );
 }
 
-/// Dựng hiệu ứng chuyển trang trượt nhẹ từ dưới lên kết hợp mờ dần theo đường cong `Curves.easeOutCubic`.
-CustomTransitionPage<void> _buildSlideTransitionPage({
+/// Giải thuật điều phối chuyển trang đa nền tảng chuẩn Apple (`Apple Adaptive Page Transition`):
+/// - Trên thiết bị di động (`!kIsWeb`): dùng `CupertinoPage` bản địa mang lại chuyển động trượt ngang parallax 120Hz
+///   và cử chỉ vuốt cạnh trái màn hình để quay lại (Interactive Edge-Swipe Back) mượt theo ngón tay, không tạo `saveLayer` mờ toàn màn hình.
+/// - Trên Flutter Web (`kIsWeb`): dùng `FadeTransition` siêu gọn `160ms` theo đường cong `AppMotion.appleEaseOut`
+///   (tự động về `Duration.zero` khi bật Reduce Motion).
+Page<void> _buildSlideTransitionPage({
   required GoRouterState state,
   required Widget child,
 }) {
+  if (!kIsWeb) {
+    return CupertinoPage<void>(
+      key: state.pageKey,
+      child: child,
+    );
+  }
   return CustomTransitionPage<void>(
     key: state.pageKey,
     child: child,
-    transitionDuration: const Duration(milliseconds: 320),
-    reverseTransitionDuration: const Duration(milliseconds: 260),
+    transitionDuration: AppMotion.webPageFade,
+    reverseTransitionDuration: AppMotion.webPageFade,
     transitionsBuilder: (context, animation, secondaryAnimation, child) {
-      final curved =
-          CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
-      return SlideTransition(
-        position: Tween<Offset>(
-          begin: const Offset(0, 0.08),
-          end: Offset.zero,
-        ).animate(curved),
-        child: FadeTransition(
-          opacity: curved,
-          child: child,
+      if (AppMotion.isReduceMotionEnabled(context)) {
+        return child;
+      }
+      return FadeTransition(
+        opacity: CurvedAnimation(
+          parent: animation,
+          curve: AppMotion.appleEaseOut,
         ),
+        child: child,
       );
     },
   );
@@ -1086,6 +1119,7 @@ class ScaffoldWithBottomNavBar extends StatelessWidget {
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: () {
+                      AppHaptics.selection();
                       navigationShell.goBranch(
                         index,
                         initialLocation: index == activeIndex,
@@ -1129,8 +1163,13 @@ class ScaffoldWithBottomNavBar extends StatelessWidget {
                               ),
                             ),
                           ),
-                          Container(
-                            width: 24,
+                          AnimatedContainer(
+                            duration: AppMotion.resolveDuration(
+                              context,
+                              AppMotion.fast,
+                            ),
+                            curve: AppMotion.appleEaseOut,
+                            width: isSelected ? 24 : 0,
                             height: 2,
                             margin: const EdgeInsets.only(top: 4),
                             decoration: BoxDecoration(
