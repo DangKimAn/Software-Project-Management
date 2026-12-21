@@ -70,7 +70,12 @@ class NotificationBell extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final notifState = ref.watch(notificationsProvider);
+    // Giải thuật lọc trạng thái tinh (`Riverpod .select`):
+    // Chỉ theo dõi duy nhất `unreadCount` thay vì toàn bộ `NotificationsState` để nút chuông kính mờ
+    // không bị rebuild mỗi khi vòng thăm dò nền 60 giây bật/tắt cờ `isLoading`.
+    final unreadCount = ref.watch(
+      notificationsProvider.select((s) => s.unreadCount),
+    );
     final sheetWarningsCount = includeHostSheetWarnings
         ? ref.watch(
             hostSheetSyncNotifierProvider.select(
@@ -80,7 +85,7 @@ class NotificationBell extends ConsumerWidget {
         : 0;
 
     return GlassNotificationBellButton(
-      unreadCount: notifState.unreadCount + sheetWarningsCount,
+      unreadCount: unreadCount + sheetWarningsCount,
       isOverlayTop: isOverlayTop,
       onTap: () => _openNotificationsSheet(context, ref),
     );

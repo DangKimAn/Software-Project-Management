@@ -1,11 +1,20 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../app/di/providers.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_motion.dart';
+import '../../../../app/theme/app_radii.dart';
+import '../../../../app/theme/app_spacing.dart';
+import '../../../../app/theme/app_typography.dart';
+import '../../../../core/haptics/app_haptics.dart';
+import '../../../../core/media/app_media_helper.dart';
 import '../../../../core/storage/preferences_service.dart';
 import '../../../../l10n/l10n.dart';
+import '../../../../shared/animations/pressable_scale.dart';
+import '../../../../shared/animations/shimmer_loading.dart';
 import '../../../../shared/widgets/app_error_view.dart';
 import '../../../../shared/widgets/app_footer.dart';
 import '../../../../shared/widgets/app_header.dart';
@@ -37,8 +46,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   final ScrollController _recentScrollController = ScrollController();
   final ScrollController _popularScrollController = ScrollController();
   final GlobalKey _bodySearchKey = GlobalKey();
-  bool _isPinnedByScroll = false;
-  bool _isScrolledPastHero = false;
+  // Giải thuật cô lập trạng thái cuộn của Header (`ValueNotifier` thay cho `setState` toàn trang):
+  // Khi cuộn vượt ngưỡng ảnh Hero hoặc mốc ghim thanh tìm kiếm, chỉ cập nhật `ValueListenableBuilder`
+  // bọc riêng `AppTopHeader`, giữ `CustomScrollView` và toàn bộ danh sách bên dưới 0 lần rebuild giữa cú cuộn.
+  final ValueNotifier<({bool pastHero, bool pinned})> _headerScrollState =
+      ValueNotifier<({bool pastHero, bool pinned})>(
+    (pastHero: false, pinned: false),
+  );
   bool _isDestinationGridMode = false;
   int _destinationGridPage =
       0; // 0-indexed like `PopularDestinationsSection.tsx`
@@ -67,18 +81,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final searchTriggerOffset = isDesktop ? 300.0 : 200.0;
     final isPinned = offset >= searchTriggerOffset;
 
-    if ((pastHero != _isScrolledPastHero || isPinned != _isPinnedByScroll) &&
+    final current = _headerScrollState.value;
+    if ((pastHero != current.pastHero || isPinned != current.pinned) &&
         mounted) {
-      setState(() {
-        _isScrolledPastHero = pastHero;
-        _isPinnedByScroll = isPinned;
-      });
+      _headerScrollState.value = (pastHero: pastHero, pinned: isPinned);
     }
   }
 
   @override
   void dispose() {
     _scrollController.removeListener(_onScroll);
+    _headerScrollState.dispose();
     _scrollController.dispose();
     _recentScrollController.dispose();
     _popularScrollController.dispose();
@@ -134,7 +147,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final popularVillasAsync = ref.watch(popularDestinationsProvider);
     final recentlyViewed = ref.watch(recentlyViewedProvider);
     final blogsAsync = ref.watch(blogHighlightsProvider);
-    final shouldShowPinnedSearch = _isPinnedByScroll;
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -148,10 +160,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             },
             child: CustomScrollView(
               controller: _scrollController,
+              scrollCacheExtent: const ScrollCacheExtent.pixels(
+                AppMotion.defaultListCacheExtent,
+              ),
               slivers: [
                 // 1. Hero + Overlapping Floating Search Card (`Hero.tsx` + `SearchBar.tsx`)
                 SliverToBoxAdapter(
-                  child: _buildHeroAndSearchCard(context),
+                  child: RepaintBoundary(
+                    child: _buildHeroAndSearchCard(context),
+                  ),
                 ),
 
                 // 2. Recently Viewed Section (`RecentlyViewedSection.tsx` + `ListingCard.tsx`)
@@ -175,27 +192,34 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
                 // 5. Footer (`Footer.tsx`)
                 const SliverToBoxAdapter(
-                  child: AppFooter(),
+                  child: RepaintBoundary(child: AppFooter()),
                 ),
               ],
             ),
           ),
 
-          // Fixed / Overlay Top Header with Shrunk Center SearchBar
+          // Fixed / Overlay Top Header isolated via ValueListenableBuilder (zero full-page rebuild while scrolling)
           Positioned(
             top: 0,
             left: 0,
             right: 0,
-            child: AppTopHeader(
-              currentPath: '/',
-              isOverlayTop: !_isScrolledPastHero && !shouldShowPinnedSearch,
-              centerSearchTrigger: shouldShowPinnedSearch
-                  ? SourceSearchBar(
-                      isCompact: true,
-                      isInHeader: true,
-                      onSearchSubmitted: () => context.push('/tim-kiem'),
-                    )
-                  : null,
+            child: ValueListenableBuilder<({bool pastHero, bool pinned})>(
+              valueListenable: _headerScrollState,
+              builder: (context, headerState, _) {
+                final shouldShowPinnedSearch = headerState.pinned;
+                return AppTopHeader(
+                  currentPath: '/',
+                  isOverlayTop:
+                      !headerState.pastHero && !shouldShowPinnedSearch,
+                  centerSearchTrigger: shouldShowPinnedSearch
+                      ? SourceSearchBar(
+                          isCompact: true,
+                          isInHeader: true,
+                          onSearchSubmitted: () => context.push('/tim-kiem'),
+                        )
+                      : null,
+                );
+              },
             ),
           ),
         ],
@@ -211,99 +235,108 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final heroHeight = isDesktop ? 390.0 : 215.0;
     final cardOverlap = isDesktop ? 84.0 : 56.0;
 
+    // Giải thuật chồng thẻ tìm kiếm lên ảnh Hero không dùng Transform.translate âm (khắc phục BUG-T20-02):
+    // Đặt ảnh bìa Hero ở lớp Positioned cố định chiều cao heroHeight phía sau, còn thẻ tìm kiếm đặt trong
+    // Padding(top: heroHeight - cardOverlap) để Stack đo đúng chiều cao bố cục thực tế, triệt tiêu khoảng trắng thừa.
     return Container(
       color: Colors.white,
-      child: Column(
+      child: Stack(
         children: [
-          Stack(
-            clipBehavior: Clip.none,
-            children: [
-              // Hero Banner Image (`Hero.tsx`)
-              SizedBox(
-                height: heroHeight,
-                width: double.infinity,
-                child: const AppImage(
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: heroHeight,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                // Hero Banner Image (`Hero.tsx`)
+                const AppImage(
                   url: 'assets/images/NDT05929-HDR1.jpg',
                   fit: BoxFit.cover,
                   alignment: Alignment(0, 0.35),
+                  maxDecodeWidthPx: AppMediaHelper.maxHeroDecodeDimensionPx,
                 ),
-              ),
-              // Subtle top scrim for navbar legibility
-              Container(
-                height: heroHeight,
-                width: double.infinity,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    stops: const [0.0, 0.45, 1.0],
-                    colors: [
-                      const Color(0xFF020617).withValues(alpha: 0.58),
-                      const Color(0xFF020617).withValues(alpha: 0.18),
-                      Colors.transparent,
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-
-          // Floating White Search Card (`SearchBar.tsx`) — luôn hiển thị ổn định kể cả khi mở rộng lưới Điểm đến yêu thích
-          Transform.translate(
-            offset: Offset(0, -cardOverlap),
-            child: Padding(
-              padding: EdgeInsets.only(
-                left: isDesktop ? 24 : 12,
-                right: isDesktop ? 24 : 12,
-              ),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1024),
-                  child: Container(
-                    width: double.infinity,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(isDesktop ? 32 : 28),
-                    ),
-                    padding: EdgeInsets.fromLTRB(
-                      isDesktop ? 32 : 12,
-                      isDesktop ? 24 : 18,
-                      isDesktop ? 32 : 12,
-                      isDesktop ? 12 : 4,
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          _greeting(currentLocale),
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: isDesktop ? 34 : 24,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.6,
-                            color: const Color(0xFF0F172A),
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          currentLocale == 'vi'
-                              ? 'Trân trọng được chào đón bạn tại thành phố biển Vũng Tàu'
-                              : lookupAppLocalizations(Locale(currentLocale))
-                                  .homeWelcomeSubtitle,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: isDesktop ? 16 : 13.5,
-                            fontWeight: FontWeight.w400,
-                            color: const Color(0xFF64748B),
-                          ),
-                        ),
-                        SizedBox(height: isDesktop ? 18 : 14),
-                        SourceSearchBar(
-                          key: _bodySearchKey,
-                          onSearchSubmitted: () => context.push('/tim-kiem'),
-                        ),
+                // Subtle top scrim for navbar legibility
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: const [0.0, 0.45, 1.0],
+                      colors: [
+                        const Color(0xFF020617).withValues(alpha: 0.58),
+                        const Color(0xFF020617).withValues(alpha: 0.18),
+                        Colors.transparent,
                       ],
                     ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // Floating White Search Card (`SearchBar.tsx`) — chồng trực tiếp bằng Padding trong Stack để thu hồi không gian layout
+          Padding(
+            padding: EdgeInsets.only(
+              top: heroHeight - cardOverlap,
+              left: isDesktop ? AppSpacing.s24 : AppSpacing.s12,
+              right: isDesktop ? AppSpacing.s24 : AppSpacing.s12,
+            ),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1024),
+                child: Container(
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(
+                      isDesktop ? AppRadii.heroCardDesktop : AppRadii.modal,
+                    ),
+                  ),
+                  padding: EdgeInsets.fromLTRB(
+                    isDesktop ? AppSpacing.s32 : AppSpacing.s12,
+                    isDesktop ? AppSpacing.s24 : AppSpacing.s20,
+                    isDesktop ? AppSpacing.s32 : AppSpacing.s12,
+                    isDesktop ? AppSpacing.s12 : AppSpacing.s4,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _greeting(currentLocale),
+                        textAlign: TextAlign.center,
+                        style: (isDesktop
+                                ? AppTypography.displayLarge
+                                    .copyWith(fontSize: 34)
+                                : AppTypography.displayMedium)
+                            .copyWith(
+                          letterSpacing: -0.6,
+                          color: const Color(0xFF0F172A),
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.s8),
+                      Text(
+                        currentLocale == 'vi'
+                            ? 'Trân trọng được chào đón bạn tại thành phố biển Vũng Tàu'
+                            : lookupAppLocalizations(Locale(currentLocale))
+                                .homeWelcomeSubtitle,
+                        textAlign: TextAlign.center,
+                        style: (isDesktop
+                                ? AppTypography.bodyLarge
+                                : AppTypography.bodyMedium)
+                            .copyWith(
+                          color: const Color(0xFF64748B),
+                        ),
+                      ),
+                      SizedBox(
+                        height: isDesktop ? AppSpacing.s20 : AppSpacing.s16,
+                      ),
+                      SourceSearchBar(
+                        key: _bodySearchKey,
+                        onSearchSubmitted: () => context.push('/tim-kiem'),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -323,7 +356,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   ) {
     final screenWidth = MediaQuery.sizeOf(context).width;
     final isDesktop = screenWidth >= 768;
-    final favorites = ref.watch(favoritesProvider);
     final recentItems = items.take(8).toList();
 
     return Container(
@@ -433,13 +465,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                   child: _PopularDestinationCard
                                       .fromRecentlyViewed(
                                     item: recentItems[i],
-                                    isFavorite:
-                                        favorites.contains(recentItems[i].id),
-                                    onFavoriteToggle: () {
-                                      ref
-                                          .read(favoritesProvider.notifier)
-                                          .toggleFavorite(recentItems[i].id);
-                                    },
                                     onTap: () => context
                                         .push('/villa/${recentItems[i].id}'),
                                   ),
@@ -488,7 +513,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   ) {
     final screenWidth = MediaQuery.sizeOf(context).width;
     final isDesktop = screenWidth >= 768;
-    final favorites = ref.watch(favoritesProvider);
 
     return Container(
       width: double.infinity,
@@ -508,34 +532,26 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1184),
           child: villasAsync.when(
-            loading: () => Padding(
-              padding: const EdgeInsets.symmetric(vertical: 32),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const SizedBox(
-                    width: 28,
-                    height: 28,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 3,
-                      color: AppColors.primary,
+            loading: () => LayoutBuilder(
+              builder: (context, constraints) {
+                final cols = constraints.maxWidth >= 960
+                    ? 4
+                    : (constraints.maxWidth >= 540 ? 2 : 1);
+                const gap = 14.0;
+                final cardW =
+                    (constraints.maxWidth - (gap * (cols - 1))) / cols;
+                return Wrap(
+                  spacing: gap,
+                  runSpacing: gap,
+                  children: List.generate(
+                    cols == 1 ? 2 : cols,
+                    (_) => SizedBox(
+                      width: cardW,
+                      child: const ShimmerPropertyCard(),
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  Text(
-                    ref.watch(localeProvider) == 'vi'
-                        ? 'Đang tải chỗ nghỉ ...'
-                        : (ref.watch(localeProvider) == 'ko'
-                            ? '숙소를 불러오는 중...'
-                            : 'Loading stays...'),
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: Color(0xFF71717A),
-                    ),
-                  ),
-                ],
-              ),
+                );
+              },
             ),
             error: (err, _) => AppErrorView(
               message: err.toString(),
@@ -702,14 +718,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                 width: cardW,
                                 child: _PopularDestinationCard(
                                   villa: villa,
-                                  isFavorite: favorites.contains(villa.id),
-                                  onFavoriteToggle: () {
-                                    ref
-                                        .read(favoritesProvider.notifier)
-                                        .toggleFavorite(villa.id);
-                                  },
-                                  onTap: () =>
-                                      context.push('/villa/${villa.id}'),
+                                  onTap: () => context.push(
+                                    '/villa/${villa.id}',
+                                    extra: villa,
+                                  ),
                                 ),
                               );
                             }).toList(),
@@ -746,16 +758,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                       width: cardW,
                                       child: _PopularDestinationCard(
                                         villa: featuredItems[i],
-                                        isFavorite: favorites
-                                            .contains(featuredItems[i].id),
-                                        onFavoriteToggle: () {
-                                          ref
-                                              .read(favoritesProvider.notifier)
-                                              .toggleFavorite(
-                                                  featuredItems[i].id);
-                                        },
                                         onTap: () => context.push(
-                                            '/villa/${featuredItems[i].id}'),
+                                          '/villa/${featuredItems[i].id}',
+                                          extra: featuredItems[i],
+                                        ),
                                       ),
                                     ),
                                   ],
@@ -876,14 +882,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                     width: cardW,
                                     child: _PopularDestinationCard(
                                       villa: villa,
-                                      isFavorite: favorites.contains(villa.id),
-                                      onFavoriteToggle: () {
-                                        ref
-                                            .read(favoritesProvider.notifier)
-                                            .toggleFavorite(villa.id);
-                                      },
-                                      onTap: () =>
-                                          context.push('/villa/${villa.id}'),
+                                      onTap: () => context.push(
+                                        '/villa/${villa.id}',
+                                        extra: villa,
+                                      ),
                                     ),
                                   );
                                 }).toList(),
@@ -1287,27 +1289,26 @@ class _ClearRecentlyViewedButton extends ConsumerWidget {
                   onTap: onTap,
                   customBorder: const StadiumBorder(),
                   child: Padding(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.s12,
+                      vertical: AppSpacing.s8,
+                    ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         const Icon(
                           LucideIcons.trash2,
-                          size: 13.5,
+                          size: 14,
                           color: AppColors.iconMuted,
                         ),
-                        const SizedBox(width: 5),
+                        const SizedBox(width: AppSpacing.s4),
                         Flexible(
                           child: Text(
                             shortLabel,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              height: 1.2,
-                              color: Color(0xFF475569),
+                            style: AppTypography.labelMedium.copyWith(
+                              color: const Color(0xFF475569),
                             ),
                           ),
                         ),
@@ -1326,6 +1327,7 @@ class _ClearRecentlyViewedButton extends ConsumerWidget {
 
 /// Popular Destination Card styled after the reference card UI (rounded card, top image with circular heart icon, title + mapPin location + price/rating).
 class _PopularDestinationCard extends ConsumerWidget {
+  final String villaId;
   final String title;
   final String location;
   final int? basePriceVnd;
@@ -1335,15 +1337,12 @@ class _PopularDestinationCard extends ConsumerWidget {
   final int? maxGuests;
   final String imageUrl;
   final VoidCallback onTap;
-  final bool isFavorite;
-  final VoidCallback? onFavoriteToggle;
 
   _PopularDestinationCard({
     required Villa villa,
     required this.onTap,
-    this.isFavorite = false,
-    this.onFavoriteToggle,
-  })  : title = villa.name,
+  })  : villaId = villa.id,
+        title = villa.name,
         location = villa.address.isNotEmpty
             ? villa.address
             : (villa.tagline.isNotEmpty ? villa.tagline : 'Vũng Tàu'),
@@ -1359,9 +1358,8 @@ class _PopularDestinationCard extends ConsumerWidget {
   _PopularDestinationCard.fromRecentlyViewed({
     required RecentlyViewedItem item,
     required this.onTap,
-    this.isFavorite = false,
-    this.onFavoriteToggle,
-  })  : title = item.title,
+  })  : villaId = item.id,
+        title = item.title,
         location = item.location.isNotEmpty ? item.location : 'Vũng Tàu',
         basePriceVnd = item.pricePerNight,
         rating = item.rating,
@@ -1378,81 +1376,53 @@ class _PopularDestinationCard extends ConsumerWidget {
     final currentLocale = ref.watch(localeProvider);
     final activeL10n = lookupAppLocalizations(Locale(currentLocale));
 
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(18),
-      child: Container(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: const Color(0xFFE2E8F0)),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x0D0F172A),
-              blurRadius: 12,
-              offset: Offset(0, 4),
-            ),
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            AspectRatio(
-              aspectRatio: 1.15,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  ClipRRect(
-                    borderRadius: const BorderRadius.vertical(
-                      top: Radius.circular(17),
-                    ),
-                    child: AppImage(
-                      url: imageUrl,
-                      fit: BoxFit.cover,
-                    ),
-                  ),
-                  Positioned(
-                    top: 8,
-                    right: 8,
-                    child: Semantics(
-                      button: true,
-                      label: isFavorite
-                          ? activeL10n.homeFavoriteRemove
-                          : activeL10n.homeFavoriteAdd,
-                      child: GestureDetector(
-                        onTap: onFavoriteToggle,
-                        child: Container(
-                          width: 32,
-                          height: 32,
-                          decoration: BoxDecoration(
-                            color: isFavorite
-                                ? AppColors.primary
-                                : Colors.white.withValues(alpha: 0.92),
-                            borderRadius: BorderRadius.circular(999),
-                            boxShadow: const [
-                              BoxShadow(
-                                color: Color(0x14000000),
-                                blurRadius: 6,
-                                offset: Offset(0, 2),
-                              ),
-                            ],
-                          ),
-                          child: Center(
-                            child: Icon(
-                              LucideIcons.heart,
-                              size: 15,
-                              color: isFavorite
-                                  ? Colors.white
-                                  : AppColors.iconStrong,
-                            ),
-                          ),
-                        ),
+    return RepaintBoundary(
+      child: PressableScale(
+        onTap: onTap,
+        scaleDown: 0.98,
+        enableHaptic: true,
+        child: Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x0D0F172A),
+                blurRadius: 12,
+                offset: Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AspectRatio(
+                aspectRatio: 1.15,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ClipRRect(
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(17),
+                      ),
+                      child: AppImage(
+                        url: imageUrl,
+                        fit: BoxFit.cover,
                       ),
                     ),
-                  ),
-                ],
+                    Positioned(
+                      top: 8,
+                      right: 8,
+                      child: _IsolatedCardFavoriteHeart(
+                        villaId: villaId,
+                        addLabel: activeL10n.homeFavoriteAdd,
+                        removeLabel: activeL10n.homeFavoriteRemove,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 10, 10, 12),
               child: Column(
@@ -1468,42 +1438,40 @@ class _PopularDestinationCard extends ConsumerWidget {
                       color: Color(0xFF0F172A),
                     ),
                   ),
-                  const SizedBox(height: 5),
+                  const SizedBox(height: AppSpacing.s4),
                   Row(
                     children: [
                       const Icon(
                         LucideIcons.mapPin,
-                        size: 13,
+                        size: 14,
                         color: AppColors.iconMuted,
                       ),
-                      const SizedBox(width: 4),
+                      const SizedBox(width: AppSpacing.s4),
                       Expanded(
                         child: Text(
                           location,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Color(0xFF64748B),
+                          style: AppTypography.caption.copyWith(
+                            color: const Color(0xFF64748B),
                           ),
                         ),
                       ),
                     ],
                   ),
                   if (bedrooms != null && maxGuests != null) ...[
-                    const SizedBox(height: 4),
+                    const SizedBox(height: AppSpacing.s4),
                     Text(
                       activeL10n.homeCardSpecsSummary(bedrooms!, maxGuests!),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 11.5,
+                      style: AppTypography.caption.copyWith(
                         fontWeight: FontWeight.w500,
-                        color: Color(0xFF475569),
+                        color: const Color(0xFF475569),
                       ),
                     ),
                   ],
-                  const SizedBox(height: 6),
+                  const SizedBox(height: AppSpacing.s8),
                   Row(
                     children: [
                       Expanded(
@@ -1514,27 +1482,26 @@ class _PopularDestinationCard extends ConsumerWidget {
                           ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
+                          style: AppTypography.caption.copyWith(
                             fontSize: 13,
                             fontWeight: FontWeight.w700,
                             color: AppColors.primary,
                           ),
                         ),
                       ),
-                      const SizedBox(width: 4),
+                      const SizedBox(width: AppSpacing.s4),
                       const Icon(
                         LucideIcons.star,
                         size: 12,
                         color: AppColors.iconStrong,
                       ),
-                      const SizedBox(width: 3),
+                      const SizedBox(width: AppSpacing.s4),
                       Text(
                         reviewCount > 0
                             ? '${rating.toStringAsFixed(1)} ($reviewCount)'
                             : rating.toStringAsFixed(1),
-                        style: const TextStyle(
+                        style: AppTypography.caption.copyWith(
                           color: AppColors.textPrimary,
-                          fontSize: 12,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -1544,6 +1511,64 @@ class _PopularDestinationCard extends ConsumerWidget {
               ),
             ),
           ],
+        ),
+      ),
+      ),
+    );
+  }
+}
+
+/// Nút tim yêu thích cô lập bằng `Riverpod .select`: bấm tim chỉ rebuild duy nhất đĩa 32x32px này,
+/// không rebuild bất kỳ thẻ villa hay section nào khác trên Trang chủ.
+class _IsolatedCardFavoriteHeart extends ConsumerWidget {
+  final String villaId;
+  final String addLabel;
+  final String removeLabel;
+
+  const _IsolatedCardFavoriteHeart({
+    required this.villaId,
+    required this.addLabel,
+    required this.removeLabel,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isFavorite = ref.watch(
+      favoritesProvider.select((favs) => favs.contains(villaId)),
+    );
+    return Semantics(
+      button: true,
+      label: isFavorite ? removeLabel : addLabel,
+      child: GestureDetector(
+        onTap: () {
+          AppHaptics.light();
+          ref.read(favoritesProvider.notifier).toggleFavorite(villaId);
+        },
+        child: AnimatedContainer(
+          duration: AppMotion.resolveDuration(context, AppMotion.fast),
+          curve: AppMotion.appleEaseOut,
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(
+            color: isFavorite
+                ? AppColors.primary
+                : Colors.white.withValues(alpha: 0.92),
+            borderRadius: BorderRadius.circular(999),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x14000000),
+                blurRadius: 6,
+                offset: Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Center(
+            child: Icon(
+              LucideIcons.heart,
+              size: 15,
+              color: isFavorite ? Colors.white : AppColors.iconStrong,
+            ),
+          ),
         ),
       ),
     );
@@ -1575,14 +1600,17 @@ class _BlogPostCardWidget extends ConsumerWidget {
     final displayExcerpt = localizedPost.excerpt;
     final displayLocation = localizedPost.location;
 
-    return Semantics(
-      button: true,
-      label: '$displayTitle, $displayCategory',
-      child: InkWell(
-        key: ValueKey<String>('home-blog-card-${post.slug}'),
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(24),
-        child: Column(
+    return RepaintBoundary(
+      child: Semantics(
+        button: true,
+        label: '$displayTitle, $displayCategory',
+        child: PressableScale(
+          scaleDown: 0.985,
+          enableHaptic: true,
+          onTap: onTap,
+          child: KeyedSubtree(
+            key: ValueKey<String>('home-blog-card-${post.slug}'),
+            child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             ClipRRect(
@@ -1692,6 +1720,8 @@ class _BlogPostCardWidget extends ConsumerWidget {
               ),
             ),
           ],
+        ),
+          ),
         ),
       ),
     );

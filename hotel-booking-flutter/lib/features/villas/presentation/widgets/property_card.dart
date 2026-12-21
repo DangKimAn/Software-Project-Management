@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import '../../../../app/di/providers.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_radii.dart';
+import '../../../../app/theme/app_spacing.dart';
 import '../../../../app/theme/app_typography.dart';
 import '../../../../l10n/l10n.dart';
 import '../../../../shared/animations/animated_heart_button.dart';
@@ -24,7 +27,8 @@ class PropertyCard extends StatelessWidget {
   final VoidCallback onTap;
 
   /// Cho biết biệt thự hiện tại có nằm trong danh sách yêu thích của người dùng hay không.
-  final bool isFavorite;
+  /// Nếu truyền `null`, nút tim tự theo dõi cô lập qua `favoritesProvider.select` để tránh rebuild toàn màn hình cha.
+  final bool? isFavorite;
 
   /// Hàm gọi lại khi người dùng bấm nút chuyển đổi trạng thái yêu thích.
   final VoidCallback? onFavoriteToggle;
@@ -34,43 +38,61 @@ class PropertyCard extends StatelessWidget {
     super.key,
     required this.villa,
     required this.onTap,
-    this.isFavorite = false,
+    this.isFavorite,
     this.onFavoriteToggle,
   });
+
+  static bool _hasProviderScope(BuildContext context) {
+    return context.findAncestorWidgetOfExactType<UncontrolledProviderScope>() !=
+            null ||
+        context.findAncestorWidgetOfExactType<ProviderScope>() != null;
+  }
 
   @override
   Widget build(BuildContext context) {
     final primaryBadge = villa.primaryBadge;
 
-    return PressableScale(
-      onTap: onTap,
-      scaleDown: 0.98,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Image Carousel with Favorite Button
-          Stack(
-            children: [
-              Hero(
-                tag: 'villa_image_${villa.id}',
-                child: PropertyImageCarousel(
-                  imageUrls: villa.imageUrls,
-                  aspectRatio: 4 / 3,
-                  borderRadius: BorderRadius.circular(AppRadii.card),
+    return RepaintBoundary(
+      child: PressableScale(
+        onTap: onTap,
+        scaleDown: 0.98,
+        enableHaptic: true,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Image Carousel with Favorite Button
+            Stack(
+              children: [
+                Hero(
+                  tag: 'villa_image_${villa.id}',
+                  child: PropertyImageCarousel(
+                    imageUrls: villa.imageUrls,
+                    aspectRatio: 4 / 3,
+                    borderRadius: BorderRadius.circular(AppRadii.card),
+                  ),
                 ),
-              ),
 
-              // Top Right: Favorite heart button with pop animation
-              Positioned(
-                top: 10,
-                right: 10,
-                child: AnimatedHeartButton(
-                  isFavorite: isFavorite,
-                  onToggle: onFavoriteToggle,
+                // Top Right: Favorite heart button isolated via Riverpod .select when isFavorite is null
+                Positioned(
+                  top: AppSpacing.s12,
+                  right: AppSpacing.s12,
+                  child: isFavorite != null
+                      ? AnimatedHeartButton(
+                          isFavorite: isFavorite!,
+                          onToggle: onFavoriteToggle,
+                        )
+                      : _hasProviderScope(context)
+                          ? _SelectedPropertyHeartButton(
+                              villaId: villa.id,
+                              onToggleOverride: onFavoriteToggle,
+                            )
+                          : AnimatedHeartButton(
+                              isFavorite: false,
+                              onToggle: onFavoriteToggle,
+                            ),
                 ),
-              ),
-            ],
-          ),
+              ],
+            ),
 
           // Card Body Details (`StayCard.tsx` - Flat Minimal UI)
           Padding(
@@ -101,10 +123,10 @@ class PropertyCard extends StatelessWidget {
                             children: [
                               const Icon(
                                 LucideIcons.mapPin,
-                                size: 13,
+                                size: 14,
                                 color: AppColors.iconMuted,
                               ),
-                              const SizedBox(width: 6),
+                              const SizedBox(width: AppSpacing.s4),
                               Expanded(
                                 child: Text(
                                   villa.address.isNotEmpty
@@ -178,8 +200,7 @@ class PropertyCard extends StatelessWidget {
                       context.l10n.statusAvailable,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12,
+                      style: AppTypography.caption.copyWith(
                         fontWeight: FontWeight.w600,
                         color: AppColors.primary,
                       ),
@@ -222,6 +243,39 @@ class PropertyCard extends StatelessWidget {
           ),
         ],
       ),
+      ),
+    );
+  }
+}
+
+/// Nút trái tim cô lập cho `PropertyCard`, chỉ lắng nghe đúng trạng thái yêu thích của `villaId` qua `.select`.
+class _SelectedPropertyHeartButton extends ConsumerWidget {
+  final String villaId;
+  final VoidCallback? onToggleOverride;
+
+  const _SelectedPropertyHeartButton({
+    required this.villaId,
+    this.onToggleOverride,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isFav = ref.watch(
+      favoritesProvider.select((favs) => favs.contains(villaId)),
+    );
+    return AnimatedHeartButton(
+      isFavorite: isFav,
+      onToggle: onToggleOverride ??
+          () async {
+            final err = await ref
+                .read(favoritesProvider.notifier)
+                .toggleFavorite(villaId);
+            if (err != null && context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(err)),
+              );
+            }
+          },
     );
   }
 }
