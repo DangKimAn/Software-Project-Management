@@ -444,17 +444,17 @@ void main() {
             child: const HomeScreen(),
           );
 
-          // Check 1 (BUG-T20-02): HomeScreen uses Transform.translate with negative Y offset (-96)
-          // which shifts paint without collapsing layout space in Column.
+          // Check 1 (BUG-T20-02 resolved): HomeScreen must NOT use negative Transform.translate
+          // that shifts paint without collapsing layout space below the Search Card.
           final transformWidgets = tester
               .widgetList<Transform>(find.byType(Transform))
               .where((t) => t.transform.getTranslation().y < -50)
               .toList();
           expect(
             transformWidgets,
-            isNotEmpty,
+            isEmpty,
             reason:
-                'Confirms BUG-T20-02 baseline state: HomeScreen uses negative Transform.translate leaving uncollapsed layout height below Search Card',
+                'BUG-T20-02 resolved: HomeScreen overlaps Hero and Search Card using Stack layout without negative Transform.translate',
           );
 
           // Check 2 (BUG-T20-05): BookingDateRangePicker range highlight color check on AnimatedContainer
