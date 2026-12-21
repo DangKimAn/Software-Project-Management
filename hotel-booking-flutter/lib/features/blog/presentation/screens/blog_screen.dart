@@ -760,7 +760,10 @@ class _BlogPaginationBar extends StatelessWidget {
                 ? () => onPageSelected(currentPage - 1)
                 : null,
             style: OutlinedButton.styleFrom(
-              minimumSize: const Size(40, 40),
+              minimumSize: const Size(
+                AppSpacing.touchTarget,
+                AppSpacing.touchTarget,
+              ),
               padding: EdgeInsets.zero,
               shape: const CircleBorder(),
               side: BorderSide(
@@ -787,7 +790,8 @@ class _BlogPaginationBar extends StatelessWidget {
                   minHeight: 48,
                 ),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: AppSpacing.s16),
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color: p == currentPage
@@ -823,7 +827,10 @@ class _BlogPaginationBar extends StatelessWidget {
                 ? () => onPageSelected(currentPage + 1)
                 : null,
             style: OutlinedButton.styleFrom(
-              minimumSize: const Size(40, 40),
+              minimumSize: const Size(
+                AppSpacing.touchTarget,
+                AppSpacing.touchTarget,
+              ),
               padding: EdgeInsets.zero,
               shape: const CircleBorder(),
               side: BorderSide(

@@ -5,6 +5,8 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../app/di/providers.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_spacing.dart';
+import '../../../../app/theme/app_typography.dart';
 import '../../../../core/date/booking_date.dart';
 import '../../../../l10n/l10n.dart';
 
@@ -1539,13 +1541,12 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
           const SizedBox(height: 18),
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Tìm kiếm gần đây',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13.5,
+                  style: AppTypography.titleSmall.copyWith(
                     fontWeight: FontWeight.w700,
                     color: AppColors.textPrimary,
                   ),
@@ -1555,22 +1556,24 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
                 onPressed: () =>
                     ref.read(searchHistoryProvider.notifier).clear(),
                 style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  minimumSize: const Size(48, 40),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.s12,
+                  ),
+                  minimumSize: const Size(
+                    AppSpacing.touchTarget,
+                    AppSpacing.touchMin,
+                  ),
                 ),
-                child: const Text(
+                child: Text(
                   'Xóa',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
+                  style: AppTypography.labelMedium.copyWith(
                     color: AppColors.textSecondary,
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: AppSpacing.s8),
           Wrap(
             spacing: 8,
             runSpacing: 8,

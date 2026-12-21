@@ -994,8 +994,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                     ),
                                     const SizedBox(width: AppSpacing.s8),
                                     ConstrainedBox(
-                                      constraints:
-                                          const BoxConstraints(minHeight: 40),
+                                      constraints: const BoxConstraints(
+                                        minHeight: AppSpacing.touchTarget,
+                                      ),
                                       child: TextButton.icon(
                                         key: const Key(
                                           'edit_profile_pick_avatar_button',

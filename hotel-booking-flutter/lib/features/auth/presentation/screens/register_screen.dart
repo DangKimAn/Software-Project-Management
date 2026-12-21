@@ -599,10 +599,12 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                               },
                               style: TextButton.styleFrom(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
+                                  horizontal: AppSpacing.s8,
                                 ),
-                                minimumSize: const Size(48, 48),
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                minimumSize: const Size(
+                                  AppSpacing.touchTarget,
+                                  AppSpacing.touchTarget,
+                                ),
                               ),
                               child: Text(
                                 activeL10n.authLoginTitle,

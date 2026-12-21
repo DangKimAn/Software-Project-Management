@@ -71,7 +71,7 @@ class PriceDisplay extends StatelessWidget {
     final priceStr = result.formatted;
     final satStr = formatter.formatSaturdayRate(saturdayPriceVnd);
 
-    const mutedAffixStyle = TextStyle(
+    final mutedAffixStyle = AppTypography.caption.copyWith(
       fontWeight: FontWeight.w400,
       fontSize: 13,
       color: AppColors.textMuted,

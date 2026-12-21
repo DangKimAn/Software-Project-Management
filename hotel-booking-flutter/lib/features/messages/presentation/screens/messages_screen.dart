@@ -13,6 +13,7 @@ import '../../../../l10n/l10n.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_radii.dart';
 import '../../../../app/theme/app_spacing.dart';
+import '../../../../app/theme/app_typography.dart';
 import '../../../../core/errors/app_failure.dart';
 import '../../../../shared/animations/fade_slide_in.dart';
 import '../../../../shared/animations/source_animations.dart';
@@ -2184,8 +2185,7 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
                                     )!,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 10.5,
+                                    style: AppTypography.labelSmall.copyWith(
                                       fontWeight: FontWeight.w600,
                                       color: AppColors.textSecondary,
                                     ),
@@ -3109,16 +3109,14 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
                             isTimestampExpanded ? 1.0 : dragVal.clamp(0.0, 1.0),
                         child: Padding(
                           padding: EdgeInsets.only(
-                            bottom: 3,
+                            bottom: AppSpacing.s4,
                             left: isMe ? 0 : 36,
-                            right: isMe ? 4 : 0,
+                            right: isMe ? AppSpacing.s4 : 0,
                           ),
                           child: Text(
                             timeLabel,
-                            style: const TextStyle(
-                              fontSize: 10.5,
+                            style: AppTypography.labelSmall.copyWith(
                               color: AppColors.textMuted,
-                              fontWeight: FontWeight.w500,
                             ),
                           ),
                         ),
@@ -3491,8 +3489,10 @@ class _HostMessageScreenState extends ConsumerState<HostMessageScreen> {
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: AppSpacing.s8,
                                 ),
-                                minimumSize: const Size(48, 48),
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                minimumSize: const Size(
+                                  AppSpacing.touchTarget,
+                                  AppSpacing.touchTarget,
+                                ),
                                 shape: const StadiumBorder(),
                                 foregroundColor: AppColors.textStrong,
                               ),
@@ -3503,19 +3503,14 @@ class _HostMessageScreenState extends ConsumerState<HostMessageScreen> {
                               ),
                               label: Text(
                                 l10n.hostMsgBackToVilla,
-                                style: const TextStyle(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w600,
-                                ),
+                                style: AppTypography.titleSmall,
                               ),
                             ),
                             const SizedBox(height: AppSpacing.s8),
                             Text(
                               l10n.hostMsgContactTitle,
-                              style: const TextStyle(
+                              style: AppTypography.displayMedium.copyWith(
                                 fontSize: 22,
-                                fontWeight: FontWeight.w800,
-                                color: AppColors.textStrong,
                                 letterSpacing: -0.4,
                               ),
                             ),

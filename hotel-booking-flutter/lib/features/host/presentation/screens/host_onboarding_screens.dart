@@ -3860,8 +3860,8 @@ class _TrangThaiHostScreenState extends ConsumerState<TrangThaiHostScreen>
       context: context,
       builder: (dialogCtx) => AlertDialog(
         key: const Key('confirm_cancel_application_dialog'),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
+        shape: const RoundedRectangleBorder(
+          borderRadius: AppRadii.roundedModal,
         ),
         title: Row(
           children: [
@@ -4565,11 +4565,11 @@ class _StepPillChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppRadii.pill),
         onTap: onTap,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 36),
+          constraints: const BoxConstraints(minHeight: AppSpacing.touchMin),
           child: Container(
             padding: const EdgeInsets.symmetric(
               horizontal: AppSpacing.s12,
-              vertical: 6,
+              vertical: AppSpacing.s8,
             ),
             decoration: BoxDecoration(
               color: bgColor,
