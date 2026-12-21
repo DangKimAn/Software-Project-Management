@@ -1,5 +1,7 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:hotel_booking_flutter/app/theme/app_radii.dart';
+import 'package:hotel_booking_flutter/app/theme/app_spacing.dart';
 import 'package:hotel_booking_flutter/features/admin/presentation/theme/admin_studio_tokens.dart';
 import 'package:hotel_booking_flutter/shared/widgets/app_image.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -26,26 +28,33 @@ class AdminFrostedSurface extends StatelessWidget {
   final List<BoxShadow>? boxShadow;
   final EdgeInsetsGeometry? padding;
 
-  /// Dựng khung kính mờ với viền bo góc và bóng đổ mềm.
+  /// Dựng khung kính mờ với `RepaintBoundary` cô lập lớp vẽ và `TileMode.clamp` tối ưu hiệu năng GPU.
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        borderRadius: borderRadius,
-        boxShadow: boxShadow,
-      ),
-      child: ClipRRect(
-        borderRadius: borderRadius,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-          child: Container(
-            padding: padding,
-            decoration: BoxDecoration(
-              color: fillColor,
-              borderRadius: borderRadius,
-              border: border,
+    final effectiveSigma = sigma.clamp(0.0, 12.0);
+    return RepaintBoundary(
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: borderRadius,
+          boxShadow: boxShadow,
+        ),
+        child: ClipRRect(
+          borderRadius: borderRadius,
+          child: BackdropFilter(
+            filter: ImageFilter.blur(
+              sigmaX: effectiveSigma,
+              sigmaY: effectiveSigma,
+              tileMode: TileMode.clamp,
             ),
-            child: child,
+            child: Container(
+              padding: padding,
+              decoration: BoxDecoration(
+                color: fillColor,
+                borderRadius: borderRadius,
+                border: border,
+              ),
+              child: child,
+            ),
           ),
         ),
       ),
@@ -61,7 +70,7 @@ class AdminStudioGroupCard extends StatelessWidget {
     required this.child,
     this.title,
     this.trailing,
-    this.padding = const EdgeInsets.all(14),
+    this.padding = const EdgeInsets.all(AppSpacing.s12),
   });
 
   final String? title;
@@ -75,7 +84,7 @@ class AdminStudioGroupCard extends StatelessWidget {
     final isDesktop = MediaQuery.sizeOf(context).width >= 1024;
     return Container(
       width: double.infinity,
-      padding: isDesktop ? const EdgeInsets.all(20) : padding,
+      padding: isDesktop ? const EdgeInsets.all(AppSpacing.s16) : padding,
       decoration: BoxDecoration(
         color: isDesktop ? Colors.white : AdminStudioTokens.groupSurface,
         borderRadius: BorderRadius.circular(
@@ -87,7 +96,7 @@ class AdminStudioGroupCard extends StatelessWidget {
           color: isDesktop
               ? AdminStudioTokens.bentoCardBorder
               : AdminStudioTokens.groupBorder,
-          width: isDesktop ? 1.0 : 1.2,
+          width: 1.0,
         ),
         boxShadow: isDesktop
             ? AdminStudioTokens.bentoCardShadow
@@ -98,12 +107,15 @@ class AdminStudioGroupCard extends StatelessWidget {
         children: [
           if (title != null || trailing != null) ...[
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.s4,
+                vertical: AppSpacing.s4,
+              ),
               child: SizedBox(
                 width: double.infinity,
                 child: Wrap(
-                  spacing: 10,
-                  runSpacing: 8,
+                  spacing: AppSpacing.s12,
+                  runSpacing: AppSpacing.s8,
                   alignment: WrapAlignment.spaceBetween,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
@@ -117,7 +129,7 @@ class AdminStudioGroupCard extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: AppSpacing.s12),
           ],
           child,
         ],
@@ -166,7 +178,10 @@ class AdminSolidBadge extends StatelessWidget {
     required this.backgroundColor,
     this.foregroundColor = Colors.white,
     this.minWidth = 96,
-    this.padding = const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+    this.padding = const EdgeInsets.symmetric(
+      horizontal: AppSpacing.s12,
+      vertical: AppSpacing.s4,
+    ),
   });
 
   final String label;
@@ -196,11 +211,9 @@ class AdminSolidBadge extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 11.5,
+                  style: AdminStudioTokens.pillText.copyWith(
                     fontWeight: FontWeight.w700,
                     color: foregroundColor,
-                    height: 1.2,
                   ),
                 ),
               ),
@@ -218,7 +231,7 @@ class AdminStudioInnerCard extends StatelessWidget {
   const AdminStudioInnerCard({
     super.key,
     required this.child,
-    this.padding = const EdgeInsets.all(15),
+    this.padding = const EdgeInsets.all(AppSpacing.s16),
     this.margin,
     this.selected = false,
     this.warningHighlight = false,
@@ -232,10 +245,15 @@ class AdminStudioInnerCard extends StatelessWidget {
   final bool warningHighlight;
   final VoidCallback? onTap;
 
-  /// Dựng thẻ con có hiệu ứng nhấn `InkWell` khi được truyền hàm `onTap`.
+  /// Dựng thẻ con có bán kính đồng tâm theo khung cha (`11dp` trên Desktop Bento, `15dp` trên Mobile Group) và hiệu ứng nhấn `InkWell`.
   @override
   Widget build(BuildContext context) {
-    final radius = BorderRadius.circular(AdminStudioTokens.cardRadius);
+    final isDesktop = MediaQuery.sizeOf(context).width >= 1024;
+    final radius = BorderRadius.circular(
+      isDesktop
+          ? AdminStudioTokens.bentoInnerRadius
+          : AdminStudioTokens.cardRadius,
+    );
     final content = Container(
       width: double.infinity,
       margin: margin,
@@ -317,7 +335,7 @@ class AdminStudioKpiCard extends StatelessWidget {
           onTap: onTap,
           borderRadius: radius,
           child: Ink(
-            padding: const EdgeInsets.fromLTRB(16, 14, 14, 15),
+            padding: const EdgeInsets.all(AppSpacing.s16),
             decoration: BoxDecoration(
               color: AdminStudioTokens.cardSurface,
               borderRadius: radius,
@@ -331,12 +349,12 @@ class AdminStudioKpiCard extends StatelessWidget {
                   children: [
                     Icon(
                       icon,
-                      size: 15.5,
+                      size: 16,
                       color: AdminStudioTokens.iconMuted,
                     ),
                     Container(
-                      width: 30,
-                      height: 30,
+                      width: 32,
+                      height: 32,
                       decoration: const BoxDecoration(
                         color: AdminStudioTokens.softCircle,
                         shape: BoxShape.circle,
@@ -344,7 +362,7 @@ class AdminStudioKpiCard extends StatelessWidget {
                       child: Center(
                         child: Icon(
                           LucideIcons.arrowUpRight,
-                          size: 13.5,
+                          size: 14,
                           color: onTap != null
                               ? AdminStudioTokens.iconInk
                               : AdminStudioTokens.iconMuted,
@@ -353,7 +371,7 @@ class AdminStudioKpiCard extends StatelessWidget {
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: AppSpacing.s12),
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerLeft,
@@ -363,7 +381,7 @@ class AdminStudioKpiCard extends StatelessWidget {
                     style: AdminStudioTokens.kpiValue,
                   ),
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: AppSpacing.s8),
                 Text(
                   label,
                   maxLines: 2,
@@ -371,14 +389,12 @@ class AdminStudioKpiCard extends StatelessWidget {
                   style: AdminStudioTokens.kpiLabel,
                 ),
                 if (subtitle != null && subtitle!.trim().isNotEmpty) ...[
-                  const SizedBox(height: 3),
+                  const SizedBox(height: AppSpacing.s4),
                   Text(
                     subtitle!,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: AdminStudioTokens.metaCaption.copyWith(
-                      fontSize: 11.5,
-                    ),
+                    style: AdminStudioTokens.metaCaption,
                   ),
                 ],
               ],
@@ -443,8 +459,11 @@ class AdminStudioSegmentedBar<T> extends StatelessWidget {
                   ? Duration.zero
                   : const Duration(milliseconds: 180),
               curve: Curves.easeOutCubic,
-              constraints: const BoxConstraints(minHeight: 36),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              constraints: const BoxConstraints(minHeight: AppSpacing.touchMin),
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.s12,
+                vertical: AppSpacing.s8,
+              ),
               decoration: BoxDecoration(
                 color:
                     selected ? AdminStudioTokens.obsidian : Colors.transparent,
@@ -459,12 +478,12 @@ class AdminStudioSegmentedBar<T> extends StatelessWidget {
                     if (item.icon != null) ...[
                       Icon(
                         item.icon,
-                        size: 13.5,
+                        size: 14,
                         color: selected
                             ? Colors.white
                             : AdminStudioTokens.iconMuted,
                       ),
-                      const SizedBox(width: 5),
+                      const SizedBox(width: AppSpacing.s4),
                     ],
                     Text(
                       item.label,
@@ -519,7 +538,7 @@ class AdminStudioCircleButton extends StatelessWidget {
     required this.onTap,
     this.isDark = false,
     this.visualSize = 36,
-    this.iconSize = 15.5,
+    this.iconSize = 16,
     this.circleColor,
   });
 
@@ -690,8 +709,11 @@ class AdminStudioFilterPill extends StatelessWidget {
                 ? Duration.zero
                 : const Duration(milliseconds: 180),
             curve: Curves.easeOutCubic,
-            constraints: const BoxConstraints(minHeight: 38),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            constraints: const BoxConstraints(minHeight: AppSpacing.touchMin),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.s16,
+              vertical: AppSpacing.s8,
+            ),
             decoration: BoxDecoration(
               color: selected ? AdminStudioTokens.obsidian : inactiveFill,
               borderRadius: BorderRadius.circular(AdminStudioTokens.pillRadius),
@@ -707,7 +729,7 @@ class AdminStudioFilterPill extends StatelessWidget {
                     color:
                         selected ? Colors.white : AdminStudioTokens.iconMuted,
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: AppSpacing.s8),
                 ],
                 Flexible(
                   child: Text(
@@ -740,17 +762,20 @@ class AdminStudioPillDropdown<T> extends StatelessWidget {
     required this.items,
     required this.onChanged,
     this.selectedItemBuilder,
-    this.minHeight = 40,
+    this.minHeight = AppSpacing.touchMin,
     this.width,
     this.maxWidth,
     this.isExpanded = true,
     this.fillColor = Colors.white,
     this.dropdownColor = Colors.white,
-    this.menuBorderRadius = 18.0,
+    this.menuBorderRadius = AppRadii.md,
     this.menuElevation = 6,
     this.border,
     this.boxShadow = AdminStudioTokens.cardShadow,
-    this.padding = const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+    this.padding = const EdgeInsets.symmetric(
+      horizontal: AppSpacing.s16,
+      vertical: AppSpacing.s8,
+    ),
     this.textStyle,
   });
 
