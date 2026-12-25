@@ -139,7 +139,8 @@ void main(List<String> args) {
 
     // Giải thuật phát hiện trùng khóa hằng `ValueKey` trên nhiều `GoRoute` trong `app_router.dart`
     // (ngăn lỗi crash `Duplicate Page.key` khi chuyển tab Host/Admin từ thông báo hoặc deep link).
-    final appRouterFile = File('${rootDir.path}/lib/app/router/app_router.dart');
+    final appRouterFile =
+        File('${rootDir.path}/lib/app/router/app_router.dart');
     if (appRouterFile.existsSync()) {
       final routerSource = appRouterFile.readAsStringSync();
       final keyCounts = <String, int>{};
