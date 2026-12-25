@@ -14,6 +14,7 @@ export type AppEnv = {
     jwtRefreshSecret: string;
     tokenHashSecret: string;
     otpHashSecret: string;
+    piiEncryptionKey?: string;
     cookieSecret?: string;
     googleClientId?: string;
     vnpayTmnCode?: string;
@@ -269,7 +270,10 @@ const readEnv = (...names: string[]) => {
         const value = process.env[name];
 
         if (value !== undefined) {
-            return value.trim();
+            const trimmed = value.trim();
+            if (trimmed !== "") {
+                return trimmed;
+            }
         }
     }
 
@@ -407,6 +411,13 @@ export const getEnv = (): AppEnv => {
         }
     }
 
+    const rawPiiEncryptionKey = readEnv("PII_ENCRYPTION_KEY");
+    const piiEncryptionKey = rawPiiEncryptionKey
+        ? assertProductionValue("PII_ENCRYPTION_KEY", rawPiiEncryptionKey, nodeEnv, {
+            secret: true,
+            minLength: 16,
+        })
+        : undefined;
     const cookieSecret = assertProductionValue(
         "COOKIE_SECRET",
         process.env.COOKIE_SECRET ?? (nodeEnv === "production" ? undefined : "dev_cookie_secret_at_least_32_chars_long"),
@@ -490,13 +501,14 @@ export const getEnv = (): AppEnv => {
                 secret: true,
             }) ??
             `${jwtSecret}-otp-hash`,
+        piiEncryptionKey,
         cookieSecret,
         googleClientId: assertResolvedEnv("GOOGLE_CLIENT_ID", process.env.GOOGLE_CLIENT_ID),
         vnpayTmnCode: assertProductionValue("VNPAY_TMN_CODE", readEnv("VNPAY_TMN_CODE"), nodeEnv),
         vnpayHashSecret: assertProductionValue("VNPAY_HASH_SECRET", readEnv("VNPAY_HASH_SECRET"), nodeEnv, {
             secret: true,
         }),
-        vnpayPaymentUrl: readEnv("VNPAY_PAYMENT_URL") ?? "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html",
+        vnpayPaymentUrl,
         vnpayReturnUrl: assertProductionValue("VNPAY_RETURN_URL", readEnv("VNPAY_RETURN_URL"), nodeEnv),
         vnpayLocale: readEnv("VNPAY_LOCALE") ?? "vn",
         accessTokenTtlMinutes,

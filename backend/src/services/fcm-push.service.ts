@@ -304,7 +304,7 @@ const sanitizePushDataRecord = (input: Record<string, unknown>): Record<string, 
  *   ngưỡng `MAX_ACTIVE_DEVICE_TOKENS_PER_USER` (20 thiết bị) để chống phình đại danh sách multicast.
  */
 const pruneExcessUserDeviceTokens = async (userId: number) => {
-    if (getEnv().nodeEnv === "test" && !Object.prototype.hasOwnProperty.call(UserDeviceToken, "findAll")) {
+    if (typeof UserDeviceToken.findAll !== "function") {
         return;
     }
 
@@ -351,7 +351,7 @@ export const deactivateAllUserDeviceTokens = async (userId: number): Promise<num
         return 0;
     }
 
-    if (getEnv().nodeEnv === "test" && !Object.prototype.hasOwnProperty.call(UserDeviceToken, "update")) {
+    if (getEnv().nodeEnv === "test" && typeof UserDeviceToken.update !== "function") {
         return 0;
     }
 
@@ -562,7 +562,7 @@ export const sendPushToUser = async (
         return { sentCount: 0, failureCount: 0, skipped: true };
     }
 
-    if (!(getEnv().nodeEnv === "test" && !Object.prototype.hasOwnProperty.call(User, "findByPk"))) {
+    if (typeof User.findByPk === "function") {
         try {
             const recipientUser = await User.findByPk(userId);
             if (recipientUser && recipientUser.status && recipientUser.status !== "active") {
