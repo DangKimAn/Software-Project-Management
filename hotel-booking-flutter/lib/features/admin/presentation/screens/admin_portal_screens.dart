@@ -958,6 +958,7 @@ class _AdminPortalScreenState extends ConsumerState<AdminPortalScreen> {
         _currentTab == 'phi-nen-tang' ||
         _currentTab == 'chi-tra' ||
         _currentTab == 'bao-cao' ||
+        _currentTab == 'nhat-ky' ||
         _currentTab == 'tin-nhan';
     final textScale = MediaQuery.textScalerOf(context).scale(1);
     final showCompactCircleOnly = textScale > 1.45;
@@ -2512,15 +2513,15 @@ class _AdminOverviewTabState extends ConsumerState<_AdminOverviewTab> {
     );
     final totalBookings = stats?.bookings ?? 0;
     final successBookings = stats?.successfulBookings ?? 0;
+    // Không bịa KPI 96% hay 98.4% khi hệ thống chưa có đơn đặt hoặc tin đăng.
     final successRate = totalBookings > 0
         ? ((successBookings / totalBookings) * 100).clamp(0, 100).round()
-        : 96;
-    final approvalRate = (stats != null && stats.activeListings > 0)
-        ? ((stats.activeListings /
-                    (stats.activeListings + stats.pendingListings)) *
-                100)
-            .toStringAsFixed(1)
-        : '98.4';
+        : 0;
+    final totalReviewPool =
+        (stats?.activeListings ?? 0) + (stats?.pendingListings ?? 0);
+    final approvalRateText = (stats != null && totalReviewPool > 0)
+        ? '${((stats.activeListings / totalReviewPool) * 100).toStringAsFixed(1)}%'
+        : '—';
 
     void goRoute(String route) {
       if (GoRouter.maybeOf(context) != null) {
@@ -2928,85 +2929,101 @@ class _AdminOverviewTabState extends ConsumerState<_AdminOverviewTab> {
               else
                 SizedBox(
                   height: 150,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: List.generate(visibleSeries.length, (idx) {
-                      final pt = visibleSeries[idx];
-                      final ratio = maxRevenue > 0
-                          ? (pt.grossRevenue / maxRevenue).clamp(0.14, 1.0)
-                          : 0.14;
-                      final isPeak = idx ==
-                              visibleSeries.indexOf(chartPoints[peakIndex]) &&
-                          peakVal > 0;
-                      return Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 2),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            children: [
-                              if (isPeak)
-                                Container(
-                                  margin: const EdgeInsets.only(bottom: 4),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: AdminStudioTokens.bentoSolidDark,
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: const FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    child: Text(
-                                      'Peak',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        height: 1.2,
-                                        fontWeight: FontWeight.w700,
-                                        color: Colors.white,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minWidth: visibleSeries.length > 10
+                            ? visibleSeries.length * 36.0
+                            : 240.0,
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: List.generate(visibleSeries.length, (idx) {
+                          final pt = visibleSeries[idx];
+                          final ratio = maxRevenue > 0
+                              ? (pt.grossRevenue / maxRevenue).clamp(0.14, 1.0)
+                              : 0.14;
+                          final isPeak = idx ==
+                                  visibleSeries
+                                      .indexOf(chartPoints[peakIndex]) &&
+                              peakVal > 0;
+                          return SizedBox(
+                            width: visibleSeries.length > 10 ? 36 : 30,
+                            child: Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 2),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                children: [
+                                  if (isPeak)
+                                    Container(
+                                      margin: const EdgeInsets.only(bottom: 4),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 5,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: AdminStudioTokens.bentoSolidDark,
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                      ),
+                                      child: const FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: Text(
+                                          'Peak',
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            height: 1.2,
+                                            fontWeight: FontWeight.w700,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  Container(
+                                    height: 80,
+                                    width: 14,
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFF3F4F6),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    alignment: Alignment.bottomCenter,
+                                    child: FractionallySizedBox(
+                                      heightFactor: ratio,
+                                      child: Container(
+                                        width: 14,
+                                        decoration: BoxDecoration(
+                                          color:
+                                              AdminStudioTokens.bentoSolidDark,
+                                          borderRadius:
+                                              BorderRadius.circular(999),
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ),
-                              Container(
-                                height: 80,
-                                width: 14,
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFF3F4F6),
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                alignment: Alignment.bottomCenter,
-                                child: FractionallySizedBox(
-                                  heightFactor: ratio,
-                                  child: Container(
-                                    width: 14,
-                                    decoration: BoxDecoration(
-                                      color: AdminStudioTokens.bentoSolidDark,
-                                      borderRadius: BorderRadius.circular(999),
+                                  const SizedBox(height: 4),
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      pt.period.length >= 5
+                                          ? pt.period
+                                              .substring(pt.period.length - 5)
+                                          : pt.period,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        height: 1.2,
+                                        color: Color(0xFF6B7684),
+                                      ),
                                     ),
                                   ),
-                                ),
+                                ],
                               ),
-                              const SizedBox(height: 4),
-                              FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: Text(
-                                  pt.period.length >= 5
-                                      ? pt.period
-                                          .substring(pt.period.length - 5)
-                                      : pt.period,
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    height: 1.2,
-                                    color: Color(0xFF6B7684),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    }),
+                            ),
+                          );
+                        }),
+                      ),
+                    ),
                   ),
                 ),
               if (!_loading && visibleSeries.isNotEmpty) ...[
@@ -3136,7 +3153,7 @@ class _AdminOverviewTabState extends ConsumerState<_AdminOverviewTab> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      '$approvalRate%',
+                      approvalRateText,
                       style: const TextStyle(
                         fontSize: 26,
                         fontWeight: FontWeight.w800,
@@ -3262,9 +3279,10 @@ class _AdminOverviewTabState extends ConsumerState<_AdminOverviewTab> {
           queueActionCard(
             icon: LucideIcons.creditCard,
             title: 'Chi trả Napas 24/7',
-            subtitle: 'Đối soát & giải ngân tự động',
-            amountLabel: pendingStayRevenue,
-            primaryLabel: 'Xác nhận',
+            subtitle: (stats != null && stats.pendingStayRevenue > 0)
+                ? 'Tạm giữ chờ lưu trú: $pendingStayRevenue · Mở đối soát Maker-Checker'
+                : 'Đối soát & giải ngân theo quy trình Maker-Checker',
+            primaryLabel: 'Mở đối soát',
             onPrimary: () => goRoute('/admin/chi-tra'),
           ),
         ],
@@ -3898,6 +3916,7 @@ class _AdminUsersTabState extends ConsumerState<_AdminUsersTab> {
         ),
       ),
     );
+    final reasonText = reasonCtrl.text.trim();
     reasonCtrl.dispose();
 
     if (confirmed != true) return;
@@ -3908,9 +3927,11 @@ class _AdminUsersTabState extends ConsumerState<_AdminUsersTab> {
       _isOffline = false;
     });
     try {
-      await ref
-          .read(adminPortalViewModelProvider)
-          .updateAdminUserStatus(userId, nextStatus);
+      await ref.read(adminPortalViewModelProvider).updateAdminUserStatus(
+            userId,
+            nextStatus,
+            reason: reasonText.isEmpty ? null : reasonText,
+          );
       if (!mounted) return;
       AppToast.show(
         context,
@@ -4917,52 +4938,102 @@ class _AdminUsersTabState extends ConsumerState<_AdminUsersTab> {
                 color: AdminStudioTokens.bentoSolidDark,
               ),
             ),
-            Container(
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: AdminStudioTokens.bentoCardBorder),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: roleTabs.map((t) {
-                  final (id, label) = t;
-                  final selected = _roleFilter == id;
-                  return InkWell(
-                    borderRadius: BorderRadius.circular(999),
-                    onTap: () {
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 190),
+                  child: AdminStudioPillDropdown<String>(
+                    key: const ValueKey('admin-desktop-users-status-filter'),
+                    value: _status,
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'all',
+                        child: Text(
+                          'Trạng thái: Tất cả',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      DropdownMenuItem(
+                        value: 'active',
+                        child: Text('Đang hoạt động'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'suspended',
+                        child: Text('Tạm khóa'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'inactive',
+                        child: Text('Ngừng hoạt động'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'deleted',
+                        child: Text('Đã xóa'),
+                      ),
+                    ],
+                    onChanged: (value) {
+                      if (value == null || value == _status) return;
                       setState(() {
-                        _roleFilter = id;
+                        _status = value;
                         _page = 1;
                       });
                       _fetchUsers();
                     },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 7,
-                      ),
-                      decoration: BoxDecoration(
-                        color: selected
-                            ? AdminStudioTokens.bentoSolidDark
-                            : Colors.transparent,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        label,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: selected
-                              ? Colors.white
-                              : AdminStudioTokens.bentoNavInk,
-                        ),
-                      ),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: AdminStudioTokens.bentoCardBorder,
                     ),
-                  );
-                }).toList(),
-              ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: roleTabs.map((t) {
+                      final (id, label) = t;
+                      final selected = _roleFilter == id;
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: () {
+                          setState(() {
+                            _roleFilter = id;
+                            _page = 1;
+                          });
+                          _fetchUsers();
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 7,
+                          ),
+                          decoration: BoxDecoration(
+                            color: selected
+                                ? AdminStudioTokens.bentoSolidDark
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            label,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: selected
+                                  ? Colors.white
+                                  : AdminStudioTokens.bentoNavInk,
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -5060,9 +5131,9 @@ class _AdminUsersTabState extends ConsumerState<_AdminUsersTab> {
                   final canActOnUser =
                       canManageUsers && _actionUserId != userId;
                   final canEditUser = canActOnUser && !statusInfo.isDeleted;
-                  final lockBg = statusInfo.isSuspended
-                      ? AdminStudioTokens.bentoSolidDark
-                      : AdminStudioTokens.bentoRoseCta;
+                  final lockBg = statusInfo.isActive
+                      ? AdminStudioTokens.bentoRoseCta
+                      : AdminStudioTokens.bentoSolidDark;
 
                   return AnimatedContainer(
                     key: ValueKey('admin-user-row-$userId'),
@@ -5216,9 +5287,7 @@ class _AdminUsersTabState extends ConsumerState<_AdminUsersTab> {
                                   onPressed: !canActOnUser
                                       ? null
                                       : () => _toggleUserStatus(u),
-                                  child: Text(
-                                    statusInfo.isSuspended ? 'Mở khóa' : 'Khóa',
-                                  ),
+                                  child: Text(statusInfo.actionLabel!),
                                 ),
                             ],
                           ),
@@ -6238,6 +6307,55 @@ class _AdminModerationTabState extends ConsumerState<_AdminModerationTab> {
     );
   }
 
+  // Giải thuật suy diễn nhãn trạng thái kiểm duyệt ảnh AI từ dữ liệu thật của bài đăng (cấm hardcode "AI Ảnh: Đạt chuẩn" / "AI An toàn").
+  (String, Color) _resolveListingAiBadge(Map<String, dynamic> item) {
+    final summary = item['aiImageSummary'] is Map
+        ? Map<String, dynamic>.from(item['aiImageSummary'] as Map)
+        : const <String, dynamic>{};
+    final rawImages =
+        item['images'] is List ? item['images'] as List : const <dynamic>[];
+    final analyzedCount = int.tryParse(
+            '${summary['analyzedCount'] ?? summary['analyzed'] ?? 0}') ??
+        0;
+    final failedCount =
+        int.tryParse('${summary['failedCount'] ?? summary['failed'] ?? 0}') ??
+            0;
+    final warningCount = int.tryParse('${summary['warningCount'] ?? 0}') ?? 0;
+
+    var imgAnalyzed = 0;
+    var imgFailed = 0;
+    var imgWarnings = 0;
+    for (final img in rawImages) {
+      if (img is! Map) continue;
+      final st = '${img['aiAnalysisStatus'] ?? ''}'.trim().toLowerCase();
+      if (st == 'analyzed') imgAnalyzed++;
+      if (st == 'failed') imgFailed++;
+      final warns = img['aiWarnings'] ?? img['warnings'];
+      if (warns is List && warns.isNotEmpty) imgWarnings += warns.length;
+    }
+
+    final totalAnalyzed = analyzedCount > 0 ? analyzedCount : imgAnalyzed;
+    final totalFailed = failedCount > 0 ? failedCount : imgFailed;
+    final totalWarnings = warningCount > 0 ? warningCount : imgWarnings;
+
+    if (totalWarnings > 0) {
+      return (
+        'AI Cảnh báo ($totalWarnings)',
+        AdminStudioTokens.bentoSolidAmber
+      );
+    }
+    if (totalFailed > 0) {
+      return ('AI Lỗi phân tích', AdminStudioTokens.bentoRoseCta);
+    }
+    if (totalAnalyzed > 0) {
+      return (
+        'AI Ảnh: Đã phân tích ($totalAnalyzed)',
+        AdminStudioTokens.bentoSolidEmerald
+      );
+    }
+    return ('Chờ phân tích AI', AdminStudioTokens.bentoSolidSlate);
+  }
+
   @override
   Widget build(BuildContext context) {
     final actor = ref.watch(authNotifierProvider).valueOrNull;
@@ -6256,8 +6374,9 @@ class _AdminModerationTabState extends ConsumerState<_AdminModerationTab> {
         item['city'],
       ].where((e) => e != null && '$e'.trim().isNotEmpty).join(', ');
       final price = double.tryParse('${item['basePrice'] ?? 0}') ?? 0;
-      final bedrooms = '${item['bedrooms'] ?? 4}';
-      final bathrooms = '${item['bathrooms'] ?? 4}';
+      final bedrooms = item['bedrooms'] != null ? '${item['bedrooms']}' : '—';
+      final bathrooms =
+          item['bathrooms'] != null ? '${item['bathrooms']}' : '—';
       final statusRaw =
           '${item['status'] ?? 'pending_approval'}'.trim().toLowerCase();
       final isPending =
@@ -6272,7 +6391,7 @@ class _AdminModerationTabState extends ConsumerState<_AdminModerationTab> {
         'active' => ('Đã duyệt', AdminStudioTokens.bentoSolidEmerald),
         'rejected' => ('Đã từ chối', AdminStudioTokens.bentoRoseCta),
         'inactive' => ('Đã ẩn', AdminStudioTokens.bentoSolidSlate),
-        _ => ('AI Ảnh: Đạt chuẩn', AdminStudioTokens.bentoSolidEmerald),
+        _ => _resolveListingAiBadge(item),
       };
 
       return GestureDetector(
@@ -7052,14 +7171,15 @@ class _AdminModerationTabState extends ConsumerState<_AdminModerationTab> {
       item['city'],
     ].where((e) => e != null && '$e'.trim().isNotEmpty).join(', ');
     final price = double.tryParse('${item['basePrice'] ?? 0}') ?? 0;
-    final maxGuests = '${item['maxGuests'] ?? 10}';
-    final bedrooms = '${item['bedrooms'] ?? 4}';
-    final bathrooms = '${item['bathrooms'] ?? 4}';
+    final maxGuests = item['maxGuests'] != null ? '${item['maxGuests']}' : '—';
+    final bedrooms = item['bedrooms'] != null ? '${item['bedrooms']}' : '—';
+    final bathrooms = item['bathrooms'] != null ? '${item['bathrooms']}' : '—';
     final description =
-        '${item['description'] ?? 'Biệt thự nghỉ dưỡng cao cấp tại Vũng Tàu.'}'
+        '${item['description'] ?? 'Chưa có mô tả chi tiết cho chỗ nghỉ này.'}'
             .trim();
     final isApproved = _statusFilter == 'active' ||
         '${item['status'] ?? ''}'.toLowerCase() == 'active';
+    final (aiBadgeLabel, aiBadgeColor) = _resolveListingAiBadge(item);
 
     return AdminBentoCard(
       padding: EdgeInsets.zero,
@@ -7084,11 +7204,12 @@ class _AdminModerationTabState extends ConsumerState<_AdminModerationTab> {
                       ),
                     ),
                   ),
-                  const AdminSolidBadge(
-                    label: 'AI An toàn',
-                    backgroundColor: AdminStudioTokens.bentoSolidEmerald,
+                  AdminSolidBadge(
+                    label: aiBadgeLabel,
+                    backgroundColor: aiBadgeColor,
                     minWidth: 0,
-                    padding: EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
                   ),
                   const SizedBox(width: 8),
                   Text(
@@ -7949,7 +8070,10 @@ class _AdminHostApplicationsTabState
                         final doc = rawDoc is Map
                             ? Map<String, dynamic>.from(rawDoc)
                             : const <String, dynamic>{};
+                        final docKeyId =
+                            '${doc['id'] ?? doc['fileUrl'] ?? doc['originalFilename'] ?? ''}';
                         return AdminKycDocumentViewer(
+                          key: ValueKey('kyc-doc-$appId-$docKeyId'),
                           viewModel: ref.read(adminPortalViewModelProvider),
                           applicationId: appId,
                           document: doc,
@@ -8255,7 +8379,12 @@ class _AdminHostApplicationsTabState
           AdminStudioTokens.successInk,
           LucideIcons.circleCheck,
         ),
-      AdminReviewStatusKind.rejected => (
+      AdminReviewStatusKind.supplementRequired => (
+          AdminStudioTokens.warningTint,
+          AdminStudioTokens.warningInk,
+          LucideIcons.fileWarning,
+        ),
+      AdminReviewStatusKind.rejected || AdminReviewStatusKind.revoked => (
           AdminStudioTokens.dangerTint,
           AdminStudioTokens.dangerInk,
           LucideIcons.circleX,
@@ -10126,6 +10255,13 @@ class _AdminDisbursementsTabState
   String _activeSubTab = 'payouts'; // 'payouts' or 'refunds'
   String _payoutFilter = 'all';
   String _refundFilter = 'all';
+  int _payoutPage = 1;
+  int _payoutTotalPages = 1;
+  int _payoutTotal = 0;
+  int _refundPage = 1;
+  int _refundTotalPages = 1;
+  int _refundTotal = 0;
+  static const int _pageLimit = 20;
 
   bool _loading = true;
   String? _error;
@@ -10140,7 +10276,54 @@ class _AdminDisbursementsTabState
     _loadData();
   }
 
-  // CONFLICT-RESOLVED: Gọi qua `adminPortalViewModelProvider` và `MoneyFormatter.formatVnd` thay vì `adminRepositoryProvider` / `CurrencyFormatter` để tuân thủ MVVM và bộ định dạng tiền tệ hợp nhất.
+  // Giải thuật trích xuất thông tin tài khoản thụ hưởng thống nhất cho Payout (hỗ trợ cả trường phẳng và object lồng `payoutAccount`/`host`).
+  ({
+    String hostName,
+    String bankName,
+    String accountName,
+    String accountNumberMasked,
+  }) _resolvePayoutRecipient(Map<String, dynamic> payout) {
+    final account = payout['payoutAccount'] is Map
+        ? Map<String, dynamic>.from(payout['payoutAccount'] as Map)
+        : const <String, dynamic>{};
+    final host = payout['host'] is Map
+        ? Map<String, dynamic>.from(payout['host'] as Map)
+        : const <String, dynamic>{};
+    final hostName = (payout['hostName'] ??
+            host['fullName'] ??
+            host['name'] ??
+            'Host #${payout['hostId'] ?? ''}')
+        .toString()
+        .trim();
+    final bankName = (payout['bankName'] ??
+            account['bankName'] ??
+            account['bankShortName'] ??
+            'Ngân hàng')
+        .toString()
+        .trim();
+    final accountName = (payout['accountName'] ??
+            payout['accountHolderName'] ??
+            account['accountHolderName'] ??
+            account['accountName'] ??
+            '')
+        .toString()
+        .trim();
+    final accountNumberMasked = (payout['accountNumberMasked'] ??
+            account['accountNumberMasked'] ??
+            payout['accountNumber'] ??
+            account['accountNumber'] ??
+            '')
+        .toString()
+        .trim();
+    return (
+      hostName: hostName.isEmpty ? 'Host' : hostName,
+      bankName: bankName.isEmpty ? 'Ngân hàng' : bankName,
+      accountName: accountName,
+      accountNumberMasked: accountNumberMasked,
+    );
+  }
+
+  // CONFLICT-RESOLVED: Gọi qua `adminPortalViewModelProvider` với phân trang thực (`getAdminHostPayoutsPaginated`, `getAdminRefundsPaginated`) và `MoneyFormatter.formatVnd`.
   Future<void> _loadData() async {
     setState(() {
       _loading = true;
@@ -10149,9 +10332,20 @@ class _AdminDisbursementsTabState
 
     try {
       final vm = ref.read(adminPortalViewModelProvider);
-      final results = await Future.wait<List<Map<String, dynamic>>>([
-        vm.getAdminHostPayouts(limit: 100),
-        vm.getAdminRefunds(limit: 100),
+      final payoutQueryStatus = _payoutFilter == 'all' ? null : _payoutFilter;
+      final refundQueryStatus = _refundFilter == 'all' ? null : _refundFilter;
+      final results =
+          await Future.wait<AdminPaginatedResult<Map<String, dynamic>>>([
+        vm.getAdminHostPayoutsPaginated(
+          status: payoutQueryStatus,
+          page: _payoutPage,
+          limit: _pageLimit,
+        ),
+        vm.getAdminRefundsPaginated(
+          status: refundQueryStatus,
+          page: _refundPage,
+          limit: _pageLimit,
+        ),
       ]);
       int systemBalance = _systemRevenueVnd;
       try {
@@ -10160,8 +10354,14 @@ class _AdminDisbursementsTabState
 
       if (!mounted) return;
       setState(() {
-        _payouts = results[0];
-        _refunds = results[1];
+        _payouts = results[0].items;
+        _payoutPage = results[0].page;
+        _payoutTotalPages = results[0].totalPages;
+        _payoutTotal = results[0].total;
+        _refunds = results[1].items;
+        _refundPage = results[1].page;
+        _refundTotalPages = results[1].totalPages;
+        _refundTotal = results[1].total;
         _systemRevenueVnd = systemBalance;
         _loading = false;
       });
@@ -10177,11 +10377,10 @@ class _AdminDisbursementsTabState
   Future<void> _disburseHostPayout(Map<String, dynamic> payout) async {
     final payoutId = '${payout['payoutId'] ?? payout['id'] ?? ''}';
     final amount = double.tryParse('${payout['amount'] ?? 0}') ?? 0;
-    final bankName = (payout['bankName'] ?? 'Ngân hàng').toString();
-    final accName = (payout['accountName'] ?? '').toString();
-    final accNumber =
-        (payout['accountNumberMasked'] ?? payout['accountNumber'] ?? '')
-            .toString();
+    final recipient = _resolvePayoutRecipient(payout);
+    final bankName = recipient.bankName;
+    final accName = recipient.accountName;
+    final accNumber = recipient.accountNumberMasked;
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -10196,7 +10395,7 @@ class _AdminDisbursementsTabState
             Icon(LucideIcons.arrowUpRight, color: AppColors.primary, size: 20),
             SizedBox(width: 8),
             Text(
-              'Xác nhận duyệt & chi tiền',
+              'Xác nhận giải ngân Napas 24/7',
               style: TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.w700,
@@ -10210,7 +10409,7 @@ class _AdminDisbursementsTabState
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Bạn có chắc chắn muốn duyệt và giải ngân cho đơn rút tiền Payout #$payoutId?',
+              'Lệnh chi trả Payout #$payoutId đã được phê duyệt (Bước 2). Xác nhận giải ngân cho ${recipient.hostName}?',
               style:
                   const TextStyle(fontSize: 13, color: AppColors.textSecondary),
             ),
@@ -10235,6 +10434,12 @@ class _AdminDisbursementsTabState
                   ),
                   const SizedBox(height: 4),
                   Text(
+                    'Chủ nhà: ${recipient.hostName}',
+                    style: const TextStyle(
+                        fontSize: 12, color: AppColors.textPrimary),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
                     'Ngân hàng: $bankName',
                     style: const TextStyle(
                         fontSize: 12, color: AppColors.textPrimary),
@@ -10247,12 +10452,14 @@ class _AdminDisbursementsTabState
                           fontSize: 12, color: AppColors.textPrimary),
                     ),
                   ],
-                  const SizedBox(height: 2),
-                  Text(
-                    'STK: $accNumber',
-                    style: const TextStyle(
-                        fontSize: 12, color: AppColors.textMuted),
-                  ),
+                  if (accNumber.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      'STK: $accNumber',
+                      style: const TextStyle(
+                          fontSize: 12, color: AppColors.textMuted),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -10288,7 +10495,7 @@ class _AdminDisbursementsTabState
                 borderRadius: BorderRadius.circular(8),
               ),
             ),
-            child: const Text('Duyệt & Chi tiền ngay'),
+            child: const Text('Giải ngân ngay'),
           ),
         ],
       ),
@@ -10412,73 +10619,83 @@ class _AdminDisbursementsTabState
   Future<void> _rejectHostPayout(Map<String, dynamic> payout) async {
     final payoutId = '${payout['payoutId'] ?? payout['id'] ?? ''}';
     final reasonController = TextEditingController();
+    String? confirmedReason;
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surfaceBase,
-        shape: const RoundedRectangleBorder(
-          borderRadius: AppRadii.roundedModal,
-          side: BorderSide(color: AppColors.border),
-        ),
-        title: const Text(
-          'Từ chối yêu cầu rút tiền',
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w700,
-            color: AppColors.textPrimary,
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: AppColors.surfaceBase,
+          shape: const RoundedRectangleBorder(
+            borderRadius: AppRadii.roundedModal,
+            side: BorderSide(color: AppColors.border),
           ),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'Nhập lý do từ chối yêu cầu rút tiền Payout #$payoutId để thông báo cho Host:',
-              style:
-                  const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+          title: const Text(
+            'Từ chối yêu cầu rút tiền',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: AppColors.textPrimary,
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: reasonController,
-              decoration: const InputDecoration(
-                hintText: 'Lý do từ chối (bắt buộc)...',
-                border: OutlineInputBorder(),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Nhập lý do từ chối yêu cầu rút tiền Payout #$payoutId để thông báo cho Host:',
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: AppColors.textSecondary,
+                ),
               ),
-              maxLines: 2,
+              const SizedBox(height: 12),
+              TextField(
+                controller: reasonController,
+                decoration: const InputDecoration(
+                  hintText: 'Lý do từ chối (bắt buộc)...',
+                  border: OutlineInputBorder(),
+                ),
+                maxLines: 2,
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Hủy',
+                  style: TextStyle(color: AppColors.textSecondary)),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                if (reasonController.text.trim().isEmpty) return;
+                Navigator.of(ctx).pop(true);
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.textStrong,
+                foregroundColor: AppColors.textInverse,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              child: const Text('Xác nhận từ chối'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Hủy',
-                style: TextStyle(color: AppColors.textSecondary)),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              if (reasonController.text.trim().isEmpty) return;
-              Navigator.of(ctx).pop(true);
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.textStrong,
-              foregroundColor: AppColors.textInverse,
-              elevation: 0,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
-              ),
-            ),
-            child: const Text('Xác nhận từ chối'),
-          ),
-        ],
-      ),
-    );
+      );
+      if (confirmed == true) {
+        confirmedReason = reasonController.text.trim();
+      }
+    } finally {
+      reasonController.dispose();
+    }
 
-    if (confirmed != true) return;
+    if (confirmedReason == null || confirmedReason.isEmpty || !mounted) return;
 
     setState(() => _processingIds.add(payoutId));
     try {
       final vm = ref.read(adminPortalViewModelProvider);
-      await vm.rejectHostPayout(payoutId, reasonController.text.trim());
+      await vm.rejectHostPayout(payoutId, confirmedReason);
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
@@ -10502,135 +10719,188 @@ class _AdminDisbursementsTabState
     }
   }
 
+  // Giải thuật duyệt hoàn tiền hỗ trợ nhập/bổ sung thông tin ngân hàng nhận tiền khi hồ sơ thiếu và trích xuất đúng mã FT từ `disbursement.transferReference ?? refund.providerRef`.
   Future<void> _approveRefund(Map<String, dynamic> refund) async {
     final refundId = '${refund['refundId'] ?? refund['id'] ?? ''}';
     final amount = double.tryParse('${refund['amount'] ?? 0}') ?? 0;
-    final bankName = (refund['bankName'] ?? 'Ngân hàng').toString();
-    final accName = (refund['accountName'] ?? '').toString();
-    final accNumber = (refund['accountNumber'] ?? '').toString();
+    final bankNameCtrl = TextEditingController(
+      text: (refund['bankName'] ?? '').toString().trim(),
+    );
+    final accNumberCtrl = TextEditingController(
+      text: (refund['accountNumber'] ?? '').toString().trim(),
+    );
+    final accNameCtrl = TextEditingController(
+      text: (refund['accountName'] ?? '').toString().trim(),
+    );
+    String? bankNameVal;
+    String? accNumberVal;
+    String? accNameVal;
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surfaceBase,
-        shape: const RoundedRectangleBorder(
-          borderRadius: AppRadii.roundedModal,
-          side: BorderSide(color: AppColors.border),
-        ),
-        title: const Row(
-          children: [
-            Icon(LucideIcons.arrowUpRight, color: AppColors.primary, size: 20),
-            SizedBox(width: 8),
-            Text(
-              'Xác nhận duyệt & hoàn tiền',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textPrimary,
-              ),
+    try {
+      String? fieldError;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setModalState) => AlertDialog(
+            backgroundColor: AppColors.surfaceBase,
+            shape: const RoundedRectangleBorder(
+              borderRadius: AppRadii.roundedModal,
+              side: BorderSide(color: AppColors.border),
             ),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Duyệt hoàn tiền cho đơn Refund #$refundId? Tiền sẽ được chuyển ngay vào tài khoản của khách.',
-              style:
-                  const TextStyle(fontSize: 13, color: AppColors.textSecondary),
-            ),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: AppColors.surfaceBase,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: AppColors.border),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Số tiền hoàn: ${MoneyFormatter.formatVnd(amount.round())}',
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.primary,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Ngân hàng: $bankName',
-                    style: const TextStyle(
-                        fontSize: 12, color: AppColors.textPrimary),
-                  ),
-                  if (accName.isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      'Chủ TK: $accName',
-                      style: const TextStyle(
-                          fontSize: 12, color: AppColors.textPrimary),
-                    ),
-                  ],
-                  if (accNumber.isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      'STK: $accNumber',
-                      style: const TextStyle(
-                          fontSize: 12, color: AppColors.textMuted),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(height: 10),
-            const Row(
+            title: const Row(
               children: [
-                Icon(LucideIcons.shieldCheck,
-                    size: 14, color: AppColors.textSecondary),
-                SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    'Chuyển tiền tự động Napas 24/7 tức thì.',
-                    style: TextStyle(fontSize: 11, color: AppColors.textMuted),
+                Icon(
+                  LucideIcons.arrowUpRight,
+                  color: AppColors.primary,
+                  size: 20,
+                ),
+                SizedBox(width: 8),
+                Text(
+                  'Xác nhận duyệt & hoàn tiền',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
                   ),
                 ),
               ],
             ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Hủy',
-                style: TextStyle(color: AppColors.textSecondary)),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primary,
-              foregroundColor: AppColors.textInverse,
-              elevation: 0,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Duyệt hoàn tiền cho đơn Refund #$refundId (${MoneyFormatter.formatVnd(amount.round())}). Kiểm tra hoặc bổ sung thông tin ngân hàng nhận tiền trước khi chuyển.',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  if (fieldError != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      fieldError!,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.errorRed,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: bankNameCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Ngân hàng nhận hoàn tiền *',
+                      hintText: 'VD: Vietcombank',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: accNumberCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Số tài khoản *',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: accNameCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Tên chủ tài khoản *',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  const Row(
+                    children: [
+                      Icon(
+                        LucideIcons.shieldCheck,
+                        size: 14,
+                        color: AppColors.textSecondary,
+                      ),
+                      SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Chuyển tiền tự động Napas 24/7 tức thì.',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
-            child: const Text('Duyệt & Hoàn tiền ngay'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text(
+                  'Hủy',
+                  style: TextStyle(color: AppColors.textSecondary),
+                ),
+              ),
+              ElevatedButton(
+                onPressed: () {
+                  if (bankNameCtrl.text.trim().isEmpty ||
+                      accNumberCtrl.text.trim().isEmpty ||
+                      accNameCtrl.text.trim().isEmpty) {
+                    setModalState(() {
+                      fieldError =
+                          'Vui lòng nhập đầy đủ Ngân hàng, Số tài khoản và Tên chủ tài khoản.';
+                    });
+                    return;
+                  }
+                  Navigator.of(ctx).pop(true);
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: AppColors.textInverse,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+                child: const Text('Duyệt & Hoàn tiền ngay'),
+              ),
+            ],
           ),
-        ],
-      ),
-    );
+        ),
+      );
+      if (confirmed == true) {
+        bankNameVal = bankNameCtrl.text.trim();
+        accNumberVal = accNumberCtrl.text.trim();
+        accNameVal = accNameCtrl.text.trim();
+      }
+    } finally {
+      bankNameCtrl.dispose();
+      accNumberCtrl.dispose();
+      accNameCtrl.dispose();
+    }
 
-    if (confirmed != true) return;
+    if (bankNameVal == null || !mounted) return;
 
     setState(() => _processingIds.add(refundId));
     try {
       final vm = ref.read(adminPortalViewModelProvider);
-      final result = await vm.approveRefund(refundId);
+      final result = await vm.approveRefund(
+        refundId,
+        bankName: bankNameVal,
+        accountNumber: accNumberVal,
+        accountName: accNameVal,
+      );
       if (!mounted) return;
 
-      final transferRef = (result['refund']?['transferReference'] ??
+      final transferRef = (result['disbursement']?['transferReference'] ??
+              result['refund']?['providerRef'] ??
+              result['refund']?['transferReference'] ??
               result['transferReference'] ??
               'Thành công')
           .toString();
@@ -10662,73 +10932,85 @@ class _AdminDisbursementsTabState
   Future<void> _rejectRefund(Map<String, dynamic> refund) async {
     final refundId = '${refund['refundId'] ?? refund['id'] ?? ''}';
     final reasonController = TextEditingController();
+    String? confirmedReason;
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surfaceBase,
-        shape: const RoundedRectangleBorder(
-          borderRadius: AppRadii.roundedModal,
-          side: BorderSide(color: AppColors.border),
-        ),
-        title: const Text(
-          'Từ chối hoàn tiền',
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w700,
-            color: AppColors.textPrimary,
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: AppColors.surfaceBase,
+          shape: const RoundedRectangleBorder(
+            borderRadius: AppRadii.roundedModal,
+            side: BorderSide(color: AppColors.border),
           ),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'Nhập lý do từ chối yêu cầu hoàn tiền Refund #$refundId:',
-              style:
-                  const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+          title: const Text(
+            'Từ chối hoàn tiền',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: AppColors.textPrimary,
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: reasonController,
-              decoration: const InputDecoration(
-                hintText: 'Lý do từ chối (bắt buộc)...',
-                border: OutlineInputBorder(),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Nhập lý do từ chối yêu cầu hoàn tiền Refund #$refundId:',
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: AppColors.textSecondary,
+                ),
               ),
-              maxLines: 2,
+              const SizedBox(height: 12),
+              TextField(
+                controller: reasonController,
+                decoration: const InputDecoration(
+                  hintText: 'Lý do từ chối (bắt buộc)...',
+                  border: OutlineInputBorder(),
+                ),
+                maxLines: 2,
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text(
+                'Hủy',
+                style: TextStyle(color: AppColors.textSecondary),
+              ),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                if (reasonController.text.trim().isEmpty) return;
+                Navigator.of(ctx).pop(true);
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.textStrong,
+                foregroundColor: AppColors.textInverse,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              child: const Text('Xác nhận từ chối'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Hủy',
-                style: TextStyle(color: AppColors.textSecondary)),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              if (reasonController.text.trim().isEmpty) return;
-              Navigator.of(ctx).pop(true);
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.textStrong,
-              foregroundColor: AppColors.textInverse,
-              elevation: 0,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
-              ),
-            ),
-            child: const Text('Xác nhận từ chối'),
-          ),
-        ],
-      ),
-    );
+      );
+      if (confirmed == true) {
+        confirmedReason = reasonController.text.trim();
+      }
+    } finally {
+      reasonController.dispose();
+    }
 
-    if (confirmed != true) return;
+    if (confirmedReason == null || confirmedReason.isEmpty || !mounted) return;
 
     setState(() => _processingIds.add(refundId));
     try {
       final vm = ref.read(adminPortalViewModelProvider);
-      await vm.rejectRefund(refundId, reasonController.text.trim());
+      await vm.rejectRefund(refundId, confirmedReason);
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
@@ -11116,45 +11398,132 @@ class _AdminDisbursementsTabState
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  _buildFilterChip('Tất cả', 'all', _payoutFilter,
-                      (val) => setState(() => _payoutFilter = val)),
+                  _buildFilterChip('Tất cả', 'all', _payoutFilter, (val) {
+                    setState(() {
+                      _payoutFilter = val;
+                      _payoutPage = 1;
+                    });
+                    _loadData();
+                  }),
                   _buildFilterChip('Chờ duyệt', 'pending', _payoutFilter,
-                      (val) => setState(() => _payoutFilter = val)),
+                      (val) {
+                    setState(() {
+                      _payoutFilter = val;
+                      _payoutPage = 1;
+                    });
+                    _loadData();
+                  }),
                   _buildFilterChip('Đã duyệt', 'approved', _payoutFilter,
-                      (val) => setState(() => _payoutFilter = val)),
-                  _buildFilterChip('Đã chi tiền', 'paid', _payoutFilter,
-                      (val) => setState(() => _payoutFilter = val)),
-                  _buildFilterChip('Từ chối', 'rejected', _payoutFilter,
-                      (val) => setState(() => _payoutFilter = val)),
+                      (val) {
+                    setState(() {
+                      _payoutFilter = val;
+                      _payoutPage = 1;
+                    });
+                    _loadData();
+                  }),
+                  _buildFilterChip('Đã chi tiền', 'paid', _payoutFilter, (val) {
+                    setState(() {
+                      _payoutFilter = val;
+                      _payoutPage = 1;
+                    });
+                    _loadData();
+                  }),
+                  _buildFilterChip('Từ chối', 'rejected', _payoutFilter, (val) {
+                    setState(() {
+                      _payoutFilter = val;
+                      _payoutPage = 1;
+                    });
+                    _loadData();
+                  }),
                 ],
               ),
               const SizedBox(height: 12),
               if (filteredPayouts.isEmpty)
                 _buildEmptyState('Không có yêu cầu rút tiền nào trong mục này.')
-              else
+              else ...[
                 ...filteredPayouts.map((p) => _buildPayoutCard(p)),
+                if (_payoutTotalPages > 1) ...[
+                  const SizedBox(height: 8),
+                  _AdminPaginationBar(
+                    page: _payoutPage,
+                    totalPages: _payoutTotalPages,
+                    total: _payoutTotal,
+                    unitLabel: 'lệnh chi trả',
+                    loading: _loading,
+                    onPrev: () {
+                      setState(() => _payoutPage -= 1);
+                      _loadData();
+                    },
+                    onNext: () {
+                      setState(() => _payoutPage += 1);
+                      _loadData();
+                    },
+                  ),
+                ],
+              ],
             ] else ...[
               // REFUNDS VIEW
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  _buildFilterChip('Tất cả', 'all', _refundFilter,
-                      (val) => setState(() => _refundFilter = val)),
+                  _buildFilterChip('Tất cả', 'all', _refundFilter, (val) {
+                    setState(() {
+                      _refundFilter = val;
+                      _refundPage = 1;
+                    });
+                    _loadData();
+                  }),
                   _buildFilterChip('Chờ duyệt', 'pending', _refundFilter,
-                      (val) => setState(() => _refundFilter = val)),
-                  _buildFilterChip('Đã hoàn tiền', 'completed', _refundFilter,
-                      (val) => setState(() => _refundFilter = val)),
-                  _buildFilterChip('Từ chối', 'cancelled', _refundFilter,
-                      (val) => setState(() => _refundFilter = val)),
+                      (val) {
+                    setState(() {
+                      _refundFilter = val;
+                      _refundPage = 1;
+                    });
+                    _loadData();
+                  }),
+                  _buildFilterChip('Đã hoàn tiền', 'succeeded', _refundFilter,
+                      (val) {
+                    setState(() {
+                      _refundFilter = val;
+                      _refundPage = 1;
+                    });
+                    _loadData();
+                  }),
+                  _buildFilterChip('Từ chối', 'rejected', _refundFilter, (val) {
+                    setState(() {
+                      _refundFilter = val;
+                      _refundPage = 1;
+                    });
+                    _loadData();
+                  }),
                 ],
               ),
               const SizedBox(height: 12),
               if (filteredRefunds.isEmpty)
                 _buildEmptyState(
                     'Không có yêu cầu hoàn tiền nào trong mục này.')
-              else
+              else ...[
                 ...filteredRefunds.map((r) => _buildRefundCard(r)),
+                if (_refundTotalPages > 1) ...[
+                  const SizedBox(height: 8),
+                  _AdminPaginationBar(
+                    page: _refundPage,
+                    totalPages: _refundTotalPages,
+                    total: _refundTotal,
+                    unitLabel: 'yêu cầu hoàn tiền',
+                    loading: _loading,
+                    onPrev: () {
+                      setState(() => _refundPage -= 1);
+                      _loadData();
+                    },
+                    onNext: () {
+                      setState(() => _refundPage += 1);
+                      _loadData();
+                    },
+                  ),
+                ],
+              ],
             ],
           ],
         ),
@@ -11253,21 +11622,38 @@ class _AdminDisbursementsTabState
     );
   }
 
+  // Giải thuật hiển thị thẻ chi trả kèm kiểm soát chéo Maker-Checker trên giao diện:
+  // 1. Trạng thái `pending`: CHỈ hiển thị nút `Duyệt lệnh` (Bước 2 - Checker), ẩn nút `Giải ngân Napas 24/7`; khóa nếu Admin hiện tại là `createdByUserId`.
+  // 2. Trạng thái `approved`: CHỈ hiển thị nút `Xác nhận chuyển (FT)` / `Giải ngân Napas 24/7` (Bước 3); khóa nếu Admin hiện tại là `createdByUserId` hoặc `approvedByUserId`.
   Widget _buildPayoutCard(Map<String, dynamic> payout) {
     final payoutId = '${payout['payoutId'] ?? payout['id'] ?? ''}';
     final amount = double.tryParse('${payout['amount'] ?? 0}') ?? 0;
     final status = '${payout['status'] ?? 'pending'}'.toLowerCase();
-    final bankName = (payout['bankName'] ?? 'Ngân hàng').toString();
-    final accName = (payout['accountName'] ?? '').toString();
-    final accNumber =
-        (payout['accountNumberMasked'] ?? payout['accountNumber'] ?? '')
-            .toString();
-    final hostName = (payout['hostName'] ??
-            payout['host']?['fullName'] ??
-            'Host #${payout['hostId']}')
-        .toString();
+    final recipient = _resolvePayoutRecipient(payout);
+    final bankName = recipient.bankName;
+    final accName = recipient.accountName;
+    final accNumber = recipient.accountNumberMasked;
+    final hostName = recipient.hostName;
     final transferRef = (payout['transferReference'] ?? '').toString();
     final isProcessing = _processingIds.contains(payoutId);
+
+    final actorUserId =
+        ref.watch(authNotifierProvider).valueOrNull?.id.trim() ?? '';
+    final createdById =
+        '${payout['createdByUserId'] ?? payout['created_by_user_id'] ?? payout['requestedByUserId'] ?? ''}'
+            .trim();
+    final approvedById =
+        '${payout['approvedByUserId'] ?? payout['approved_by_user_id'] ?? ''}'
+            .trim();
+    final isMakerSelf = actorUserId.isNotEmpty &&
+        createdById.isNotEmpty &&
+        actorUserId == createdById;
+    final isApproverSelf = actorUserId.isNotEmpty &&
+        approvedById.isNotEmpty &&
+        actorUserId == approvedById;
+    final cannotApproveOwnBatch = status == 'pending' && isMakerSelf;
+    final cannotDisburseOwnBatch =
+        status == 'approved' && (isMakerSelf || isApproverSelf);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -11343,7 +11729,9 @@ class _AdminDisbursementsTabState
                             color: AppColors.textPrimary),
                       ),
                       Text(
-                        accNumber.isNotEmpty ? 'STK: $accNumber' : bankName,
+                        accNumber.isNotEmpty
+                            ? '$bankName · STK: $accNumber'
+                            : bankName,
                         style: const TextStyle(
                             fontSize: 11,
                             color: AppColors.textMuted,
@@ -11363,6 +11751,19 @@ class _AdminDisbursementsTabState
                   fontSize: 11,
                   color: AppColors.successGreen,
                   fontWeight: FontWeight.w600),
+            ),
+          ],
+          if (cannotApproveOwnBatch || cannotDisburseOwnBatch) ...[
+            const SizedBox(height: 8),
+            Text(
+              cannotApproveOwnBatch
+                  ? 'Maker-Checker: Quản trị viên tạo lô không được tự duyệt lệnh này.'
+                  : 'Maker-Checker: Cần Quản trị viên độc lập khác thực hiện giải ngân.',
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: AppColors.warning,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ],
           if (status == 'pending' || status == 'approved') ...[
@@ -11389,69 +11790,88 @@ class _AdminDisbursementsTabState
                   child: const Text('Từ chối'),
                 ),
                 if (status == 'pending')
-                  OutlinedButton.icon(
-                    key: Key('admin_payout_approve_btn_$payoutId'),
-                    onPressed: isProcessing
-                        ? null
-                        : () => _approveHostPayoutStep2(payout),
-                    icon: const Icon(LucideIcons.shieldCheck, size: 14),
-                    label: const Text('Duyệt lệnh'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.primary,
-                      side: const BorderSide(color: AppColors.primary),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8)),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.s16,
-                        vertical: AppSpacing.s8,
+                  Tooltip(
+                    message: cannotApproveOwnBatch
+                        ? 'Người lập lô không thể tự duyệt theo quy trình Maker-Checker'
+                        : 'Phê duyệt lệnh chi trả (Bước 2 - Checker)',
+                    child: ElevatedButton.icon(
+                      key: Key('admin_payout_approve_btn_$payoutId'),
+                      onPressed: (isProcessing || cannotApproveOwnBatch)
+                          ? null
+                          : () => _approveHostPayoutStep2(payout),
+                      icon: const Icon(LucideIcons.shieldCheck, size: 14),
+                      label: const Text('Duyệt lệnh'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        foregroundColor: AppColors.textInverse,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8)),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.s16,
+                          vertical: AppSpacing.s8,
+                        ),
+                        minimumSize: const Size(0, AppSpacing.touchMin),
                       ),
-                      minimumSize: const Size(0, AppSpacing.touchMin),
                     ),
                   ),
-                if (status == 'approved')
-                  OutlinedButton.icon(
-                    key: Key('admin_payout_mark_paid_btn_$payoutId'),
-                    onPressed: isProcessing
-                        ? null
-                        : () => _markHostPayoutPaidStep3(payout),
-                    icon: const Icon(LucideIcons.check, size: 14),
-                    label: const Text('Xác nhận chuyển (FT)'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.successGreen,
-                      side: const BorderSide(color: AppColors.successGreen),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8)),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.s16,
-                        vertical: AppSpacing.s8,
+                if (status == 'approved') ...[
+                  Tooltip(
+                    message: cannotDisburseOwnBatch
+                        ? 'Cần Admin độc lập khác xác nhận chuyển khoản (Maker-Checker)'
+                        : 'Nhập mã giao dịch FT sau khi chuyển khoản thủ công',
+                    child: OutlinedButton.icon(
+                      key: Key('admin_payout_mark_paid_btn_$payoutId'),
+                      onPressed: (isProcessing || cannotDisburseOwnBatch)
+                          ? null
+                          : () => _markHostPayoutPaidStep3(payout),
+                      icon: const Icon(LucideIcons.check, size: 14),
+                      label: const Text('Xác nhận chuyển (FT)'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.successGreen,
+                        side: const BorderSide(color: AppColors.successGreen),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8)),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.s16,
+                          vertical: AppSpacing.s8,
+                        ),
+                        minimumSize: const Size(0, AppSpacing.touchMin),
                       ),
-                      minimumSize: const Size(0, AppSpacing.touchMin),
                     ),
                   ),
-                ElevatedButton.icon(
-                  onPressed:
-                      isProcessing ? null : () => _disburseHostPayout(payout),
-                  icon: const Icon(LucideIcons.arrowUpRight, size: 14),
-                  label: isProcessing
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(
-                              strokeWidth: 2, color: AppColors.textInverse))
-                      : const Text('Duyệt & Chi tiền'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    foregroundColor: AppColors.textInverse,
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8)),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.s16,
-                      vertical: AppSpacing.s8,
+                  Tooltip(
+                    message: cannotDisburseOwnBatch
+                        ? 'Cần Admin độc lập khác giải ngân (Maker-Checker)'
+                        : 'Kích hoạt chuyển khoản tự động Napas 24/7',
+                    child: ElevatedButton.icon(
+                      key: Key('admin_payout_disburse_btn_$payoutId'),
+                      onPressed: (isProcessing || cannotDisburseOwnBatch)
+                          ? null
+                          : () => _disburseHostPayout(payout),
+                      icon: const Icon(LucideIcons.arrowUpRight, size: 14),
+                      label: isProcessing
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: AppColors.textInverse))
+                          : const Text('Giải ngân Napas 24/7'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        foregroundColor: AppColors.textInverse,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8)),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.s16,
+                          vertical: AppSpacing.s8,
+                        ),
+                        minimumSize: const Size(0, AppSpacing.touchMin),
+                      ),
                     ),
-                    minimumSize: const Size(0, AppSpacing.touchMin),
                   ),
-                ),
+                ],
               ],
             ),
           ],
@@ -12085,6 +12505,23 @@ class _AdminLogsTabState extends ConsumerState<_AdminLogsTab> {
       _search = widget.initialSearchQuery.trim();
     }
     _fetchLogs();
+  }
+
+  // Giải thuật đồng bộ từ khóa tìm kiếm toàn cục từ header Desktop xuống tab Nhật ký khi `initialSearchQuery` đổi.
+  @override
+  void didUpdateWidget(covariant _AdminLogsTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final nextQuery = widget.initialSearchQuery.trim();
+    if (oldWidget.initialSearchQuery.trim() != nextQuery &&
+        nextQuery != _search) {
+      _debounce?.cancel();
+      _searchCtrl.text = nextQuery;
+      setState(() {
+        _search = nextQuery;
+        _page = 1;
+      });
+      _fetchLogs();
+    }
   }
 
   @override

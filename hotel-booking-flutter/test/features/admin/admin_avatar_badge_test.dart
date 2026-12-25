@@ -5,7 +5,8 @@ import 'package:hotel_booking_flutter/shared/widgets/app_image.dart';
 
 void main() {
   group('AdminStudioAvatar', () {
-    testWidgets('renders initials badge when imageUrl is empty', (tester) async {
+    testWidgets('renders initials badge when imageUrl is empty',
+        (tester) async {
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(

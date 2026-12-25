@@ -64,12 +64,13 @@ class AdminPortalViewModel {
     );
   }
 
-  /// Cập nhật trạng thái khóa/mở khóa hoặc kích hoạt cho tài khoản `userId`.
+  /// Cập nhật trạng thái khóa/mở khóa hoặc kích hoạt cho tài khoản `userId`, kèm lý do lưu audit log nếu có.
   Future<Map<String, dynamic>> updateAdminUserStatus(
     String userId,
-    String status,
-  ) {
-    return _adminRepo.updateAdminUserStatus(userId, status);
+    String status, {
+    String? reason,
+  }) {
+    return _adminRepo.updateAdminUserStatus(userId, status, reason: reason);
   }
 
   /// Cập nhật thông tin hồ sơ hoặc vai trò của người dùng `userId` từ bảng quản trị.
@@ -234,6 +235,20 @@ class AdminPortalViewModel {
 
   // CONFLICT-RESOLVED: Bổ sung các nghiệp vụ xét duyệt rút tiền Host (Payout) và hoàn tiền Khách (Refund) từ nhánh develop vào AdminPortalViewModel để tuân thủ kiến trúc MVVM nghiêm ngặt.
   // Giải thuật truy vấn và điều phối phê duyệt / từ chối giải ngân rút tiền Chủ nhà & hoàn tiền Khách hàng qua Napas 24/7.
+  /// Truy vấn danh sách yêu cầu rút tiền của Chủ nhà có phân trang theo trạng thái `status`.
+  Future<AdminPaginatedResult<Map<String, dynamic>>>
+      getAdminHostPayoutsPaginated({
+    String? status,
+    int page = 1,
+    int limit = 20,
+  }) {
+    return _adminRepo.getAdminHostPayoutsPaginated(
+      status: status,
+      page: page,
+      limit: limit,
+    );
+  }
+
   /// Truy vấn danh sách yêu cầu rút tiền của Chủ nhà theo trạng thái `status` và giới hạn bản ghi `limit`.
   Future<List<Map<String, dynamic>>> getAdminHostPayouts({
     String? status,
@@ -295,6 +310,19 @@ class AdminPortalViewModel {
     return _adminRepo.rejectHostPayout(payoutId, reason);
   }
 
+  /// Truy vấn danh sách yêu cầu hoàn tiền của Khách hàng có phân trang theo trạng thái `status`.
+  Future<AdminPaginatedResult<Map<String, dynamic>>> getAdminRefundsPaginated({
+    String? status,
+    int page = 1,
+    int limit = 20,
+  }) {
+    return _adminRepo.getAdminRefundsPaginated(
+      status: status,
+      page: page,
+      limit: limit,
+    );
+  }
+
   /// Truy vấn danh sách yêu cầu hoàn tiền của Khách hàng theo trạng thái `status` và giới hạn bản ghi `limit`.
   Future<List<Map<String, dynamic>>> getAdminRefunds({
     String? status,
@@ -308,9 +336,19 @@ class AdminPortalViewModel {
     );
   }
 
-  /// Phê duyệt và thực thi chuyển khoản hoàn tiền cho yêu cầu `refundId` của Khách hàng.
-  Future<Map<String, dynamic>> approveRefund(String refundId) {
-    return _adminRepo.approveRefund(refundId);
+  /// Phê duyệt và thực thi chuyển khoản hoàn tiền cho yêu cầu `refundId` của Khách hàng (hỗ trợ bổ sung ngân hàng nếu thiếu).
+  Future<Map<String, dynamic>> approveRefund(
+    String refundId, {
+    String? bankName,
+    String? accountNumber,
+    String? accountName,
+  }) {
+    return _adminRepo.approveRefund(
+      refundId,
+      bankName: bankName,
+      accountNumber: accountNumber,
+      accountName: accountName,
+    );
   }
 
   /// Từ chối yêu cầu hoàn tiền `refundId` kèm lý do `reason`.

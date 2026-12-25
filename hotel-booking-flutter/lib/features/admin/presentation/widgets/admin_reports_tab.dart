@@ -280,8 +280,9 @@ class _AdminReportsTabState extends ConsumerState<AdminReportsTab> {
                                   final reason = '${item['reason'] ?? '-'}';
                                   final description =
                                       '${item['description'] ?? ''}'.trim();
-                                  final status =
-                                      '${item['status'] ?? 'open'}';
+                                  final status = '${item['status'] ?? 'open'}'
+                                      .trim()
+                                      .toLowerCase();
                                   final resolution =
                                       '${item['resolution'] ?? ''}'.trim();
 
@@ -424,136 +425,138 @@ class _AdminReportsTabState extends ConsumerState<AdminReportsTab> {
                 )
               else
                 AdminStudioGroupCard(
-                title: 'Danh sách báo cáo ($_total)',
-                child: _loading
-                    ? const Padding(
-                        padding: EdgeInsets.all(32),
-                        child: Center(
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                      )
-                    : _reports.isEmpty
-                        ? const AdminStudioInnerCard(
-                            padding: EdgeInsets.all(28),
-                            child: Center(
-                              child: Text(
-                                'Không có báo cáo vi phạm nào trong bộ lọc hiện tại.',
-                                style: AdminStudioTokens.cardSubtitle,
+                  title: 'Danh sách báo cáo ($_total)',
+                  child: _loading
+                      ? const Padding(
+                          padding: EdgeInsets.all(32),
+                          child: Center(
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        )
+                      : _reports.isEmpty
+                          ? const AdminStudioInnerCard(
+                              padding: EdgeInsets.all(28),
+                              child: Center(
+                                child: Text(
+                                  'Không có báo cáo vi phạm nào trong bộ lọc hiện tại.',
+                                  style: AdminStudioTokens.cardSubtitle,
+                                ),
                               ),
-                            ),
-                          )
-                        : Column(
-                            children: _reports.map((item) {
-                              final id =
-                                  '${item['reportId'] ?? item['id'] ?? ''}';
-                              final status =
-                                  '${item['status'] ?? 'open'}'.toLowerCase();
-                              final targetType =
-                                  '${item['targetType'] ?? 'listing'}';
-                              final targetId = '${item['targetId'] ?? ''}';
-                              final reason = '${item['reason'] ?? ''}'.trim();
-                              final description =
-                                  '${item['description'] ?? ''}'.trim();
-                              final resolution =
-                                  '${item['resolution'] ?? ''}'.trim();
+                            )
+                          : Column(
+                              children: _reports.map((item) {
+                                final id =
+                                    '${item['reportId'] ?? item['id'] ?? ''}';
+                                final status =
+                                    '${item['status'] ?? 'open'}'.toLowerCase();
+                                final targetType =
+                                    '${item['targetType'] ?? 'listing'}';
+                                final targetId = '${item['targetId'] ?? ''}';
+                                final reason = '${item['reason'] ?? ''}'.trim();
+                                final description =
+                                    '${item['description'] ?? ''}'.trim();
+                                final resolution =
+                                    '${item['resolution'] ?? ''}'.trim();
 
-                              return AdminStudioInnerCard(
-                                key: ValueKey('admin-report-row-$id'),
-                                margin: const EdgeInsets.only(bottom: 10),
-                                padding: const EdgeInsets.all(14),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Wrap(
-                                      spacing: 8,
-                                      runSpacing: 6,
-                                      alignment: WrapAlignment.spaceBetween,
-                                      crossAxisAlignment:
-                                          WrapCrossAlignment.center,
-                                      children: [
-                                        Text(
-                                          'Báo cáo #$id · $targetType #$targetId',
-                                          style: AdminStudioTokens.cardTitle,
-                                        ),
-                                        _buildStatusPill(status),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 6),
-                                    Text(
-                                      'Lý do: $reason',
-                                      style: AdminStudioTokens.bodyRegular,
-                                    ),
-                                    if (description.isNotEmpty &&
-                                        description != 'null') ...[
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        'Chi tiết: $description',
-                                        style: AdminStudioTokens.cardSubtitle,
-                                      ),
-                                    ],
-                                    if (resolution.isNotEmpty &&
-                                        resolution != 'null') ...[
-                                      const SizedBox(height: 6),
-                                      Text(
-                                        'Kết luận Admin: $resolution',
-                                        style: AdminStudioTokens.metaCaption
-                                            .copyWith(
-                                          color: AdminStudioTokens.inkPrimary,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ],
-                                    if (status == 'open' && canManage) ...[
-                                      const SizedBox(height: 10),
+                                return AdminStudioInnerCard(
+                                  key: ValueKey('admin-report-row-$id'),
+                                  margin: const EdgeInsets.only(bottom: 10),
+                                  padding: const EdgeInsets.all(14),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
                                       Wrap(
                                         spacing: 8,
-                                        runSpacing: 8,
+                                        runSpacing: 6,
+                                        alignment: WrapAlignment.spaceBetween,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
                                         children: [
-                                          ElevatedButton.icon(
-                                            key: Key(
-                                              'admin_report_resolve_btn_$id',
-                                            ),
-                                            style: AdminStudioTokens
-                                                .compactPrimaryPillButton,
-                                            onPressed: _processingId == id
-                                                ? null
-                                                : () => _openDecisionDialog(
-                                                      item,
-                                                      resolve: true,
-                                                    ),
-                                            icon: const Icon(
-                                              LucideIcons.circleCheck,
-                                              size: 14,
-                                            ),
-                                            label: const Text('Xử lý vi phạm'),
+                                          Text(
+                                            'Báo cáo #$id · $targetType #$targetId',
+                                            style: AdminStudioTokens.cardTitle,
                                           ),
-                                          OutlinedButton.icon(
-                                            key: Key(
-                                              'admin_report_reject_btn_$id',
-                                            ),
-                                            style: AdminStudioTokens
-                                                .compactSecondaryPillButton,
-                                            onPressed: _processingId == id
-                                                ? null
-                                                : () => _openDecisionDialog(
-                                                      item,
-                                                      resolve: false,
-                                                    ),
-                                            icon: const Icon(
-                                              LucideIcons.x,
-                                              size: 14,
-                                            ),
-                                            label: const Text('Bác bỏ'),
-                                          ),
+                                          _buildStatusPill(status),
                                         ],
                                       ),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        'Lý do: $reason',
+                                        style: AdminStudioTokens.bodyRegular,
+                                      ),
+                                      if (description.isNotEmpty &&
+                                          description != 'null') ...[
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          'Chi tiết: $description',
+                                          style: AdminStudioTokens.cardSubtitle,
+                                        ),
+                                      ],
+                                      if (resolution.isNotEmpty &&
+                                          resolution != 'null') ...[
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          'Kết luận Admin: $resolution',
+                                          style: AdminStudioTokens.metaCaption
+                                              .copyWith(
+                                            color: AdminStudioTokens.inkPrimary,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ],
+                                      if (status == 'open' && canManage) ...[
+                                        const SizedBox(height: 10),
+                                        Wrap(
+                                          spacing: 8,
+                                          runSpacing: 8,
+                                          children: [
+                                            ElevatedButton.icon(
+                                              key: Key(
+                                                'admin_report_resolve_btn_$id',
+                                              ),
+                                              style: AdminStudioTokens
+                                                  .compactPrimaryPillButton,
+                                              onPressed: _processingId == id
+                                                  ? null
+                                                  : () => _openDecisionDialog(
+                                                        item,
+                                                        resolve: true,
+                                                      ),
+                                              icon: const Icon(
+                                                LucideIcons.circleCheck,
+                                                size: 14,
+                                              ),
+                                              label:
+                                                  const Text('Xử lý vi phạm'),
+                                            ),
+                                            OutlinedButton.icon(
+                                              key: Key(
+                                                'admin_report_reject_btn_$id',
+                                              ),
+                                              style: AdminStudioTokens
+                                                  .compactSecondaryPillButton,
+                                              onPressed: _processingId == id
+                                                  ? null
+                                                  : () => _openDecisionDialog(
+                                                        item,
+                                                        resolve: false,
+                                                      ),
+                                              icon: const Icon(
+                                                LucideIcons.x,
+                                                size: 14,
+                                              ),
+                                              label: const Text('Bác bỏ'),
+                                            ),
+                                          ],
+                                        ),
+                                      ],
                                     ],
-                                  ],
-                                ),
-                              );
-                            }).toList(),
-                          ),
-              ),
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                ),
               if (!_loading && _totalPages > 1) ...[
                 const SizedBox(height: 12),
                 Wrap(
