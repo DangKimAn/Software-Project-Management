@@ -24,6 +24,7 @@ import {
     deleteListingImage,
     type HostActor,
 } from "../host-listings/host-listings.service";
+import { notifyListingSubmitted } from "../notifications/notification.service";
 
 const roomTypeValues = [
     "bedroom",
@@ -1178,6 +1179,15 @@ export const updateImageTags = async (imageId: number, actor: HostActor, tags: s
     const image = await getImageForActor(imageId, actor);
     const tagCodes = resolvePatchTagCodes(tags);
     const analyzedAt = new Date();
+    // Giải thuật phân tách nhãn bối cảnh (`aiSceneTags`) và nhãn tiện ích (`aiAmenityTags`) theo `tagGroup`:
+    // Tránh gán trùng toàn bộ danh sách nhãn sang cả hai mảng như trước đây.
+    const sceneGroups = new Set(["room", "view", "exterior", "object", "style"]);
+    const sceneTags = tagCodes
+        .filter((code) => sceneGroups.has(getTagGroup(code)))
+        .map(getTagLabel);
+    const amenityTags = tagCodes
+        .filter((code) => !sceneGroups.has(getTagGroup(code)))
+        .map(getTagLabel);
 
     await sequelize.transaction(async (transaction) => {
         await ImageTag.destroy({
@@ -1203,14 +1213,42 @@ export const updateImageTags = async (imageId: number, actor: HostActor, tags: s
 
         await image.update(
             {
-                aiSceneTags: tagCodes.map(getTagLabel),
-                aiAmenityTags: tagCodes.map(getTagLabel),
+                aiSceneTags: sceneTags,
+                aiAmenityTags: amenityTags,
                 aiAnalysisStatus: tagCodes.length > 0 ? "analyzed" : image.aiAnalysisStatus,
                 aiErrorMessage: null,
                 aiAnalyzedAt: tagCodes.length > 0 ? analyzedAt : image.aiAnalyzedAt,
             },
             { transaction },
         );
+
+        // Nếu Chủ nhà chỉnh sửa nhãn ảnh trên căn đang công khai hoặc đang ẩn, kích hoạt tái kiểm duyệt / xóa dấu duyệt.
+        if (!actor.isAdmin) {
+            const listing = await Listing.findOne({
+                where: {
+                    listingId: image.listingId,
+                    deletedAt: null,
+                },
+                transaction,
+            });
+            if (listing) {
+                if (
+                    listing.status === "active" ||
+                    listing.status === "approved" ||
+                    listing.status === "published"
+                ) {
+                    listing.status = "pending_approval";
+                    listing.approvedAt = null;
+                    listing.approvedBy = null;
+                    await listing.save({ transaction });
+                    await notifyListingSubmitted(listing.listingId, transaction);
+                } else if (listing.status === "inactive") {
+                    listing.approvedAt = null;
+                    listing.approvedBy = null;
+                    await listing.save({ transaction });
+                }
+            }
+        }
     });
 
     await summarizeListingImageTags(image.listingId);

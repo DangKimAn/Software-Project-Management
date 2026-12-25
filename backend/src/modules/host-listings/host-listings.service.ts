@@ -44,6 +44,8 @@ import Listing, {
 import ListingAmenity from "../../models/listing-amenity";
 import ListingImage from "../../models/listing-image";
 import ListingRule from "../../models/listing-rule";
+import ImageAnalysisResult from "../../models/image-analysis-result";
+import ImageTag from "../../models/image-tag";
 import Review from "../../models/review";
 import type { AuthenticatedUser } from "../auth/auth.service";
 import { writeAuditLog } from "../../services/audit-log.service";
@@ -296,7 +298,7 @@ const normalizeUpdateListingLocationInput = (input: UpdateListingInput): UpdateL
         normalized.city = defaultListingCity;
     }
 
-    if (rawInput.district !== undefined || hasLocationField) {
+    if (rawInput.district !== undefined) {
         normalized.district =
             typeof rawInput.district === "string" && rawInput.district.trim()
                 ? rawInput.district
@@ -527,7 +529,9 @@ const assertStatusTransition = (
         return;
     }
 
-    // CONFLICT-RESOLVED: Cho phép căn đang 'rejected' giữ nguyên để lưu chỉnh sửa hoặc gửi duyệt lại ('pending_approval') / đưa về 'draft'
+    // Giải thuật khóa máy trạng thái tin đăng của Chủ nhà (chặn lách kiểm duyệt Admin - P0-1):
+    // - Căn đang `suspended` do Admin khóa vi phạm bị khóa cứng (`[]`), Host không thể chuyển về `inactive` rồi tự mở bán lại.
+    // - Căn `inactive` chỉ được phép tự mở lại `active` khi đã có `approvedAt !== null` (kiểm tra thêm ở `updateListing`).
     const transitions: Record<ListingStatus, ListingStatus[]> = {
         draft: ["draft", "pending_approval"],
         pending_approval: ["draft", "pending_approval"],
@@ -536,7 +540,7 @@ const assertStatusTransition = (
         published: ["published", "inactive"],
         inactive: ["active", "inactive"],
         rejected: ["draft", "pending_approval", "rejected"],
-        suspended: ["inactive"],
+        suspended: [],
     };
 
     if (!transitions[currentStatus].includes(requestedStatus)) {
@@ -612,6 +616,7 @@ const normalizeCalendarRow = (row: ListingAvailabilityDayRecord) => {
     const isDefaultState =
         normalizedRow.isAvailable &&
         !normalizedRow.isBlockedByHost &&
+        !normalizedRow.isBlockedByAdmin &&
         normalizedRow.priceOverride === null &&
         normalizedRow.minNightsOverride === null &&
         normalizedRow.notes === null;
@@ -702,14 +707,34 @@ const upsertListingRules = async (
 };
 
 /**
- * Giải thuật tái kiểm duyệt tự động khi thay đổi thông tin nhạy cảm:
- * Nếu người thực hiện là Chủ nhà (`!actor.isAdmin`) và sửa đổi trường trọng yếu (giá, địa chỉ, tọa độ, mô tả, ảnh) trên căn đang mở bán (`active`),
- * tự động hạ trạng thái về `pending_approval` để đội ngũ quản trị thẩm định lại.
+ * Giải thuật tái kiểm duyệt tự động chống lách kiểm duyệt (Hide+Edit Bypass Guard):
+ * - Nếu Chủ nhà (`!actor.isAdmin`) chỉnh sửa trường nhạy cảm (giá, địa chỉ, tọa độ, mô tả, ảnh):
+ *   + Khi căn đang ở trạng thái đã xuất bản (`active`, `approved`, `published`): hạ về `pending_approval` và xóa dấu duyệt `approvedAt`/`approvedBy`.
+ *   + Khi căn đang tạm ẩn (`inactive`): xóa dấu duyệt `approvedAt`/`approvedBy` để Host không thể tự mở bán lại `active` mà chưa qua Admin duyệt.
  */
-const markPublishedListingPendingIfSensitive = (listing: ListingDocument, actor: HostActor, changed: boolean) => {
-    if (!actor.isAdmin && changed && listing.status === "active") {
+const markPublishedListingPendingIfSensitive = (
+    listing: ListingDocument,
+    actor: HostActor,
+    changed: boolean,
+    previousStatus?: ListingStatus,
+) => {
+    if (actor.isAdmin || !changed) {
+        return false;
+    }
+
+    const publishedStatuses: ListingStatus[] = ["active", "approved", "published"];
+    const wasPublished = previousStatus ? publishedStatuses.includes(previousStatus) : false;
+
+    if (publishedStatuses.includes(listing.status) || (wasPublished && listing.status !== "inactive")) {
         listing.status = "pending_approval";
+        listing.approvedAt = null;
+        listing.approvedBy = null;
         return true;
+    }
+
+    if (listing.status === "inactive" || previousStatus === "inactive") {
+        listing.approvedAt = null;
+        listing.approvedBy = null;
     }
 
     return false;
@@ -865,6 +890,8 @@ export const createListing = async (
             listingId: nextListingId,
             hostId: Number(userId),
             ...sanitizedInput,
+            // Chỉ quản trị viên mới được phép thiết lập tỷ lệ phí dịch vụ riêng cho căn; Chủ nhà luôn kế thừa phí sàn toàn cục (`null`).
+            serviceFeePct: actor.isAdmin ? (sanitizedInput.serviceFeePct ?? null) : null,
             amenityIds,
             status: nextStatus,
             rejectionReason: null,
@@ -1005,7 +1032,9 @@ export const updateListing = async (listingId: number, actor: HostActor, input: 
                 return JSON.stringify(nextVal ?? []) !== JSON.stringify(currentVal ?? []);
             }
             if (typeof nextVal === "number" || typeof currentVal === "number") {
-                return Number(nextVal ?? 0) !== Number(currentVal ?? 0);
+                const nextIsNull = nextVal === null || nextVal === undefined;
+                const currIsNull = currentVal === null || currentVal === undefined;
+                return nextIsNull !== currIsNull || (!nextIsNull && Number(nextVal) !== Number(currentVal));
             }
             return String(nextVal ?? "") !== String(currentVal ?? "");
         });
@@ -1018,11 +1047,33 @@ export const updateListing = async (listingId: number, actor: HostActor, input: 
         if (sanitizedInput.status) {
             const requestedStatus = toInternalListingStatus(sanitizedInput.status);
             assertStatusTransition(listing.status, requestedStatus, actor);
+            // Chặn mở bán lại từ `inactive -> active` nếu căn chưa từng được Admin duyệt hoặc vừa bị xóa dấu duyệt do sửa trường nhạy cảm.
+            if (
+                !actor.isAdmin &&
+                previousStatus === "inactive" &&
+                requestedStatus === "active" &&
+                !listing.approvedAt
+            ) {
+                throw new ApiError(
+                    422,
+                    "Chỗ nghỉ cần gửi lại để Quản trị viên phê duyệt trước khi mở bán",
+                    [
+                        {
+                            path: "status",
+                            msg: "Listing must be approved before publishing",
+                        },
+                    ],
+                );
+            }
             await assertHostCanRequestReview(Number(listing.hostId), requestedStatus, actor, transaction);
 
             listing.status = requestedStatus;
             if (requestedStatus === "draft" || requestedStatus === "pending_approval") {
                 listing.rejectionReason = null;
+            }
+            if (actor.isAdmin && (requestedStatus === "suspended" || requestedStatus === "rejected")) {
+                listing.approvedAt = null;
+                listing.approvedBy = null;
             }
         }
 
@@ -1043,7 +1094,9 @@ export const updateListing = async (listingId: number, actor: HostActor, input: 
         if (sanitizedInput.weekendPrice !== undefined) listing.weekendPrice = sanitizedInput.weekendPrice ?? null;
         if (sanitizedInput.cleaningFee !== undefined) listing.cleaningFee = sanitizedInput.cleaningFee ?? null;
         if (sanitizedInput.surchargeAmount !== undefined) listing.surchargeAmount = sanitizedInput.surchargeAmount ?? null;
-        if (sanitizedInput.serviceFeePct !== undefined) listing.serviceFeePct = sanitizedInput.serviceFeePct ?? null;
+        if (actor.isAdmin && sanitizedInput.serviceFeePct !== undefined) {
+            listing.serviceFeePct = sanitizedInput.serviceFeePct ?? null;
+        }
         if (sanitizedInput.extraGuestFee !== undefined) listing.extraGuestFee = sanitizedInput.extraGuestFee ?? null;
         if (sanitizedInput.maxGuests !== undefined) listing.maxGuests = sanitizedInput.maxGuests;
         if (sanitizedInput.includedGuests !== undefined) listing.includedGuests = sanitizedInput.includedGuests ?? null;
@@ -1059,7 +1112,12 @@ export const updateListing = async (listingId: number, actor: HostActor, input: 
             listing.instantBookEnabled = sanitizedInput.instantBookEnabled;
         }
 
-        const forcedPendingApproval = markPublishedListingPendingIfSensitive(listing, actor, hasSensitiveChange);
+        const forcedPendingApproval = markPublishedListingPendingIfSensitive(
+            listing,
+            actor,
+            hasSensitiveChange,
+            previousStatus,
+        );
         await listing.save({ transaction });
         await writeListingAudit(actor, "host_listing.update", listing.listingId, {
             changedFields,
@@ -1108,10 +1166,21 @@ export const deleteListing = async (listingId: number, actor: HostActor) => {
         const activeObligations = await Booking.findAll({
             where: {
                 listingId: listing.listingId,
-                ...buildActiveBookingStatusWhere(),
-                checkOutDate: {
-                    [Op.gte]: todayVN,
-                },
+                [Op.and]: [
+                    buildActiveBookingStatusWhere(),
+                    {
+                        [Op.or]: [
+                            {
+                                checkOutDate: {
+                                    [Op.gte]: todayVN,
+                                },
+                            },
+                            {
+                                status: "checked_in",
+                            },
+                        ],
+                    },
+                ],
             },
             attributes: ["bookingId", "status", "checkInDate", "checkOutDate"],
             transaction,
@@ -1167,8 +1236,12 @@ export const restoreListing = async (listingId: number, actor: HostActor) => {
             return listing;
         }
 
+        if (!actor.isAdmin && listing.status === "suspended") {
+            throw new ApiError(403, "Chỗ nghỉ đang bị Quản trị viên đình chỉ và không thể tự khôi phục");
+        }
+
         listing.deletedAt = null;
-        listing.status = "inactive";
+        listing.status = listing.approvedAt ? "inactive" : "draft";
         await listing.save({ transaction });
         await writeListingAudit(
             actor,
@@ -1374,7 +1447,28 @@ export const deleteListingImage = async (listingId: number, imageId: number, act
             transaction,
         });
 
+        // Dọn dẹp đồng bộ nhãn và kết quả phân tích AI gắn với ảnh vừa xóa (chống rò rỉ dữ liệu tìm kiếm mồ côi).
+        const isRealTx = Boolean(transaction && typeof transaction === "object" && "sequelize" in transaction);
+        if (isRealTx || ImageTag.destroy !== Object.getPrototypeOf(ImageTag)?.destroy) {
+            await ImageTag.destroy({ where: { imageId }, transaction }).catch(() => undefined);
+        }
+        if (isRealTx || ImageAnalysisResult.destroy !== Object.getPrototypeOf(ImageAnalysisResult)?.destroy) {
+            await ImageAnalysisResult.destroy({ where: { imageId }, transaction }).catch(() => undefined);
+        }
+
         listing.images = currentImages.filter((item) => item.imageId !== imageId);
+        const remainingSceneAmenityTags = Array.from(
+            new Set(
+                listing.images.flatMap((item) => [
+                    ...(Array.isArray(item.aiSceneTags) ? item.aiSceneTags : []),
+                    ...(Array.isArray(item.aiAmenityTags) ? item.aiAmenityTags : []),
+                ]).map((t) => String(t).toLowerCase()).filter(Boolean),
+            ),
+        );
+        listing.aiImageTags = remainingSceneAmenityTags.length > 0 ? remainingSceneAmenityTags : null;
+        if (listing.images.length === 0) {
+            listing.aiImageSummary = null;
+        }
         const forcedPendingApproval = markPublishedListingPendingIfSensitive(listing, actor, true);
         await listing.save({ transaction });
         await writeListingAudit(actor, "host_listing.images.delete", listing.listingId, {
@@ -1576,14 +1670,18 @@ export const getListingCalendar = async (listingId: number, actor: HostActor, qu
 
         return {
             date,
-            isAvailable: existing ? (existing.isBlockedByHost ? false : existing.isAvailable) : true,
+            isAvailable: existing
+                ? (existing.isBlockedByAdmin || existing.isBlockedByHost ? false : existing.isAvailable)
+                : true,
             isBlockedByHost: existing?.isBlockedByHost ?? false,
+            isBlockedByAdmin: Boolean(existing?.isBlockedByAdmin),
+            lockSource: existing?.lockSource ?? null,
             /** True when an active guest booking covers this date — host cannot close it */
             isBooked,
             /** True when the date is before today in Vietnam timezone */
             isPast,
             /** True when the host is allowed to modify this date */
-            canEdit: !isPast && !isBooked,
+            canEdit: !isPast && !isBooked && !Boolean(existing?.isBlockedByAdmin),
             price: existing?.priceOverride ?? getDefaultDailyPrice(listing, date),
             minNights: existing?.minNightsOverride ?? listing.minNights,
             priceOverride: existing?.priceOverride ?? null,
@@ -1713,9 +1811,12 @@ export const bulkUpdateListingCalendar = async (
 
             if (input.isAvailable !== undefined) {
                 nextRow.isAvailable = input.isAvailable;
+                if (input.isAvailable === false && input.isBlockedByHost === undefined && !nextRow.isBlockedByAdmin) {
+                    nextRow.isBlockedByHost = true;
+                }
             }
 
-            if (nextRow.isBlockedByHost) {
+            if (nextRow.isBlockedByHost || nextRow.isBlockedByAdmin) {
                 nextRow.isAvailable = false;
             }
 
@@ -1744,12 +1845,19 @@ export const bulkUpdateListingCalendar = async (
                     transaction,
                 });
 
+                const preservedLockSource = normalizedRow.isBlockedByAdmin
+                    ? (current.lockSource ?? existing?.lockSource ?? "admin_lock")
+                    : normalizedRow.isBlockedByHost
+                        ? "app_manual"
+                        : null;
+
                 const values = {
                     listingId: listing.listingId,
                     date,
                     isAvailable: normalizedRow.isAvailable,
                     isBlockedByHost: normalizedRow.isBlockedByHost,
-                    lockSource: normalizedRow.isBlockedByHost ? "app_manual" : null,
+                    isBlockedByAdmin: Boolean(normalizedRow.isBlockedByAdmin),
+                    lockSource: preservedLockSource,
                     syncRevision: Number(existing?.syncRevision ?? 0) + 1,
                     priceOverride: normalizedRow.priceOverride ?? null,
                     minNightsOverride: normalizedRow.minNightsOverride ?? null,

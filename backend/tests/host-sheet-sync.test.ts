@@ -949,7 +949,17 @@ describe("Google Sheets Agency Mode — Bidirectional Sync, RBAC, Safety & Edge 
             return res;
         });
 
-        patch(sequelize, "query", async () => []);
+        patch(sequelize, "query", async (sql: string, opts?: any) => {
+            const rawSql = typeof sql === "string" ? sql : "";
+            if (rawSql.includes("FROM user_role") || rawSql.includes("INNER JOIN roles")) {
+                const targetId = String(opts?.replacements?.[0] ?? "");
+                const u = usersMap.get(targetId);
+                if (u && Array.isArray(u.roles)) {
+                    return u.roles.map((code: string) => ({ code }));
+                }
+            }
+            return [];
+        });
         patch(auditLogService, "writeAuditLog", async () => ({}));
         patch(auditLogService, "createAuditLog", async () => ({}));
         patch(hostVerificationStatusService, "isHostVerifiedForPublishing", async () => true);
@@ -2039,18 +2049,40 @@ describe("Google Sheets Agency Mode — Bidirectional Sync, RBAC, Safety & Edge 
             getTodayInVietnamDateString(),
             6,
         );
-        const tab = fakeSheets.findMonthTab(sheetIdA, rolling[0].tabKey)!;
+        const targetMonth = rolling[1]; // Next month (guaranteed all days in the future!)
+        const tab = fakeSheets.findMonthTab(sheetIdA, targetMonth.tabKey)!;
         assert.ok(tab);
 
         // Host edits Day 15 on listing 801: sets custom price 5,200,000 via "5200k"
-        fakeSheets.paintHostDay(sheetIdA, rolling[0].tabKey, 801, 15, {
+        fakeSheets.paintHostDay(sheetIdA, targetMonth.tabKey, 801, 15, {
             text: "5200k",
             bgColor: SHEET_COLORS.WHITE,
         });
 
-        // 1. Test preview endpoint
+        const activeIntegrationA = integrationsStore.find((i) => i.spreadsheetId === sheetIdA)!;
+        const makeSignedHeaders = (spreadsheetId: string) => {
+            const ts = String(Date.now());
+            const sig = hostSheetSyncService.computeSheetButtonSignature(
+                spreadsheetId,
+                ts,
+                Number(activeIntegrationA.integrationId),
+            );
+            return {
+                "x-sheet-sync-timestamp": ts,
+                "x-sheet-sync-signature": sig,
+            };
+        };
+
+        // 0. Unsigned request must be rejected with 401
+        const unsignedPreviewRes = await request(app)
+            .post("/api/host/sheet-sync/sheet-button-preview")
+            .send({ spreadsheetId: sheetIdA });
+        assert.equal(unsignedPreviewRes.status, 401);
+
+        // 1. Test signed preview endpoint
         const previewRes = await request(app)
             .post("/api/host/sheet-sync/sheet-button-preview")
+            .set(makeSignedHeaders(sheetIdA))
             .send({ spreadsheetId: sheetIdA });
         assert.equal(previewRes.status, 200);
         assert.ok(previewRes.body.data.changesCount >= 1);
@@ -2060,13 +2092,14 @@ describe("Google Sheets Agency Mode — Bidirectional Sync, RBAC, Safety & Edge 
             ),
         );
 
-        // 2. Test button sync endpoint
+        // 2. Test signed button sync endpoint
         const syncRes = await request(app)
             .post("/api/host/sheet-sync/sheet-button-sync")
+            .set(makeSignedHeaders(sheetIdA))
             .send({ spreadsheetId: sheetIdA });
         assert.equal(syncRes.status, 200);
 
-        const dDay15 = `${rolling[0].tabKey.slice(3, 7)}-${rolling[0].tabKey.slice(0, 2)}-15`;
+        const dDay15 = `${targetMonth.tabKey.slice(3, 7)}-${targetMonth.tabKey.slice(0, 2)}-15`;
         const calDay15 = calendarStore.find(
             (c) => Number(c.listingId) === 801 && c.date === dDay15,
         );
@@ -2074,12 +2107,13 @@ describe("Google Sheets Agency Mode — Bidirectional Sync, RBAC, Safety & Edge 
         assert.equal(calDay15.priceOverride, 5200000);
 
         // 3. Host clears Day 15 back to default price
-        fakeSheets.paintHostDay(sheetIdA, rolling[0].tabKey, 801, 15, {
+        fakeSheets.paintHostDay(sheetIdA, targetMonth.tabKey, 801, 15, {
             text: "",
             bgColor: SHEET_COLORS.WHITE,
         });
         const syncResetRes = await request(app)
             .post("/api/host/sheet-sync/sheet-button-sync")
+            .set(makeSignedHeaders(sheetIdA))
             .send({ spreadsheetId: sheetIdA });
         assert.equal(syncResetRes.status, 200);
 
@@ -2100,7 +2134,8 @@ describe("Google Sheets Agency Mode — Bidirectional Sync, RBAC, Safety & Edge 
             getTodayInVietnamDateString(),
             6,
         );
-        const tab = fakeSheets.findMonthTab(sheetIdA, rolling[0].tabKey)!;
+        const targetMonth19 = rolling[1]; // Next month (guaranteed all days in the future!)
+        const tab = fakeSheets.findMonthTab(sheetIdA, targetMonth19.tabKey)!;
         assert.ok(tab);
 
         // 1. Checkbox header structure verification
@@ -2123,8 +2158,8 @@ describe("Google Sheets Agency Mode — Bidirectional Sync, RBAC, Safety & Edge 
         assert.ok(hasCheckboxValidation);
 
         // 2. Host edits Day 20 on listing 801 to 6,000,000, but DOES NOT check the checkbox (A1 is false)
-        const dDay20 = `${rolling[0].tabKey.slice(3, 7)}-${rolling[0].tabKey.slice(0, 2)}-20`;
-        fakeSheets.paintHostDay(sheetIdA, rolling[0].tabKey, 801, 20, {
+        const dDay20 = `${targetMonth19.tabKey.slice(3, 7)}-${targetMonth19.tabKey.slice(0, 2)}-20`;
+        fakeSheets.paintHostDay(sheetIdA, targetMonth19.tabKey, 801, 20, {
             text: "6000000",
             bgColor: SHEET_COLORS.WHITE,
         });
@@ -2201,27 +2236,42 @@ describe("Google Sheets Agency Mode — Bidirectional Sync, RBAC, Safety & Edge 
             getTodayInVietnamDateString(),
             6,
         );
-        const tab = fakeSheets.findMonthTab(sheetIdA, rolling[0].tabKey)!;
+        const targetMonth20 = rolling[1]; // Next month (guaranteed all days in the future!)
+        const tab = fakeSheets.findMonthTab(sheetIdA, targetMonth20.tabKey)!;
         assert.ok(tab);
         const col801 = fakeSheets.findListingColIndex(tab, 801);
         assert.ok(col801 >= 1);
 
         const rDay22 = hostSheetLayout.SHEET_CALENDAR_START_ROW_INDEX + 21;
-        const dDay22 = `${rolling[0].tabKey.slice(3, 7)}-${rolling[0].tabKey.slice(0, 2)}-22`;
+        const dDay22 = `${targetMonth20.tabKey.slice(3, 7)}-${targetMonth20.tabKey.slice(0, 2)}-22`;
 
         // Initially Day 22 is White with price 4,500,000
         const initialCell = tab.rows.get(rDay22)?.[col801];
         assert.ok(initialCell?.userEnteredValue?.numberValue === 4500000 || initialCell?.userEnteredValue?.stringValue === "4500000");
 
         // 1. Host paints cell RED, retaining the price 4,500,000 (does not type "K")
-        fakeSheets.paintHostDay(sheetIdA, rolling[0].tabKey, 801, 22, {
+        fakeSheets.paintHostDay(sheetIdA, targetMonth20.tabKey, 801, 22, {
             text: "4500000",
             bgColor: SHEET_COLORS.HOST_BLOCKED_RED,
         });
 
+        const activeIntegrationA20 = integrationsStore.find((i) => i.spreadsheetId === sheetIdA)!;
+        const makeSignedHeaders20 = (spreadsheetId: string) => {
+            const ts = String(Date.now());
+            return {
+                "x-sheet-sync-timestamp": ts,
+                "x-sheet-sync-signature": hostSheetSyncService.computeSheetButtonSignature(
+                    spreadsheetId,
+                    ts,
+                    Number(activeIntegrationA20.integrationId),
+                ),
+            };
+        };
+
         // 2. Check preview button
         const previewRes = await request(app)
             .post("/api/host/sheet-sync/sheet-button-preview")
+            .set(makeSignedHeaders20(sheetIdA))
             .send({ spreadsheetId: sheetIdA });
         assert.equal(previewRes.status, 200);
         assert.ok(previewRes.body.data.changes.some((c: string) => c.includes("[KHÓA LỊCH]") && c.includes("22/")));
@@ -2229,6 +2279,7 @@ describe("Google Sheets Agency Mode — Bidirectional Sync, RBAC, Safety & Edge 
         // 3. Confirm sync
         const syncRes = await request(app)
             .post("/api/host/sheet-sync/sheet-button-sync")
+            .set(makeSignedHeaders20(sheetIdA))
             .send({ spreadsheetId: sheetIdA });
         assert.equal(syncRes.status, 200);
 
@@ -2254,7 +2305,7 @@ describe("Google Sheets Agency Mode — Bidirectional Sync, RBAC, Safety & Edge 
         assert.notEqual(cellDay22AfterLock?.userEnteredValue?.stringValue, "K");
 
         // 4. Host turns cell back to WHITE (re-opening the day, keeping the price)
-        fakeSheets.paintHostDay(sheetIdA, rolling[0].tabKey, 801, 22, {
+        fakeSheets.paintHostDay(sheetIdA, targetMonth20.tabKey, 801, 22, {
             text: "4500000",
             bgColor: SHEET_COLORS.WHITE,
         });
@@ -2262,6 +2313,7 @@ describe("Google Sheets Agency Mode — Bidirectional Sync, RBAC, Safety & Edge 
         const syncUnlockRes = await request(app)
             .post("/api/host/sheet-sync/sheet-button-sync")
             .set(hostAAuth)
+            .set(makeSignedHeaders20(sheetIdA))
             .send({ spreadsheetId: sheetIdA });
         assert.equal(syncUnlockRes.status, 200);
 

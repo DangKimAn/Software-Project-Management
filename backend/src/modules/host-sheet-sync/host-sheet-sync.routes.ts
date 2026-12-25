@@ -7,6 +7,7 @@ import express from "express";
 import { body, param, query } from "express-validator";
 
 import { authenticate } from "../../middlewares/authenticate.middleware";
+import { getSheetButtonRateLimiter } from "../../middlewares/rate-limit.middleware";
 import { requireHostOnly } from "../../middlewares/require-role.middleware";
 import {
     connectHostSpreadsheetHandler,
@@ -25,9 +26,10 @@ import {
 
 const router = express.Router();
 
-// Endpoints called directly from Google Sheets Apps Script button
+// Endpoints called directly from Google Sheets Apps Script button (HMAC-SHA256 + rate-limit protected)
 router.post(
     "/sheet-button-preview",
+    getSheetButtonRateLimiter(),
     [
         body("spreadsheetId")
             .isString()
@@ -40,6 +42,7 @@ router.post(
 
 router.post(
     "/sheet-button-sync",
+    getSheetButtonRateLimiter(),
     [
         body("spreadsheetId")
             .isString()

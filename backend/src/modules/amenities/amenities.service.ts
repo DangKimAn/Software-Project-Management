@@ -237,7 +237,7 @@ export const updateAmenity = async (
         amenity.name = normalizeName(input.name);
     }
 
-    if (Object.prototype.hasOwnProperty.call(input, "icon")) {
+    if (input.icon !== undefined) {
         amenity.icon = normalizeIcon(input.icon);
     }
 
@@ -246,13 +246,16 @@ export const updateAmenity = async (
         amenity.isActive = input.isActive;
     }
 
+    const changedFields = Object.entries(input)
+        .filter(([, value]) => value !== undefined)
+        .map(([key]) => key);
+
     await amenity.save();
     invalidateAmenityLookupCache();
     await writeAmenityAudit(actor, "admin_amenity.update", amenity.amenityId, {
-        changedFields: Object.keys(input),
+        changedFields,
     });
 
-    invalidateAmenityLookupCache();
     return serializeAmenity(amenity);
 };
 

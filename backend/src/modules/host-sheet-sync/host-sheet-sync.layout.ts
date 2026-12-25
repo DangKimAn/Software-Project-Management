@@ -645,7 +645,7 @@ const makeStyledHeaderCell = (
 export const buildMonthTabHeaderRequests = (
     tab: RawSheetTab,
     monthSpec: RollingMonthSpec,
-    options: { listingCount?: number } = {},
+    options: { listingCount?: number; resetCheckbox?: boolean } = {},
 ): Array<Record<string, unknown>> => {
     const requests: Array<Record<string, unknown>> = [];
     const sheetId = tab.properties.sheetId;
@@ -776,7 +776,7 @@ export const buildMonthTabHeaderRequests = (
                     },
                 },
                 makeStyledHeaderCell(
-                    `👉 TÍCH VÀO Ô BÊN TRÁI ĐỂ XÁC NHẬN LƯU THAY ĐỔI VÀO APP (Đổi giá, Đóng/Mở lịch) — THÁNG ${monthSpec.tabKey} (Tự động bỏ tích khi hoàn tất)`,
+                    `TÍCH VÀO Ô BÊN TRÁI ĐỂ XÁC NHẬN LƯU THAY ĐỔI VÀO APP (Đổi giá, Đóng/Mở lịch) — THÁNG ${monthSpec.tabKey} (Tự động bỏ tích khi hoàn tất)`,
                     SHEET_COLORS.HEADER_BG,
                     { bold: true, align: "LEFT", valign: "MIDDLE" },
                 ),
@@ -884,20 +884,54 @@ export const buildMonthTabHeaderRequests = (
         });
     }
 
-    // Write Guide rows (Rows 0..7) across Col A..B
-    requests.push({
-        updateCells: {
-            range: {
-                sheetId,
-                startRowIndex: 0,
-                endRowIndex: SHEET_GUIDE_ROW_COUNT,
-                startColumnIndex: 0,
-                endColumnIndex: 2,
+    // Giải thuật bảo vệ checkbox xác nhận A1 khỏi bị ghi đè nhầm trong các lượt quét định kỳ chưa tích:
+    // Chỉ ghi lại ô A1 (`boolValue: false`) khi `options.resetCheckbox !== false` (lúc khởi tạo hoặc ngay sau khi đã xác nhận đồng bộ);
+    // ngược lại giữ nguyên giá trị ô A1 và chỉ cập nhật banner `B1` cùng các dòng hướng dẫn `A2:B9`.
+    if (options.resetCheckbox === false) {
+        requests.push(
+            {
+                updateCells: {
+                    range: {
+                        sheetId,
+                        startRowIndex: 0,
+                        endRowIndex: 1,
+                        startColumnIndex: 1,
+                        endColumnIndex: 2,
+                    },
+                    rows: [{ values: [rows[0].values[1]] }],
+                    fields: "userEnteredValue,userEnteredFormat(backgroundColorStyle,horizontalAlignment,verticalAlignment,wrapStrategy,textFormat.bold,textFormat.fontFamily)",
+                },
             },
-            rows,
-            fields: "userEnteredValue,userEnteredFormat(backgroundColorStyle,horizontalAlignment,verticalAlignment,wrapStrategy,textFormat.bold,textFormat.fontFamily)",
-        },
-    });
+            {
+                updateCells: {
+                    range: {
+                        sheetId,
+                        startRowIndex: 1,
+                        endRowIndex: SHEET_GUIDE_ROW_COUNT,
+                        startColumnIndex: 0,
+                        endColumnIndex: 2,
+                    },
+                    rows: rows.slice(1),
+                    fields: "userEnteredValue,userEnteredFormat(backgroundColorStyle,horizontalAlignment,verticalAlignment,wrapStrategy,textFormat.bold,textFormat.fontFamily)",
+                },
+            },
+        );
+    } else {
+        // Write Guide rows (Rows 0..8) across Col A..B including A1 checkbox reset
+        requests.push({
+            updateCells: {
+                range: {
+                    sheetId,
+                    startRowIndex: 0,
+                    endRowIndex: SHEET_GUIDE_ROW_COUNT,
+                    startColumnIndex: 0,
+                    endColumnIndex: 2,
+                },
+                rows,
+                fields: "userEnteredValue,userEnteredFormat(backgroundColorStyle,horizontalAlignment,verticalAlignment,wrapStrategy,textFormat.bold,textFormat.fontFamily)",
+            },
+        });
+    }
 
     // 3. Gộp dòng & Gộp cột chuyên nghiệp cho phần Hướng dẫn
     requests.push(

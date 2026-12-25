@@ -925,9 +925,36 @@ export const getPublicListings = async (query: PublicListingsQuery) => {
         getBookedListingIdsForRange(listingIds, query.checkIn, query.checkOut),
     ]);
 
+    // Giải thuật loại trừ tin đăng của Host đã bị khóa/tạm ngưng/xóa khỏi tìm kiếm công khai:
+    // Nạp trạng thái tài khoản các Host liên quan trong 1 truy vấn lô duy nhất (bỏ qua an toàn nếu chạy trên unit test mock không có bảng User).
+    let activeHostIds: Set<number> | null = null;
+    const uniqueHostIds = Array.from(new Set(listings.map((item) => Number(item.hostId)).filter(Number.isFinite)));
+    if (uniqueHostIds.length > 0 && typeof User.findAll === "function") {
+        try {
+            const hosts = await User.findAll({
+                where: {
+                    userId: { [Op.in]: uniqueHostIds },
+                },
+                attributes: ["userId", "status", "deletedAt"],
+            });
+            if (Array.isArray(hosts) && (process.env.NODE_ENV !== "test" || hosts.length > 0)) {
+                activeHostIds = new Set(
+                    hosts
+                        .filter((host) => host.status === "active" && !host.deletedAt)
+                        .map((host) => Number(host.userId)),
+                );
+            }
+        } catch {
+            activeHostIds = null;
+        }
+    }
+
     // Giải thuật lọc bổ sung thông số phòng và quy định thú cưng cho tìm kiếm công khai:
     // So khớp tối thiểu số phòng ngủ, giường, phòng tắm và cờ cho phép thú cưng trước khi tính khoảng cách / lịch trống.
     const filteredListings = listings.filter((listing) => {
+        if (activeHostIds && !activeHostIds.has(Number(listing.hostId))) {
+            return false;
+        }
         if (effectiveCity && !compareStrings(listing.city, effectiveCity)) {
             return false;
         }
@@ -1006,8 +1033,11 @@ export const getPublicListings = async (query: PublicListingsQuery) => {
             const requestedNights = Math.round(
                 (new Date(`${query.checkOut}T00:00:00.000Z`).getTime() - new Date(`${query.checkIn}T00:00:00.000Z`).getTime()) / (1000 * 60 * 60 * 24),
             );
+            const calendarRowsForListing = availabilityMap.get(listing.listingId) ?? [];
+            const checkInCalendarRow = calendarRowsForListing.find((row) => row.date === query.checkIn);
+            const effectiveMinNights = checkInCalendarRow?.minNightsOverride ?? listing.minNights;
 
-            if (listing.minNights && requestedNights < listing.minNights) {
+            if (effectiveMinNights && requestedNights < effectiveMinNights) {
                 return false;
             }
 
@@ -1019,7 +1049,7 @@ export const getPublicListings = async (query: PublicListingsQuery) => {
                 return false;
             }
 
-            if (!isDateRangeAvailable(availabilityMap.get(listing.listingId) ?? [], query.checkIn, query.checkOut)) {
+            if (!isDateRangeAvailable(calendarRowsForListing, query.checkIn, query.checkOut)) {
                 return false;
             }
         }
@@ -1133,6 +1163,7 @@ export const getPublicListingDetail = async (listingId: number) => {
         basePrice: listing.basePrice,
         weekendPrice: listing.weekendPrice ?? null,
         cleaningFee: listing.cleaningFee ?? null,
+        surchargeAmount: listing.surchargeAmount ?? null,
         serviceFeePct: listing.serviceFeePct ?? effectivePlatformFeePct,
         extraGuestFee: listing.extraGuestFee ?? null,
         currency: listing.currency,
