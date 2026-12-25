@@ -17,7 +17,8 @@ export type FeeSettingResponse = {
 };
 
 let cachedActiveFeePct = 10;
-let cacheExpiresAt = Date.now() + 60 * 1000;
+// Khởi tạo `cacheExpiresAt = 0` để lượt truy vấn đầu tiên sau khi khởi động máy chủ luôn đọc biểu phí thực tế từ CSDL.
+let cacheExpiresAt = 0;
 
 /**
  * Giải thuật vô hiệu hóa tức thời bộ nhớ đệm tỷ lệ phí nền tảng trong RAM bằng cách đặt `cacheExpiresAt = 0`,
@@ -81,9 +82,17 @@ export const syncEffectivePlatformFee = async (
         transaction,
     });
 
-    cachedActiveFeePct = activeSetting ? Number(activeSetting.feePct) : 10;
-    cacheExpiresAt = now.getTime() + 60 * 1000;
-    return cachedActiveFeePct;
+    const nextFeePct = activeSetting ? Number(activeSetting.feePct) : 10;
+    const commitCacheUpdate = () => {
+        cachedActiveFeePct = nextFeePct;
+        cacheExpiresAt = now.getTime() + 60 * 1000;
+    };
+    if (transaction && typeof (transaction as { afterCommit?: unknown }).afterCommit === "function") {
+        (transaction as { afterCommit: (fn: () => void) => void }).afterCommit(commitCacheUpdate);
+    } else {
+        commitCacheUpdate();
+    }
+    return nextFeePct;
 };
 
 /**
@@ -113,23 +122,40 @@ export const getCurrentPlatformFeeStatus = async () => {
         limit: 20,
     });
 
-    // Giải thuật tính tổng doanh thu phí nền tảng thực thu:
-    // Chỉ cộng các đơn đã thanh toán hợp lệ trong vòng đời lưu trú ('paid', 'confirmed', 'checked_in', 'checked_out', 'completed')
-    // và loại trừ các đơn đang/đã hoàn tiền trong bảng refunds.
-    // CONFLICT-RESOLVED: Bỏ điều kiện sai `NOT IN ('cancelled', 'rejected')` từng làm cộng nhầm đơn cancelled_by_* và pending_payment.
+    // Giải thuật tính tổng doanh thu phí nền tảng thực thu đồng bộ với `reports.service.ts`:
+    // Áp dụng tỷ lệ hoàn tiền một phần trên phí nền tảng thay vì cộng toàn bộ hoặc loại bỏ toàn phần sai lệch.
     let totalPlatformRevenue = 0;
     try {
         const [revResult] = await sequelize.query<{ totalPlatformRevenue: string | number }>(
             `
-            SELECT COALESCE(SUM(b.service_fee_amount), 0) AS totalPlatformRevenue
+            SELECT COALESCE(SUM(
+                CASE
+                    WHEN COALESCE(p.paid_amount, b.total_amount, 0) > 0 THEN ROUND(
+                        LEAST(COALESCE(b.service_fee_amount, 0), COALESCE(p.paid_amount, b.total_amount, 0)) *
+                        (
+                            GREATEST(
+                                COALESCE(p.paid_amount, b.total_amount, 0) - COALESCE(rf.succeeded_refund_amount, 0),
+                                0
+                            ) / COALESCE(p.paid_amount, b.total_amount, 0)
+                        ),
+                        0
+                    )
+                    ELSE 0
+                END
+            ), 0) AS totalPlatformRevenue
             FROM bookings b
+            LEFT JOIN (
+                SELECT booking_id, SUM(ROUND(amount, 0)) AS paid_amount
+                FROM payments
+                WHERE status IN ('paid', 'refunded') AND paid_at IS NOT NULL
+                GROUP BY booking_id
+            ) p ON p.booking_id = b.booking_id
+            LEFT JOIN (
+                SELECT booking_id, SUM(CASE WHEN status = 'succeeded' THEN ROUND(amount, 0) ELSE 0 END) AS succeeded_refund_amount
+                FROM refunds
+                GROUP BY booking_id
+            ) rf ON rf.booking_id = b.booking_id
             WHERE b.status IN ('paid', 'confirmed', 'checked_in', 'checked_out', 'completed')
-              AND NOT EXISTS (
-                  SELECT 1
-                  FROM refunds r
-                  WHERE r.booking_id = b.booking_id
-                    AND r.status IN ('pending', 'processing', 'succeeded')
-              )
             `,
             { type: QueryTypes.SELECT },
         );
@@ -193,40 +219,52 @@ export const schedulePlatformFeeChange = async (params: {
         throw new ApiError(400, "Tỷ lệ phí nền tảng phải là số từ 0% đến 100%");
     }
 
-    // Sync active fee
-    const currentActiveFeePct = await syncEffectivePlatformFee(undefined, true);
+    const { newSetting, currentActiveFeePct, effectiveAt } = await sequelize.transaction(async (transaction) => {
+        // Đồng bộ và khóa kiểm tra lịch chờ hiệu lực bên trong giao dịch để chặn 2 Admin lên lịch trùng đồng thời.
+        const activePct = await syncEffectivePlatformFee(transaction, true);
 
-    if (Math.abs(currentActiveFeePct - feePct) < 0.001) {
-        throw new ApiError(400, `Mức phí nền tảng hiện tại đã là ${feePct}%. Vui lòng chọn mức phí khác.`);
-    }
+        if (Math.abs(activePct - feePct) < 0.001) {
+            throw new ApiError(400, `Mức phí nền tảng hiện tại đã là ${feePct}%. Vui lòng chọn mức phí khác.`);
+        }
 
-    // Check if an upcoming scheduled change already exists
-    const existingScheduled = await PlatformFeeSetting.findOne({
-        where: {
-            status: "scheduled",
-            effectiveAt: { [Op.gt]: new Date() },
-        },
-    });
+        const existingScheduled = await PlatformFeeSetting.findOne({
+            where: {
+                status: "scheduled",
+                effectiveAt: { [Op.gt]: new Date() },
+            },
+            transaction,
+            lock: transaction.LOCK?.UPDATE,
+        });
 
-    if (existingScheduled) {
-        throw new ApiError(
-            409,
-            `Đang có một lịch điều chỉnh phí (${existingScheduled.feePct}%) chờ hiệu lực. Vui lòng hủy lịch cũ trước khi tạo lịch mới.`,
+        if (existingScheduled) {
+            throw new ApiError(
+                409,
+                `Đang có một lịch điều chỉnh phí (${existingScheduled.feePct}%) chờ hiệu lực. Vui lòng hủy lịch cũ trước khi tạo lịch mới.`,
+            );
+        }
+
+        // Grace period: Exactly 7 days from now
+        const now = new Date();
+        const scheduledEffectiveAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+
+        const created = await PlatformFeeSetting.create(
+            {
+                feePct,
+                status: "scheduled",
+                effectiveAt: scheduledEffectiveAt,
+                createdByAdminId: adminUserId,
+                cancelledByAdminId: null,
+                reason: reason?.trim() || null,
+                notificationSentAt: now,
+            },
+            { transaction },
         );
-    }
 
-    // Grace period: Exactly 7 days from now
-    const now = new Date();
-    const effectiveAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
-
-    const newSetting = await PlatformFeeSetting.create({
-        feePct,
-        status: "scheduled",
-        effectiveAt,
-        createdByAdminId: adminUserId,
-        cancelledByAdminId: null,
-        reason: reason?.trim() || null,
-        notificationSentAt: now,
+        return {
+            newSetting: created,
+            currentActiveFeePct: activePct,
+            effectiveAt: scheduledEffectiveAt,
+        };
     });
     invalidatePlatformFeeCache();
 
@@ -260,24 +298,29 @@ export const schedulePlatformFeeChange = async (params: {
  * Chuyển trạng thái sang `cancelled`, lưu định danh Admin thực hiện hủy và xóa bộ nhớ đệm biểu phí.
  */
 export const cancelScheduledPlatformFee = async (adminUserId: number) => {
-    const pendingScheduled = await PlatformFeeSetting.findOne({
-        where: {
-            status: "scheduled",
-            effectiveAt: { [Op.gt]: new Date() },
-        },
+    const cancelledFeePct = await sequelize.transaction(async (transaction) => {
+        const pendingScheduled = await PlatformFeeSetting.findOne({
+            where: {
+                status: "scheduled",
+                effectiveAt: { [Op.gt]: new Date() },
+            },
+            transaction,
+            lock: transaction.LOCK?.UPDATE,
+        });
+
+        if (!pendingScheduled) {
+            throw new ApiError(404, "Không có lịch điều chỉnh phí nào đang chờ kích hoạt để hủy.");
+        }
+
+        pendingScheduled.status = "cancelled";
+        pendingScheduled.cancelledByAdminId = adminUserId;
+        await pendingScheduled.save({ transaction });
+        return pendingScheduled.feePct;
     });
-
-    if (!pendingScheduled) {
-        throw new ApiError(404, "Không có lịch điều chỉnh phí nào đang chờ kích hoạt để hủy.");
-    }
-
-    pendingScheduled.status = "cancelled";
-    pendingScheduled.cancelledByAdminId = adminUserId;
-    await pendingScheduled.save();
     invalidatePlatformFeeCache();
 
     return {
         success: true,
-        message: `Đã hủy lịch điều chỉnh phí ${pendingScheduled.feePct}% thành công.`,
+        message: `Đã hủy lịch điều chỉnh phí ${cancelledFeePct}% thành công.`,
     };
 };

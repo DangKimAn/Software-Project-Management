@@ -195,8 +195,26 @@ const validateCouponAvailability = async (
         return buildInvalidCouponResult("Coupon is expired or not active");
     }
 
-    if (coupon.totalLimit !== null && coupon.totalLimit !== undefined && coupon.usedCount >= coupon.totalLimit) {
-        return buildInvalidCouponResult("Coupon usage limit has been reached");
+    if (coupon.totalLimit !== null && coupon.totalLimit !== undefined) {
+        let globalPendingHoldCount = 0;
+        if (typeof Booking.count === "function") {
+            try {
+                globalPendingHoldCount = await Booking.count({
+                    where: {
+                        couponId: coupon.couponId,
+                        status: "pending_payment",
+                        lockedUntil: {
+                            [Op.gt]: now,
+                        },
+                    },
+                });
+            } catch {
+                globalPendingHoldCount = 0;
+            }
+        }
+        if (coupon.usedCount + globalPendingHoldCount >= coupon.totalLimit) {
+            return buildInvalidCouponResult("Coupon usage limit has been reached");
+        }
     }
 
     const bookingAmountVnd = parseIntegerVndOrThrow(bookingAmount, "bookingAmount");
@@ -220,7 +238,7 @@ const validateCouponAvailability = async (
         });
 
         let pendingHoldCount = 0;
-        if (Object.prototype.hasOwnProperty.call(Booking, "count")) {
+        if (typeof Booking.count === "function") {
             try {
                 pendingHoldCount = await Booking.count({
                     where: {
@@ -520,6 +538,10 @@ export const deleteAdminCoupon = async (
     }
 
     await sequelize.transaction(async (transaction) => {
+        const originalCode = coupon.code;
+        const deletedSuffix = `__DEL_${coupon.couponId}`;
+        const archivedCode = `${originalCode.slice(0, Math.max(1, 64 - deletedSuffix.length))}${deletedSuffix}`;
+        coupon.code = archivedCode;
         coupon.isActive = false;
         coupon.deletedAt = new Date();
         await coupon.save({ transaction });
@@ -530,7 +552,8 @@ export const deleteAdminCoupon = async (
             targetType: "coupon",
             targetId: coupon.couponId,
             metadata: {
-                code: coupon.code,
+                code: originalCode,
+                archivedCode,
             },
             ipAddress: context.ipAddress,
             userAgent: context.userAgent,

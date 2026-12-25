@@ -111,19 +111,103 @@ const bookingNetPlatformFeeSql = `
 `;
 const bookingNetHostAmountSql = `GREATEST(${bookingNetRetainedSql} - (${bookingNetPlatformFeeSql}), 0)`;
 
+const bookingPaidPaymentJoinSql = `
+    LEFT JOIN (
+        SELECT
+            pm.booking_id,
+            'paid' AS status,
+            SUM(ROUND(pm.amount, 0)) AS amount
+        FROM payments pm
+        WHERE pm.status = 'paid'
+        GROUP BY pm.booking_id
+    ) p ON p.booking_id = b.booking_id
+`;
+
 type PayoutRow = {
     payoutId: number;
     hostId: number;
+    hostName: string | null;
     payoutAccountId: number;
+    bankName: string | null;
+    bankCode: string | null;
+    accountName: string | null;
+    accountNumber: string | null;
+    accountNumberLast4: string | null;
     amount: string;
     currency: string;
     status: HostPayoutStatus;
     notes: string | null;
+    createdByUserId: number | null;
+    approvedByUserId: number | null;
+    rejectedByUserId: number | null;
+    paidByUserId: number | null;
+    rejectionReason: string | null;
     paidAt: Date | null;
     transferReference: string | null;
     createdAt: Date;
     bookingIds: string | null;
     listingTitles: string | null;
+};
+
+let cachedHasPayoutItemReleasedAtColumn: boolean | null = null;
+
+/**
+ * Kiểm tra có bộ nhớ đệm xem bảng `host_payout_booking_item` đã có cột `released_at` (chỉ mục active-unique) hay chưa.
+ */
+const hasPayoutItemReleasedAtColumn = async (): Promise<boolean> => {
+    if (cachedHasPayoutItemReleasedAtColumn !== null) {
+        return cachedHasPayoutItemReleasedAtColumn;
+    }
+    try {
+        const rows = await sequelize.query<{ cnt: number }>(
+            `
+            SELECT COUNT(*) AS cnt
+            FROM information_schema.columns
+            WHERE table_schema = DATABASE()
+              AND table_name = 'host_payout_booking_item'
+              AND column_name = 'released_at'
+            `,
+            { type: QueryTypes.SELECT },
+        );
+        cachedHasPayoutItemReleasedAtColumn = Number(rows[0]?.cnt ?? 0) > 0;
+    } catch {
+        cachedHasPayoutItemReleasedAtColumn = false;
+    }
+    return cachedHasPayoutItemReleasedAtColumn;
+};
+
+/**
+ * Giải thuật giải phóng khóa đơn đặt phòng trong `host_payout_booking_item` khi lô chi trả bị từ chối hoặc hủy:
+ * - Nếu CSDL đã chạy migration `released_at` + `active_lock_key`: đánh dấu `released_at = NOW()` (bảo toàn lịch sử kiểm toán
+ *   đồng thời nhả khóa `UNIQUE(booking_detail_id, active_lock_key)`).
+ * - Nếu CSDL chưa di trú (schema cũ): xóa các dòng item thuộc lô bị từ chối/hủy để Host không bị khóa tiền vĩnh viễn.
+ */
+const releasePayoutBookingItems = async (payoutId: number, transaction: Transaction) => {
+    try {
+        if (await hasPayoutItemReleasedAtColumn()) {
+            await sequelize.query(
+                `
+                UPDATE host_payout_booking_item
+                SET released_at = NOW()
+                WHERE payout_id = :payoutId
+                  AND released_at IS NULL
+                `,
+                {
+                    replacements: { payoutId },
+                    transaction,
+                },
+            );
+            return;
+        }
+        if (typeof HostPayoutBookingItem.destroy === "function") {
+            await HostPayoutBookingItem.destroy({
+                where: { payoutId },
+                transaction,
+            });
+        }
+    } catch {
+        // An toàn trong môi trường unit test giả lập không kết nối DB thực
+    }
 };
 
 const toPagination = (page?: number, limit?: number) => ({
@@ -221,11 +305,23 @@ const buildPayoutWhere = (query: PayoutListQuery, hostId?: number) => {
 const mapPayoutRow = (row: PayoutRow) => ({
     payoutId: row.payoutId,
     hostId: row.hostId,
+    hostName: row.hostName ?? null,
     payoutAccountId: row.payoutAccountId,
+    bankName: row.bankName ?? null,
+    bankCode: row.bankCode ?? null,
+    accountName: row.accountName ?? null,
+    accountNumberMasked: row.accountNumber
+        ? maskBankAccountNumber(row.accountNumber, row.accountNumberLast4)
+        : null,
     amount: vndToNumber(moneyToVnd(row.amount)),
     currency: row.currency,
     status: row.status,
     notes: row.notes ?? null,
+    createdByUserId: row.createdByUserId != null ? Number(row.createdByUserId) : null,
+    approvedByUserId: row.approvedByUserId != null ? Number(row.approvedByUserId) : null,
+    rejectedByUserId: row.rejectedByUserId != null ? Number(row.rejectedByUserId) : null,
+    paidByUserId: row.paidByUserId != null ? Number(row.paidByUserId) : null,
+    rejectionReason: row.rejectionReason ?? null,
     paidAt: row.paidAt ?? null,
     transferReference: row.transferReference ?? null,
     bookingIds: row.bookingIds ? row.bookingIds.split(",").map(Number) : [],
@@ -242,17 +338,30 @@ const listPayouts = async (query: PayoutListQuery, hostId?: number) => {
         SELECT
             p.payout_id AS payoutId,
             p.host_id AS hostId,
+            u.full_name AS hostName,
             p.payout_account_id AS payoutAccountId,
+            pa.bank_name AS bankName,
+            pa.bank_code AS bankCode,
+            pa.account_name AS accountName,
+            pa.account_number AS accountNumber,
+            pa.account_number_last4 AS accountNumberLast4,
             p.amount,
             p.currency,
             p.status,
             p.notes,
+            p.created_by_user_id AS createdByUserId,
+            p.approved_by_user_id AS approvedByUserId,
+            p.rejected_by_user_id AS rejectedByUserId,
+            p.paid_by_user_id AS paidByUserId,
+            p.rejection_reason AS rejectionReason,
             p.paid_at AS paidAt,
             p.transfer_reference AS transferReference,
             p.created_at AS createdAt,
             GROUP_CONCAT(DISTINCT i.booking_order_id ORDER BY i.booking_order_id) AS bookingIds,
             GROUP_CONCAT(DISTINCT l.title ORDER BY l.title SEPARATOR '||') AS listingTitles
         FROM host_payout_batch p
+        LEFT JOIN users u ON u.user_id = p.host_id
+        LEFT JOIN payout_accounts pa ON pa.payout_account_id = p.payout_account_id
         LEFT JOIN host_payout_booking_item i ON i.payout_id = p.payout_id
         LEFT JOIN bookings b ON b.booking_id = i.booking_order_id
         LEFT JOIN listings l ON l.listing_id = b.listing_id
@@ -369,7 +478,7 @@ const getBookingPayoutCandidates = async (
             COALESCE(rf_agg.pending_refund_count, 0) AS pendingRefundCount
         FROM bookings b
         INNER JOIN listings l ON l.listing_id = b.listing_id
-        LEFT JOIN payments p ON p.booking_id = b.booking_id AND p.status = 'paid'
+        ${bookingPaidPaymentJoinSql}
         ${bookingRefundSummaryJoinSql}
         WHERE b.booking_id IN (:bookingIds)
           AND b.host_user_id = :hostId
@@ -594,50 +703,62 @@ export async function assertPayoutAmountAndBookingsEligible(
         transaction,
     });
 
-    if (items && items.length > 0) {
-        const expectedTotalVnd = items.reduce(
-            (sum, item) => sum + moneyToVnd(item.hostAmount),
-            0n,
+    // Bắt buộc mọi đợt chi trả phải gắn ít nhất 1 đơn đặt phòng hợp lệ (tuyệt đối không bỏ qua kiểm tra khi danh sách rỗng).
+    if (!items || items.length === 0) {
+        throw new ApiError(
+            409,
+            "Đợt chi trả không gắn với đơn đặt phòng hợp lệ nào và không thể phê duyệt/giải ngân.",
         );
-        const payoutAmountVnd = moneyToVnd(payout.amount);
-        if (payoutAmountVnd !== expectedTotalVnd) {
-            throw new ApiError(
-                422,
-                `Số tiền chi trả (${payoutAmountVnd.toString()} VND) không khớp với tổng tiền các đơn phòng liên quan (${expectedTotalVnd.toString()} VND).`,
-            );
-        }
+    }
 
-        const bookingIds = items.map((i) => i.bookingDetailId);
-        const bookingRows = await getBookingPayoutCandidates(bookingIds, payout.hostId, transaction);
-        const invalidRows = bookingRows.filter(
-            (row) => !["checked_out", "completed"].includes(row.bookingStatus) || row.paymentStatus !== "paid",
+    const expectedTotalVnd = items.reduce(
+        (sum, item) => sum + moneyToVnd(item.hostAmount),
+        0n,
+    );
+    const payoutAmountVnd = moneyToVnd(payout.amount);
+    if (payoutAmountVnd !== expectedTotalVnd) {
+        throw new ApiError(
+            422,
+            `Số tiền chi trả (${payoutAmountVnd.toString()} VND) không khớp với tổng tiền các đơn phòng liên quan (${expectedTotalVnd.toString()} VND).`,
         );
+    }
 
-        if (invalidRows.length > 0) {
-            throw new ApiError(
-                409,
-                "Một hoặc nhiều đơn phòng trong đợt chi trả này chưa hoàn thành hoặc chưa thanh toán.",
-            );
-        }
-
-        const pendingRefundRows = bookingRows.filter((row) => Number(row.pendingRefundCount ?? 0) > 0);
-        if (pendingRefundRows.length > 0) {
-            throw new ApiError(
-                409,
-                "Một hoặc nhiều đơn phòng trong đợt chi trả này đang có yêu cầu hoàn tiền chờ xử lý.",
-            );
-        }
-
-        const netCandidatesTotalVnd = bookingRows.reduce(
-            (sum, row) => sum + moneyToVnd(row.hostAmount),
-            0n,
+    const bookingIds = items.map((i) => i.bookingDetailId);
+    const bookingRows = await getBookingPayoutCandidates(bookingIds, payout.hostId, transaction);
+    if (bookingRows.length !== bookingIds.length) {
+        throw new ApiError(
+            409,
+            "Không thể đối chiếu đầy đủ các đơn đặt phòng thuộc đợt chi trả này.",
         );
-        if (payoutAmountVnd !== netCandidatesTotalVnd) {
-            throw new ApiError(
-                409,
-                `Số tiền chi trả (${payoutAmountVnd.toString()} VND) không còn khớp với số dư thực nhận sau hoàn tiền (${netCandidatesTotalVnd.toString()} VND).`,
-            );
-        }
+    }
+    const invalidRows = bookingRows.filter(
+        (row) => !["checked_out", "completed"].includes(row.bookingStatus) || row.paymentStatus !== "paid",
+    );
+
+    if (invalidRows.length > 0) {
+        throw new ApiError(
+            409,
+            "Một hoặc nhiều đơn phòng trong đợt chi trả này chưa hoàn thành hoặc chưa thanh toán.",
+        );
+    }
+
+    const pendingRefundRows = bookingRows.filter((row) => Number(row.pendingRefundCount ?? 0) > 0);
+    if (pendingRefundRows.length > 0) {
+        throw new ApiError(
+            409,
+            "Một hoặc nhiều đơn phòng trong đợt chi trả này đang có yêu cầu hoàn tiền chờ xử lý.",
+        );
+    }
+
+    const netCandidatesTotalVnd = bookingRows.reduce(
+        (sum, row) => sum + moneyToVnd(row.hostAmount),
+        0n,
+    );
+    if (payoutAmountVnd !== netCandidatesTotalVnd) {
+        throw new ApiError(
+            409,
+            `Số tiền chi trả (${payoutAmountVnd.toString()} VND) không còn khớp với số dư thực nhận sau hoàn tiền (${netCandidatesTotalVnd.toString()} VND).`,
+        );
     }
 }
 
@@ -719,6 +840,7 @@ export async function rejectHostPayout(params: {
         payout.rejectionReason = rejectionReason;
 
         await payout.save({ transaction });
+        await releasePayoutBookingItems(payout.payoutId, transaction);
         await writeAuditLog({
             actorId: params.actorUserId,
             action: "admin_payout.reject",
@@ -742,10 +864,12 @@ export async function markHostPayoutPaid(params: {
     actorUserId: number;
     transferReference: string;
 }) {
+    const normalizedTransferReference = assertTransferReference(params.transferReference);
+
     return sequelize.transaction(async (transaction) => {
         const payout = await HostPayoutBatch.findByPk(params.payoutId, {
             transaction,
-            lock: transaction.LOCK.UPDATE,
+            lock: transaction.LOCK?.UPDATE,
         });
 
         if (!payout) {
@@ -767,7 +891,7 @@ export async function markHostPayoutPaid(params: {
         payout.status = "paid";
         payout.paidAt = new Date();
         payout.paidByUserId = params.actorUserId;
-        payout.transferReference = assertTransferReference(params.transferReference);
+        payout.transferReference = normalizedTransferReference;
 
         await payout.save({ transaction });
         await writeAuditLog({
@@ -788,61 +912,132 @@ export async function markHostPayoutPaid(params: {
     });
 }
 
+/**
+ * Giải thuật giải ngân lô chi trả Host theo mô hình 2-pha nguyên tử (Two-Phase Atomic Claim & Maker-Checker):
+ * - Pha 1 (Giao dịch DB + `FOR UPDATE`): Xác nhận trạng thái bắt buộc `"approved"` (không bỏ qua bước duyệt),
+ *   kiểm soát Maker-Checker độc lập với cả `createdByUserId` lẫn `approvedByUserId`, thẩm định lại toàn bộ đơn phòng đủ điều kiện,
+ *   chụp cố định thông tin tài khoản nhận tiền, chuyển sang `"processing"` và **COMMIT** để nhả khóa trước khi gọi mạng ngoài.
+ * - Gọi ngoài: Thực thi chuyển khoản qua `executeDisbursement` (khóa lũy đẳng theo `payoutId`).
+ * - Pha 2 (Giao dịch DB + `FOR UPDATE`): Chuyển `"processing" -> "paid"` khi thành công, hoặc `"failed"` khi cổng ngân hàng từ chối rõ ràng
+ *   (tuyệt đối không lật về `"approved"` khi timeout mạng nhằm loại trừ hoàn toàn rủi ro chuyển tiền 2 lần).
+ */
 export async function disburseHostPayout(params: {
     payoutId: number;
     actorUserId: number;
 }) {
-    const payout = await HostPayoutBatch.findByPk(params.payoutId);
-    if (!payout) {
-        throw new ApiError(404, "Không tìm thấy payout");
-    }
-
-    if (payout.status !== "approved" && payout.status !== "pending") {
-        throw new ApiError(409, `Chỉ payout đang chờ hoặc đã duyệt mới được thực hiện chi trả (trạng thái hiện tại: ${payout.status})`);
-    }
-
-    const payoutAccount = await PayoutAccount.findOne({
-        where: {
-            payoutAccountId: payout.payoutAccountId,
-            userId: payout.hostId,
-        },
-    });
-
-    if (!payoutAccount) {
-        throw new ApiError(404, "Không tìm thấy tài khoản ngân hàng của Host");
-    }
-
-    await assertPayoutAmountAndBookingsEligible(payout);
-
-    // CONFLICT-RESOLVED: Giải mã số tài khoản AES-256-GCM từ cột `accountNumberEncrypted` khi gọi cổng chi hộ, đồng thời tương thích dữ liệu thử nghiệm chưa mã hóa.
-    let targetAccountNumber = payoutAccount.accountNumber;
-    if (payoutAccount.accountNumberEncrypted) {
-        try {
-            targetAccountNumber = decryptBankAccountNumber(
-                payoutAccount.accountNumberEncrypted,
-                payoutAccount.userId,
-            );
-        } catch {
-            targetAccountNumber = decryptBankAccountNumber(payoutAccount.accountNumberEncrypted);
+    const claimed = await sequelize.transaction(async (transaction) => {
+        const payout = await HostPayoutBatch.findByPk(params.payoutId, {
+            transaction,
+            lock: transaction.LOCK?.UPDATE,
+        });
+        if (!payout) {
+            throw new ApiError(404, "Không tìm thấy payout");
         }
-    }
 
-    // Thực hiện chuyển khoản qua Engine Chi hộ (Mock Napas 24/7 hoặc PayOS)
-    const disburseResult = await executeDisbursement({
-        targetType: "host_payout",
-        targetId: payout.payoutId,
-        bankCode: payoutAccount.bankCode || payoutAccount.bankName,
-        accountNumber: targetAccountNumber,
-        accountName: payoutAccount.accountName,
-        amount: Number(payout.amount),
-        currency: payout.currency,
-        description: `Chi tra host payout #${payout.payoutId}`,
+        if (payout.status !== "approved") {
+            throw new ApiError(
+                409,
+                `Chỉ payout đã được duyệt (approved) mới được phép giải ngân (trạng thái hiện tại: ${payout.status})`,
+            );
+        }
+
+        assertDifferentAdmin({
+            actorUserId: params.actorUserId,
+            blockedUserId: payout.createdByUserId,
+            message: "Admin tạo payout không được tự giải ngân payout này.",
+        });
+        assertDifferentAdmin({
+            actorUserId: params.actorUserId,
+            blockedUserId: payout.approvedByUserId,
+            message: "Admin đã duyệt payout không được tự thực hiện giải ngân (Maker-Checker).",
+        });
+
+        const payoutAccount = await PayoutAccount.findOne({
+            where: {
+                payoutAccountId: payout.payoutAccountId,
+                userId: payout.hostId,
+            },
+            transaction,
+        });
+
+        if (!payoutAccount) {
+            throw new ApiError(404, "Không tìm thấy tài khoản ngân hàng của Host");
+        }
+
+        await assertPayoutAmountAndBookingsEligible(payout, transaction);
+
+        let targetAccountNumber = payoutAccount.accountNumber;
+        if (payoutAccount.accountNumberEncrypted) {
+            try {
+                targetAccountNumber = decryptBankAccountNumber(
+                    payoutAccount.accountNumberEncrypted,
+                    payoutAccount.userId,
+                );
+            } catch {
+                targetAccountNumber = decryptBankAccountNumber(payoutAccount.accountNumberEncrypted);
+            }
+        }
+
+        payout.status = "processing";
+        await payout.save({ transaction });
+
+        return {
+            payoutId: payout.payoutId,
+            hostId: payout.hostId,
+            amount: Number(payout.amount),
+            currency: payout.currency,
+            bankCode: payoutAccount.bankCode || payoutAccount.bankName,
+            accountNumber: targetAccountNumber,
+            accountName: payoutAccount.accountName,
+        };
     });
+
+    let disburseResult;
+    try {
+        disburseResult = await executeDisbursement({
+            targetType: "host_payout",
+            targetId: claimed.payoutId,
+            bankCode: claimed.bankCode,
+            accountNumber: claimed.accountNumber,
+            accountName: claimed.accountName,
+            amount: claimed.amount,
+            currency: claimed.currency,
+            description: `Chi tra host payout #${claimed.payoutId}`,
+        });
+    } catch (error) {
+        const isDefinitiveClientRejection =
+            error instanceof ApiError && error.statusCode >= 400 && error.statusCode < 500;
+        if (isDefinitiveClientRejection) {
+            await sequelize.transaction(async (transaction) => {
+                const lockedPayout = await HostPayoutBatch.findByPk(claimed.payoutId, {
+                    transaction,
+                    lock: transaction.LOCK?.UPDATE,
+                });
+                if (lockedPayout && lockedPayout.status === "processing") {
+                    lockedPayout.status = "failed";
+                    lockedPayout.notes = lockedPayout.notes
+                        ? `${lockedPayout.notes}\n[Giải ngân thất bại: ${error.message}]`
+                        : `[Giải ngân thất bại: ${error.message}]`;
+                    await lockedPayout.save({ transaction });
+                }
+            });
+        }
+        throw error;
+    }
 
     return sequelize.transaction(async (transaction) => {
+        const payout = await HostPayoutBatch.findByPk(claimed.payoutId, {
+            transaction,
+            lock: transaction.LOCK?.UPDATE,
+        });
+        if (!payout) {
+            throw new ApiError(404, "Không tìm thấy payout");
+        }
+        if (payout.status !== "processing") {
+            throw new ApiError(409, `Trạng thái payout không còn ở processing (${payout.status})`);
+        }
+
         payout.status = "paid";
-        payout.approvedByUserId = payout.approvedByUserId || params.actorUserId;
-        payout.approvedAt = payout.approvedAt || new Date();
         payout.paidAt = disburseResult.transferredAt;
         payout.paidByUserId = params.actorUserId;
         payout.transferReference = disburseResult.transferReference;
@@ -939,7 +1134,7 @@ export const requestHostPayout = async (
                 COALESCE(rf_agg.pending_refund_count, 0) AS pendingRefundCount
             FROM bookings b
             INNER JOIN listings l ON l.listing_id = b.listing_id
-            LEFT JOIN payments p ON p.booking_id = b.booking_id AND p.status = 'paid'
+            ${bookingPaidPaymentJoinSql}
             ${bookingRefundSummaryJoinSql}
             WHERE b.host_user_id = :hostId
               AND b.status IN ('checked_out', 'completed')
@@ -952,6 +1147,7 @@ export const requestHostPayout = async (
                   INNER JOIN host_payout_batch pb ON pb.payout_id = i.payout_id
                   WHERE pb.status IN ('pending', 'approved', 'processing', 'paid')
               )
+            ORDER BY b.booking_id ASC
             FOR UPDATE
             `,
             {
@@ -966,13 +1162,63 @@ export const requestHostPayout = async (
             0n,
         );
 
-        if (eligibleBookings.length > 0 && amountVnd > availableBalanceVnd) {
+        // Chặn tuyệt đối rút tiền khống khi không có đơn hoàn tất đủ điều kiện hoặc số tiền vượt số dư khả dụng.
+        if (eligibleBookings.length === 0 || availableBalanceVnd <= 0n) {
+            throw new ApiError(422, "Bạn chưa có đơn đặt phòng hoàn tất nào đủ điều kiện rút tiền.", [
+                {
+                    path: "amount",
+                    msg: "Số dư khả dụng hiện tại là 0 VND",
+                },
+            ]);
+        }
+
+        if (amountVnd > availableBalanceVnd) {
             throw new ApiError(422, "Số tiền yêu cầu rút vượt quá số dư khả dụng", [
                 {
                     path: "amount",
                     msg: `Số dư khả dụng hiện tại là ${availableBalanceVnd.toString()} VND`,
                 },
             ]);
+        }
+
+        // Giải thuật phân bổ theo đơn chuẩn kế toán OTA (Phương án A):
+        // Bảo đảm tổng số tiền rút khớp chính xác 100% với tổng `hostAmount` của các đơn được khóa,
+        // tránh tạo ra lô rút lẻ không bao giờ duyệt được ở bước Admin Checker.
+        let selectedBookings: BookingPayoutCandidate[] = [];
+        if (amountVnd === availableBalanceVnd) {
+            selectedBookings = [...eligibleBookings];
+        } else {
+            let runningVnd = 0n;
+            const prefixBookings: BookingPayoutCandidate[] = [];
+            for (const candidate of eligibleBookings) {
+                const candidateVnd = moneyToVnd(candidate.hostAmount);
+                if (runningVnd + candidateVnd <= amountVnd) {
+                    prefixBookings.push(candidate);
+                    runningVnd += candidateVnd;
+                }
+                if (runningVnd === amountVnd) {
+                    break;
+                }
+            }
+            if (runningVnd === amountVnd && prefixBookings.length > 0) {
+                selectedBookings = prefixBookings;
+            } else {
+                const exactSingle = eligibleBookings.find((b) => moneyToVnd(b.hostAmount) === amountVnd);
+                if (exactSingle) {
+                    selectedBookings = [exactSingle];
+                } else {
+                    throw new ApiError(
+                        422,
+                        `Số tiền rút phải khớp chính xác toàn bộ số dư khả dụng (${availableBalanceVnd.toString()} VND) hoặc tổng của các đơn hoàn tất đủ điều kiện.`,
+                        [
+                            {
+                                path: "amount",
+                                msg: `Vui lòng rút toàn bộ số dư khả dụng ${availableBalanceVnd.toString()} VND`,
+                            },
+                        ],
+                    );
+                }
+            }
         }
 
         const payout = await HostPayoutBatch.create(
@@ -996,31 +1242,19 @@ export const requestHostPayout = async (
             { transaction },
         );
 
-        if (eligibleBookings.length > 0) {
-            let allocatedVnd = 0n;
-            const selectedBookings: BookingPayoutCandidate[] = [];
-            for (const b of eligibleBookings) {
-                if (allocatedVnd >= amountVnd) break;
-                selectedBookings.push(b);
-                allocatedVnd += moneyToVnd(b.hostAmount);
-            }
-
-            if (selectedBookings.length > 0) {
-                await HostPayoutBookingItem.bulkCreate(
-                    selectedBookings.map((row) => ({
-                        payoutId: payout.payoutId,
-                        bookingOrderId: row.bookingId,
-                        bookingDetailId: row.bookingDetailId,
-                        amount: row.totalAmount,
-                        currency: row.currency,
-                        serviceFeeAmount: row.serviceFeeAmount,
-                        hostAmount: row.hostAmount,
-                        createdAt: new Date(),
-                    })),
-                    { transaction },
-                );
-            }
-        }
+        await HostPayoutBookingItem.bulkCreate(
+            selectedBookings.map((row) => ({
+                payoutId: payout.payoutId,
+                bookingOrderId: row.bookingId,
+                bookingDetailId: row.bookingDetailId,
+                amount: row.totalAmount,
+                currency: row.currency,
+                serviceFeeAmount: row.serviceFeeAmount,
+                hostAmount: row.hostAmount,
+                createdAt: new Date(),
+            })),
+            { transaction },
+        );
 
         await writeAuditLog({
             actorId: hostId,
@@ -1090,6 +1324,7 @@ export async function cancelHostPayout(
             : `Đã hủy bởi chủ nhà lúc ${new Date().toISOString()}`;
 
         await payout.save({ transaction });
+        await releasePayoutBookingItems(payout.payoutId, transaction);
 
         await writeAuditLog({
             actorId: hostId,

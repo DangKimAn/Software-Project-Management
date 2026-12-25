@@ -177,10 +177,11 @@ describe("Admin Platform Fee Management (Unit & Integration Tests)", () => {
             return [count];
         });
 
-        // Patch Sequelize query (total revenue and notification queries)
+        // Patch Sequelize query & transaction (total revenue and transactional fee locking)
         patch(sequelize, "query", async () => {
             return [{ totalPlatformRevenue: 15000000 }];
         });
+        patch(sequelize, "transaction", async (cb: any) => cb({ LOCK: { UPDATE: "UPDATE" } }));
 
         // Stub mail & notification sending to keep tests deterministic and network-isolated
         patch(mailService, "sendMail", async () => ({ success: true, messageId: "mock-mail-id" }));
