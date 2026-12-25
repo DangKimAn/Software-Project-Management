@@ -280,27 +280,37 @@ class WishlistRepositoryImpl implements WishlistRepository {
           .whereType<String>()
           .toList();
 
-      // Giải thuật hợp nhất danh sách mã biệt thự đã ẩn/xóa (`invalidIds`) với bộ nhớ đệm cục bộ:
-      // Đảm bảo các căn bị ẩn hoặc ngừng hoạt động đã được tỉa bỏ trước đó không bao giờ xuất hiện lại sau khi tải lại trang.
-      final persistedInvalid =
-          _effectivePrefs?.getInvalidWishlistIds() ?? const <String>[];
-      final invalidSet = PreferencesService.normalizeListingIds([
-        ...invalidIds,
-        ...persistedInvalid,
-      ]).toSet();
+      // Giải thuật đối soát danh sách mã biệt thự hợp lệ với nguồn chân lý từ Backend:
+      // Nếu một căn trước đây từng nằm trong `persistedInvalid` nay đã được mở bán lại và xuất hiện trong
+      // danh sách active của Backend (và không nằm trong `invalidIds` trả về), tự động gỡ khỏi danh sách đen cục bộ.
+      final serverInvalidSet = PreferencesService.normalizeListingIds(
+        invalidIds,
+      ).toSet();
       final combinedIds = PreferencesService.normalizeListingIds([
         ...explicitListingIds,
         ...itemIds,
       ])
           .where((id) =>
               PreferencesService.isValidListingId(id) &&
-              !invalidSet.contains(id))
+              !serverInvalidSet.contains(id))
           .toList();
+      final activeSet = combinedIds.toSet();
+      final persistedInvalid =
+          _effectivePrefs?.getInvalidWishlistIds() ?? const <String>[];
+      for (final restoredId in persistedInvalid) {
+        if (activeSet.contains(restoredId)) {
+          await _effectivePrefs?.clearInvalidWishlistId(restoredId);
+        }
+      }
+      final invalidSet = PreferencesService.normalizeListingIds([
+        ...serverInvalidSet,
+        ...persistedInvalid.where((id) => !activeSet.contains(id)),
+      ]).toSet();
 
       final villas = rawItems
           .whereType<Map<String, dynamic>>()
           .map(_mapWishlistJsonToVilla)
-          .where((v) => v.id.isNotEmpty && !invalidSet.contains(v.id))
+          .where((v) => v.id.isNotEmpty && !serverInvalidSet.contains(v.id))
           .toList();
 
       return WishlistResponse(

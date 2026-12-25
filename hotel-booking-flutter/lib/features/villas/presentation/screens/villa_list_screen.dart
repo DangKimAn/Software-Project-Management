@@ -39,7 +39,8 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
   final ScrollController _scrollController = ScrollController();
   late final ScrollVisibilityTracker _scrollTracker;
   // Giải thuật cô lập ẩn/hiện Header bằng `ValueNotifier` để không rebuild cả trang khi cuộn:
-  final ValueNotifier<bool> _isHeaderVisibleNotifier = ValueNotifier<bool>(true);
+  final ValueNotifier<bool> _isHeaderVisibleNotifier =
+      ValueNotifier<bool>(true);
   bool _showInlineMap = false;
   bool _hydratedFromUrl = false;
 
@@ -54,20 +55,23 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
       },
     );
     _scrollController.addListener(_onScroll);
-    if (widget.initialQueryParameters.isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || _hydratedFromUrl) return;
-        _hydratedFromUrl = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _hydratedFromUrl) return;
+      _hydratedFromUrl = true;
+      if (widget.initialQueryParameters.isNotEmpty) {
+        // Hydrate từ trạng thái bộ lọc sạch `const VillaFilterState()` để deep link không dính bộ lọc cũ của phiên trước.
         final next = VillaFilterState.fromQueryParameters(
           widget.initialQueryParameters,
-          base: ref.read(villaFilterProvider),
+          base: const VillaFilterState(),
         );
         ref.read(villaFilterProvider.notifier).state = next;
         if (next.lat != null && next.lng != null) {
           setState(() => _showInlineMap = true);
         }
-      });
-    }
+      } else {
+        _syncFilterToUrl(ref.read(villaFilterProvider));
+      }
+    });
   }
 
   /// Giải thuật đồng bộ hai chiều trạng thái bộ lọc với thanh địa chỉ trình duyệt (`URL Query Sync`):
@@ -208,7 +212,11 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
                                       filter.locationGroup != null ||
                                       filter.lat != null ||
                                       filter.activeFilterCount > 0 ||
-                                      filter.effectiveGuests > 0)
+                                      filter.effectiveGuests > 0 ||
+                                      filter.checkIn != null ||
+                                      filter.checkOut != null ||
+                                      filter.pets > 0 ||
+                                      filter.infants > 0)
                                     TextButton(
                                       onPressed: () {
                                         ref
@@ -240,6 +248,7 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
                                         .read(villaFilterProvider.notifier)
                                         .update(
                                           (s) => s.copyWith(
+                                            searchQuery: '',
                                             lat: lat,
                                             lng: lng,
                                             radius: s.radius ??
@@ -255,6 +264,7 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
                                         .read(villaFilterProvider.notifier)
                                         .update(
                                           (s) => s.copyWith(
+                                            searchQuery: '',
                                             lat: s.lat ??
                                                 VungTauMapConstants.defaultLat,
                                             lng: s.lng ??

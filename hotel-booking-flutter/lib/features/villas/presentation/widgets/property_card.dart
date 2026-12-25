@@ -94,155 +94,156 @@ class PropertyCard extends StatelessWidget {
               ],
             ),
 
-          // Card Body Details (`StayCard.tsx` - Flat Minimal UI)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (primaryBadge != null) ...[
-                  VillaBadge(badgeType: primaryBadge),
-                  const SizedBox(height: 4),
-                ],
-                // Title + Address on left, Orange Star + Rating on right (no badge/frame)
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            villa.name,
-                            style: AppTypography.cardTitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 4),
-                          Row(
-                            children: [
-                              const Icon(
-                                LucideIcons.mapPin,
-                                size: 14,
-                                color: AppColors.iconMuted,
-                              ),
-                              const SizedBox(width: AppSpacing.s4),
-                              Expanded(
-                                child: Text(
-                                  villa.address.isNotEmpty
-                                      ? villa.address
-                                      : villa.tagline,
-                                  style: AppTypography.caption.copyWith(
-                                    color: const Color(0xFF6B7280),
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          LucideIcons.star,
-                          size: 14,
-                          color: AppColors.iconStrong,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          villa.rating.toStringAsFixed(1),
-                          style: AppTypography.caption.copyWith(
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.textPrimary,
-                          ),
-                        ),
-                      ],
-                    ),
+            // Card Body Details (`StayCard.tsx` - Flat Minimal UI)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (primaryBadge != null) ...[
+                    VillaBadge(badgeType: primaryBadge),
+                    const SizedBox(height: 4),
                   ],
-                ),
-
-                const SizedBox(height: 8),
-
-                // Description / Tagline preview
-                Text(
-                  villa.tagline.isNotEmpty
-                      ? villa.tagline
-                      : villa.descriptionDisplayFor(context.activeLanguageCode),
-                  style: AppTypography.caption.copyWith(
-                    color: const Color(0xFF4B5563),
-                    height: 1.45,
-                  ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-
-                const SizedBox(height: 12),
-
-                // Specifications Row in strict business order
-                PropertySpecsRow(specs: villa.specs),
-
-                const SizedBox(height: 12),
-
-                // Giải thuật phân bố dòng giá và trạng thái thích ứng tỷ lệ phóng chữ (TextScaler):
-                // Khi thẻ hẹp (< 260dp) hoặc phông chữ phóng to (scale >= 1.35), xếp dọc nhãn trạng thái
-                // xuống dưới PriceDisplay để khối giá giữ trọn chiều rộng thẻ, tránh bị ép gãy nhiều dòng.
-                LayoutBuilder(
-                  builder: (context, priceConstraints) {
-                    final scale = MediaQuery.textScalerOf(context).scale(1.0);
-                    final stackVertically =
-                        scale >= 1.35 || priceConstraints.maxWidth < 260;
-                    final statusLabel = Text(
-                      context.l10n.statusAvailable,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTypography.caption.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.primary,
+                  // Title + Address on left, Orange Star + Rating on right (no badge/frame)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              villa.name,
+                              style: AppTypography.cardTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 4),
+                            Row(
+                              children: [
+                                const Icon(
+                                  LucideIcons.mapPin,
+                                  size: 14,
+                                  color: AppColors.iconMuted,
+                                ),
+                                const SizedBox(width: AppSpacing.s4),
+                                Expanded(
+                                  child: Text(
+                                    villa.address.isNotEmpty
+                                        ? villa.address
+                                        : villa.tagline,
+                                    style: AppTypography.caption.copyWith(
+                                      color: const Color(0xFF6B7280),
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
-                    );
-                    if (stackVertically) {
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      const SizedBox(width: 8),
+                      Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          PriceDisplay(
-                            basePriceVnd: villa.basePriceVnd,
-                            saturdayPriceVnd: villa.saturdayPriceVnd,
+                          const Icon(
+                            LucideIcons.star,
+                            size: 14,
+                            color: AppColors.iconStrong,
                           ),
-                          const SizedBox(height: 4),
-                          statusLabel,
+                          const SizedBox(width: 4),
+                          Text(
+                            villa.rating.toStringAsFixed(1),
+                            style: AppTypography.caption.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+
+                  const SizedBox(height: 8),
+
+                  // Description / Tagline preview
+                  Text(
+                    villa.tagline.isNotEmpty
+                        ? villa.tagline
+                        : villa
+                            .descriptionDisplayFor(context.activeLanguageCode),
+                    style: AppTypography.caption.copyWith(
+                      color: const Color(0xFF4B5563),
+                      height: 1.45,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+
+                  const SizedBox(height: 12),
+
+                  // Specifications Row in strict business order
+                  PropertySpecsRow(specs: villa.specs),
+
+                  const SizedBox(height: 12),
+
+                  // Giải thuật phân bố dòng giá và trạng thái thích ứng tỷ lệ phóng chữ (TextScaler):
+                  // Khi thẻ hẹp (< 260dp) hoặc phông chữ phóng to (scale >= 1.35), xếp dọc nhãn trạng thái
+                  // xuống dưới PriceDisplay để khối giá giữ trọn chiều rộng thẻ, tránh bị ép gãy nhiều dòng.
+                  LayoutBuilder(
+                    builder: (context, priceConstraints) {
+                      final scale = MediaQuery.textScalerOf(context).scale(1.0);
+                      final stackVertically =
+                          scale >= 1.35 || priceConstraints.maxWidth < 260;
+                      final statusLabel = Text(
+                        context.l10n.statusAvailable,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.caption.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.primary,
+                        ),
+                      );
+                      if (stackVertically) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            PriceDisplay(
+                              basePriceVnd: villa.basePriceVnd,
+                              saturdayPriceVnd: villa.saturdayPriceVnd,
+                            ),
+                            const SizedBox(height: 4),
+                            statusLabel,
+                          ],
+                        );
+                      }
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: PriceDisplay(
+                              basePriceVnd: villa.basePriceVnd,
+                              saturdayPriceVnd: villa.saturdayPriceVnd,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            flex: 0,
+                            child: statusLabel,
+                          ),
                         ],
                       );
-                    }
-                    return Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: PriceDisplay(
-                            basePriceVnd: villa.basePriceVnd,
-                            saturdayPriceVnd: villa.saturdayPriceVnd,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          flex: 0,
-                          child: statusLabel,
-                        ),
-                      ],
-                    );
-                  },
-                ),
-              ],
+                    },
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
-      ),
+          ],
+        ),
       ),
     );
   }

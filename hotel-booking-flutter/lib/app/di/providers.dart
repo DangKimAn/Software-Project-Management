@@ -177,13 +177,12 @@ class FavoritesNotifier extends StateNotifier<Set<String>> {
     }
   }
 
-  // Giải thuật đồng bộ tức thời thao tác thả tim / bỏ tim (Optimistic Wishlist Sync & Rollback):
-  // Cập nhật ngay lập tức trạng thái cục bộ để phản hồi tức thì, đồng thời lưu ảnh chụp trạng thái trước đó (`previousState`).
-  // Nếu phiên đã đăng nhập gọi API máy chủ thất bại (lỗi 4xx/5xx/mạng), hoàn tác về `previousState` và trả về chuỗi thông báo lỗi.
-  // CONFLICT-RESOLVED: Khắc phục lỗi thẻ biệt thự đã bỏ tim vẫn hiển thị trên `FavoritesScreen` và bổ sung hoàn tác khi lỗi API.
-  /// Đảo trạng thái yêu thích của `villaId` theo cơ chế cập nhật lạc quan và hoàn tác nếu đồng bộ máy chủ thất bại.
+  // Giải thuật đồng bộ tức thời thao tác thả tim / bỏ tim (Optimistic Wishlist Sync & Per-ID Rollback):
+  // Cập nhật ngay trạng thái cục bộ để phản hồi tức thì; chỉ vô hiệu hóa `wishlistDetailProvider` SAU KHI
+  // yêu cầu máy chủ hoàn tất (tránh tải đè dữ liệu cũ khi API đang bay). Nếu gọi API thất bại, chỉ hoàn tác đúng
+  // `villaId` gặp lỗi (không ghi đè trạng thái của các căn khác người dùng thao tác song song).
+  /// Đảo trạng thái yêu thích của `villaId` theo cơ chế cập nhật lạc quan và hoàn tác theo từng mã căn nếu lỗi API.
   Future<String?> toggleFavorite(String villaId) async {
-    final previousState = Set<String>.from(state);
     final wasRemovedInSession = _sessionRemovedIds.contains(villaId);
     final updated = Set<String>.from(state);
     final isAdding = !updated.contains(villaId);
@@ -198,10 +197,10 @@ class FavoritesNotifier extends StateNotifier<Set<String>> {
     await _prefs.setFavorites(updated.toList());
 
     if (_isAuthenticated && _wishlistRepo != null) {
-      _onWishlistMutated?.call();
       try {
         if (isAdding) {
           await _wishlistRepo.addWishlistListing(villaId);
+          await _prefs.clearInvalidWishlistId(villaId);
         } else {
           await _wishlistRepo.removeWishlistListing(villaId);
         }
@@ -215,11 +214,23 @@ class FavoritesNotifier extends StateNotifier<Set<String>> {
           _sessionRemovedIds.remove(villaId);
         }
         if (mounted) {
-          state = previousState;
-        }
-        await _prefs.setFavorites(previousState.toList());
-        if (mounted) {
+          final rolledBack = Set<String>.from(state);
+          if (isAdding) {
+            rolledBack.remove(villaId);
+          } else {
+            rolledBack.add(villaId);
+          }
+          state = rolledBack;
+          await _prefs.setFavorites(rolledBack.toList());
           _onWishlistMutated?.call();
+        } else {
+          final fallback = _prefs.getFavorites().toSet();
+          if (isAdding) {
+            fallback.remove(villaId);
+          } else {
+            fallback.add(villaId);
+          }
+          await _prefs.setFavorites(fallback.toList());
         }
         return DioClient.handleError(e).message;
       }
@@ -285,7 +296,7 @@ final resolvedFavoriteVillasProvider =
   var missingIds = validIds.where((id) => !byId.containsKey(id)).toList();
   if (missingIds.isNotEmpty) {
     try {
-      final catalog = await repo.getVillas(page: 1, limit: 100);
+      final catalog = await repo.getVillas(page: 1, limit: 50);
       for (final v in catalog) {
         if (favorites.contains(v.id)) {
           byId[v.id] = v;
@@ -315,11 +326,20 @@ final resolvedFavoriteVillasProvider =
 });
 
 /// Recently Viewed Notifier (max 8 items, synced to PreferencesService)
-/// Bộ quản lý danh sách biệt thự vừa xem gần đây (tối đa 8 mục theo thứ tự mới nhất lên đầu).
+/// Bộ quản lý danh sách biệt thự vừa xem gần đây (tối đa 8 mục theo thứ tự mới nhất lên đầu),
+/// tự động đồng bộ lại trạng thái khi đăng xuất/đổi phiên qua `PreferencesService`.
 class RecentlyViewedNotifier extends StateNotifier<List<RecentlyViewedItem>> {
   final PreferencesService _prefs;
+  late final void Function() _sessionListener;
 
-  RecentlyViewedNotifier(this._prefs) : super(_prefs.getRecentlyViewed());
+  RecentlyViewedNotifier(this._prefs) : super(_prefs.getRecentlyViewed()) {
+    _sessionListener = () {
+      if (mounted) {
+        state = _prefs.getRecentlyViewed();
+      }
+    };
+    _prefs.addSessionStateListener(_sessionListener);
+  }
 
   /// Ghi nhận biệt thự `villa` vào đầu danh sách vừa xem gần đây và đồng bộ lưu trữ cục bộ.
   Future<void> recordVilla(Villa villa) async {
@@ -343,13 +363,20 @@ class RecentlyViewedNotifier extends StateNotifier<List<RecentlyViewedItem>> {
     await _prefs.clearRecentlyViewed();
     state = const [];
   }
+
+  @override
+  void dispose() {
+    _prefs.removeSessionStateListener(_sessionListener);
+    super.dispose();
+  }
 }
 
-/// Provider quản lý danh sách các biệt thự vừa xem gần đây của người dùng.
+/// Provider quản lý danh sách các biệt thự vừa xem gần đây theo phiên người dùng hiện hành.
 final recentlyViewedProvider =
     StateNotifierProvider<RecentlyViewedNotifier, List<RecentlyViewedItem>>(
         (ref) {
   final prefs = ref.watch(preferencesServiceProvider);
+  ref.watch(authNotifierProvider.select((state) => state.valueOrNull?.id));
   return RecentlyViewedNotifier(prefs);
 });
 
@@ -549,6 +576,8 @@ class VillaFilterState {
     int? priceMin,
     int? priceMax,
     bool clearPrice = false,
+    bool clearPriceMin = false,
+    bool clearPriceMax = false,
     int? minGuests,
     int? adults,
     int? children,
@@ -584,8 +613,10 @@ class VillaFilterState {
       lng: clearGeo ? null : (lng ?? this.lng),
       radius: clearGeo ? null : (radius ?? this.radius),
       propertyType: propertyType ?? this.propertyType,
-      priceMin: clearPrice ? null : (priceMin ?? this.priceMin),
-      priceMax: clearPrice ? null : (priceMax ?? this.priceMax),
+      priceMin:
+          (clearPrice || clearPriceMin) ? null : (priceMin ?? this.priceMin),
+      priceMax:
+          (clearPrice || clearPriceMax) ? null : (priceMax ?? this.priceMax),
       minGuests: nextMinGuests,
       adults: nextAdults,
       children: nextChildren,

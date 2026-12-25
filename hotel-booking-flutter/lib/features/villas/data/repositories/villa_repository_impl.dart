@@ -415,32 +415,48 @@ class VillaRepositoryImpl implements VillaRepository {
     }
   }
 
-  /// Truy vấn danh sách biệt thự gợi ý tương đồng từ `/api/listings/:id/recommendations` có bộ nhớ đệm RAM 60 giây.
+  /// Truy vấn danh sách biệt thự gợi ý tương đồng từ điểm cuối hợp lệ `GET /api/listings` (lọc cùng loại hình/khu vực, loại trừ chính `villaId`).
+  ///
+  /// Giải thuật thay thế điểm cuối 404 `/recommendations`:
+  /// Tận dụng chi tiết `villa:$villaId` đang có trong `_cache` để ưu tiên truy vấn cùng `propertyType`,
+  /// loại trừ chính `villaId` và cắt đúng `limit` căn gợi ý khả dụng.
   @override
   Future<List<Villa>> getRecommendations(
     String villaId, {
     int limit = 4,
   }) async {
+    final safeLimit = limit.clamp(1, 20);
     try {
       return await _cache.getOrFetch<List<Villa>>(
-        'recs:$villaId:$limit',
+        'recs:$villaId:$safeLimit',
         ttl: _recommendationsCacheTtl,
         fetcher: () async {
-          final response = await _client.dio.get<Map<String, dynamic>>(
-            '/api/listings/$villaId/recommendations',
-            queryParameters: {'limit': limit},
+          final current = _cache.get<Villa?>('villa:$villaId');
+          final fetchLimit = (safeLimit + 2).clamp(1, 50);
+          final candidates = await getVillas(
+            propertyType: current?.propertyType,
+            page: 1,
+            limit: fetchLimit,
           );
-          final data = DioClient.unwrapEnvelope(response.data);
-          List<dynamic> list = [];
-          if (data is List) {
-            list = data;
-          } else if (data is Map<String, dynamic> && data['items'] is List) {
-            list = data['items'] as List<dynamic>;
-          }
-          return list
-              .whereType<Map<String, dynamic>>()
-              .map(_mapJsonToVilla)
+          final filtered = candidates
+              .where((item) => item.id.trim() != villaId.trim())
+              .take(safeLimit)
               .toList();
+          if (filtered.length >= safeLimit || current?.propertyType == null) {
+            return filtered;
+          }
+          final fallback = await getVillas(
+            page: 1,
+            limit: fetchLimit,
+          );
+          final seen = <String>{villaId.trim(), ...filtered.map((e) => e.id)};
+          for (final item in fallback) {
+            if (seen.add(item.id)) {
+              filtered.add(item);
+              if (filtered.length >= safeLimit) break;
+            }
+          }
+          return filtered;
         },
       );
     } catch (_) {

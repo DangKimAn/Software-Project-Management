@@ -66,7 +66,14 @@ class ReviewRepositoryImpl implements ReviewRepository {
       );
       final data = DioClient.unwrapEnvelope(response.data);
       if (data is Map<String, dynamic>) {
-        return ReviewItem.fromJson(data);
+        // Nếu Backend chỉ trả `{ reviewId }` sau khi tạo mới, bảo toàn đúng `rating` và `comment` người dùng gửi thay vì mặc định 5.0.
+        final hydrated = <String, dynamic>{
+          'rating': rating,
+          'comment': comment.trim(),
+          'reviewerName': 'Khách hàng',
+          ...data,
+        };
+        return ReviewItem.fromJson(hydrated);
       }
       return ReviewItem(
         id: DateTime.now().millisecondsSinceEpoch.toString(),

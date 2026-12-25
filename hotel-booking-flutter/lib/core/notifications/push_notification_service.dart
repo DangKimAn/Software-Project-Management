@@ -199,8 +199,15 @@ class PushNotificationService {
       if (_markIfDuplicate(dedupeKey)) return;
 
       final content = (msgMap['content'] ?? msgMap['body'] ?? '').toString();
+      final convMap = payload['conversation'] is Map
+          ? Map<String, dynamic>.from(payload['conversation'] as Map)
+          : const <String, dynamic>{};
+      final hostUserId = (convMap['hostUserId'] ?? '').toString().trim();
+      final isRecipientHost =
+          hostUserId.isNotEmpty && hostUserId == _activeUserId;
+      final baseRoute = isRecipientHost ? '/chu-nha/tin-nhan' : '/tin-nhan';
       final route =
-          convId.isNotEmpty ? '/tin-nhan?conversationId=$convId' : '/tin-nhan';
+          convId.isNotEmpty ? '$baseRoute?conversationId=$convId' : baseRoute;
       final encodedPayload = jsonEncode(<String, dynamic>{
         'route': route,
       });
@@ -307,7 +314,9 @@ class PushNotificationService {
   }
 
   void _handleForegroundFcmMessage(RemoteMessage message) {
-    if (_isDisposed) return;
+    if (_isDisposed || _activeUserId == null || _activeUserId!.isEmpty) {
+      return;
+    }
 
     if (!_foregroundPushController.isClosed) {
       _foregroundPushController.add(null);

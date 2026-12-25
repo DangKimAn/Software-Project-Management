@@ -1423,96 +1423,96 @@ class _PopularDestinationCard extends ConsumerWidget {
                   ],
                 ),
               ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 10, 10, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF0F172A),
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.s4),
-                  Row(
-                    children: [
-                      const Icon(
-                        LucideIcons.mapPin,
-                        size: 14,
-                        color: AppColors.iconMuted,
-                      ),
-                      const SizedBox(width: AppSpacing.s4),
-                      Expanded(
-                        child: Text(
-                          location,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppTypography.caption.copyWith(
-                            color: const Color(0xFF64748B),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (bedrooms != null && maxGuests != null) ...[
-                    const SizedBox(height: AppSpacing.s4),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 10, 10, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Text(
-                      activeL10n.homeCardSpecsSummary(bedrooms!, maxGuests!),
+                      title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: AppTypography.caption.copyWith(
-                        fontWeight: FontWeight.w500,
-                        color: const Color(0xFF475569),
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF0F172A),
                       ),
                     ),
-                  ],
-                  const SizedBox(height: AppSpacing.s8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          formatter.formatPriceOrContact(
-                            basePriceVnd,
-                            context: MoneyDisplayContext.villaCard,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppTypography.caption.copyWith(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.primary,
+                    const SizedBox(height: AppSpacing.s4),
+                    Row(
+                      children: [
+                        const Icon(
+                          LucideIcons.mapPin,
+                          size: 14,
+                          color: AppColors.iconMuted,
+                        ),
+                        const SizedBox(width: AppSpacing.s4),
+                        Expanded(
+                          child: Text(
+                            location,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.caption.copyWith(
+                              color: const Color(0xFF64748B),
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: AppSpacing.s4),
-                      const Icon(
-                        LucideIcons.star,
-                        size: 12,
-                        color: AppColors.iconStrong,
-                      ),
-                      const SizedBox(width: AppSpacing.s4),
+                      ],
+                    ),
+                    if (bedrooms != null && maxGuests != null) ...[
+                      const SizedBox(height: AppSpacing.s4),
                       Text(
-                        reviewCount > 0
-                            ? '${rating.toStringAsFixed(1)} ($reviewCount)'
-                            : rating.toStringAsFixed(1),
+                        activeL10n.homeCardSpecsSummary(bedrooms!, maxGuests!),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: AppTypography.caption.copyWith(
-                          color: AppColors.textPrimary,
-                          fontWeight: FontWeight.w600,
+                          fontWeight: FontWeight.w500,
+                          color: const Color(0xFF475569),
                         ),
                       ),
                     ],
-                  ),
-                ],
+                    const SizedBox(height: AppSpacing.s8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            formatter.formatPriceOrContact(
+                              basePriceVnd,
+                              context: MoneyDisplayContext.villaCard,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.caption.copyWith(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.s4),
+                        const Icon(
+                          LucideIcons.star,
+                          size: 12,
+                          color: AppColors.iconStrong,
+                        ),
+                        const SizedBox(width: AppSpacing.s4),
+                        Text(
+                          reviewCount > 0
+                              ? '${rating.toStringAsFixed(1)} ($reviewCount)'
+                              : rating.toStringAsFixed(1),
+                          style: AppTypography.caption.copyWith(
+                            color: AppColors.textPrimary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
       ),
     );
   }
@@ -1540,9 +1540,16 @@ class _IsolatedCardFavoriteHeart extends ConsumerWidget {
       button: true,
       label: isFavorite ? removeLabel : addLabel,
       child: GestureDetector(
-        onTap: () {
+        onTap: () async {
           AppHaptics.light();
-          ref.read(favoritesProvider.notifier).toggleFavorite(villaId);
+          final errMsg = await ref
+              .read(favoritesProvider.notifier)
+              .toggleFavorite(villaId);
+          if (errMsg != null && context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(errMsg)),
+            );
+          }
         },
         child: AnimatedContainer(
           duration: AppMotion.resolveDuration(context, AppMotion.fast),
@@ -1611,116 +1618,116 @@ class _BlogPostCardWidget extends ConsumerWidget {
           child: KeyedSubtree(
             key: ValueKey<String>('home-blog-card-${post.slug}'),
             child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(24),
-              child: SizedBox(
-                height: 192,
-                width: double.infinity,
-                child: AppImage(
-                  url: post.coverImage,
-                  fit: BoxFit.cover,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(24),
+                  child: SizedBox(
+                    height: 192,
+                    width: double.infinity,
+                    child: AppImage(
+                      url: post.coverImage,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
                 ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Flexible(
-                        child: Text(
-                          displayCategory,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.primary,
-                          ),
-                        ),
-                      ),
-                      if (displayReadTime.isNotEmpty) ...[
-                        const SizedBox(width: 8),
-                        const Text(
-                          '•',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Color(0xFF94A3B8),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 132),
-                          child: Text(
-                            displayReadTime,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: Color(0xFF64748B),
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              displayCategory,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.primary,
+                              ),
                             ),
                           ),
+                          if (displayReadTime.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            const Text(
+                              '•',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Color(0xFF94A3B8),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 132),
+                              child: Text(
+                                displayReadTime,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Color(0xFF64748B),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        displayTitle,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          height: 1.4,
+                          color: Color(0xFF020617),
                         ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    displayTitle,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      height: 1.4,
-                      color: Color(0xFF020617),
-                    ),
-                  ),
-                  if (displayExcerpt.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      displayExcerpt,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        height: 1.55,
-                        color: Color(0xFF475569),
                       ),
-                    ),
-                  ],
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      const Icon(
-                        LucideIcons.mapPin,
-                        size: 14,
-                        color: AppColors.iconStrong,
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          displayLocation,
-                          maxLines: 1,
+                      if (displayExcerpt.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          displayExcerpt,
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.primary,
+                            height: 1.55,
+                            color: Color(0xFF475569),
                           ),
                         ),
+                      ],
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          const Icon(
+                            LucideIcons.mapPin,
+                            size: 14,
+                            color: AppColors.iconStrong,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              displayLocation,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.primary,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
-        ),
           ),
         ),
       ),

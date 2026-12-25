@@ -155,11 +155,23 @@ class AppNotificationItem {
     if (lower == 'yêu cầu hoàn tiền đã được tạo' || eType == 'REFUND_CREATED') {
       return isEn ? 'Refund request created' : '환불 요청 생성';
     }
-    if (lower == 'hoàn tiền thành công' || eType == 'REFUND_SUCCESS') {
+    if (lower == 'hoàn tiền thành công' ||
+        eType == 'REFUND_SUCCESS' ||
+        eType == 'REFUND_SUCCEEDED') {
       return isEn ? 'Refund successful' : '환불 완료';
+    }
+    if (lower.contains('hoàn tiền bị từ chối') || eType == 'REFUND_REJECTED') {
+      return isEn ? 'Refund request rejected' : '환불 요청 거절';
     }
     if (lower == 'payout đã được tạo' || eType == 'PAYOUT_CREATED') {
       return isEn ? 'Payout created' : '정산 내역 생성';
+    }
+    if (lower.contains('chi trả doanh thu thành công') ||
+        eType == 'PAYOUT_PAID') {
+      return isEn ? 'Payout disbursed successfully' : '정산 지급 완료';
+    }
+    if (lower.contains('payout bị từ chối') || eType == 'PAYOUT_REJECTED') {
+      return isEn ? 'Payout request rejected' : '정산 요청 거절';
     }
     if (lower == 'có đánh giá mới' || eType == 'REVIEW_CREATED') {
       return isEn ? 'New review received' : '새 후기 등록';
@@ -477,6 +489,7 @@ class AppNotificationItem {
     if (tType == 'refund' ||
         eType == 'refund_created' ||
         eType == 'refund_success' ||
+        eType == 'refund_succeeded' ||
         eType == 'refund_rejected' ||
         eType.contains('refund') ||
         title.toLowerCase().contains('refund') ||
@@ -512,14 +525,18 @@ class AppNotificationItem {
       return _normalizeInternalRoute(candidate);
     }
 
-    if (tType == 'booking' || eType.startsWith('booking.')) {
-      if (eType == 'booking.created') {
+    if (tType == 'booking' ||
+        eType.startsWith('booking.') ||
+        eType.startsWith('booking_')) {
+      if (eType == 'booking.created' || eType == 'booking_created') {
         return '/chu-nha/dat-phong';
       }
       return '/account/trips';
     }
 
-    if (tType == 'payment' || eType.startsWith('payment.')) {
+    if (tType == 'payment' ||
+        eType.startsWith('payment.') ||
+        eType.startsWith('payment_')) {
       final bookingId = payload?['bookingId']?.toString() ?? '';
       if (bookingId.isNotEmpty) {
         return '/thanh-toan/$bookingId';
@@ -567,9 +584,8 @@ class AppNotificationItem {
 
     if (tType.contains('platform_fee') ||
         eType.contains('platform_fee') ||
-        tType == 'payout' ||
         eType.startsWith('payout.')) {
-      return forAdmin ? '/admin/tai-chinh' : '/chu-nha/bao-cao';
+      return forAdmin ? '/admin/phi-nen-tang' : '/chu-nha/bao-cao';
     }
 
     return null;
@@ -631,6 +647,8 @@ class AppNotificationItem {
       mappedPath = '/admin/ho-so-host';
     } else if (pathPart == '/admin/messages') {
       mappedPath = '/admin/tin-nhan';
+    } else if (pathPart == '/admin/tai-chinh') {
+      mappedPath = '/admin/phi-nen-tang';
     }
 
     return '$mappedPath$querySuffix';
