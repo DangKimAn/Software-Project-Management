@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../app/di/providers.dart';
+import '../../../../app/router/app_router.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_radii.dart';
 import '../../../../app/theme/app_spacing.dart';
@@ -314,7 +315,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _activeUserId = null;
     });
     ref.read(accountSyncNotifierProvider.notifier).clearForUserSwitch();
+    final router = ref.read(appRouterProvider);
+    router.go('/');
     await ref.read(authNotifierProvider.notifier).logout();
+    router.go('/');
   }
 
   Future<void> _openAvatarUpdateModal(User user) async {
@@ -585,6 +589,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     bool isSubmitting = false;
     bool isUploadingAvatar = false;
     bool didSave = false;
+    User baselineUser = user;
     AvatarPickedFile? selectedLocalAvatar;
     String? uploadedAvatarKey;
     String? errorMessage;
@@ -592,7 +597,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
     ProfileDraftData buildCurrentDraft() {
       return ProfileDraftData(
-        userId: user.id,
+        userId: baselineUser.id,
         fullName: fullNameCtrl.text,
         phone: phoneCtrl.text,
         bio: bioCtrl.text,
@@ -608,15 +613,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     // Giải thuật chụp và lưu bản nháp hồ sơ chưa lưu xuống bộ nhớ cục bộ mỗi khi hộp thoại đóng trước khi lưu thành công.
     void snapshotDraft() {
       final candidate = buildCurrentDraft();
-      if (candidate.hasChangesComparedTo(user)) {
+      if (candidate.hasChangesComparedTo(baselineUser)) {
         _unsavedDraft = candidate;
         unawaited(
           ref.read(profileSettingsActionsProvider).saveProfileDraft(candidate),
         );
-      } else if (_unsavedDraft?.userId == user.id) {
+      } else if (_unsavedDraft?.userId == baselineUser.id) {
         _unsavedDraft = null;
         unawaited(
-          ref.read(profileSettingsActionsProvider).clearProfileDraft(user.id),
+          ref
+              .read(profileSettingsActionsProvider)
+              .clearProfileDraft(baselineUser.id),
         );
       }
     }
@@ -674,10 +681,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     .uploadAvatarToR2(picked);
                 avatarUrlCtrl.text = presigned.publicUrl;
                 uploadedAvatarKey = presigned.key;
-                await ref.read(authNotifierProvider.notifier).updateAvatar(
-                      url: presigned.publicUrl,
-                      key: presigned.key,
-                    );
+                final updatedAvatarUser =
+                    await ref.read(authNotifierProvider.notifier).updateAvatar(
+                          url: presigned.publicUrl,
+                          key: presigned.key,
+                        );
+                baselineUser = updatedAvatarUser;
                 snapshotDraft();
                 if (!ctx.mounted) return;
                 setModalState(() {
@@ -711,10 +720,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 return;
               }
 
-              if (candidateDraft.hasSensitiveChangeComparedTo(user)) {
+              if (candidateDraft.hasSensitiveChangeComparedTo(baselineUser)) {
                 final confirmedPhone = await _confirmSensitivePhoneChange(
                   ctx,
-                  oldPhone: (user.phoneNumber ?? '').trim(),
+                  oldPhone: (baselineUser.phoneNumber ?? '').trim(),
                   newPhone: candidateDraft.phone.trim(),
                 );
                 if (!confirmedPhone || !ctx.mounted) {
@@ -731,7 +740,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
               try {
                 final newAvatarUrl = avatarUrlCtrl.text.trim();
-                final oldAvatarUrl = (user.avatarUrl ?? '').trim();
+                final oldAvatarUrl = (baselineUser.avatarUrl ?? '').trim();
                 final parsedLanguages = candidateDraft.parsedLanguages;
 
                 if (newAvatarUrl.isNotEmpty &&
@@ -1183,11 +1192,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final syncState = ref.watch(accountSyncNotifierProvider);
 
     final authUser = authState.valueOrNull;
-    final User? effectiveUser = (authUser != null &&
-            syncState.syncedUser != null &&
-            syncState.syncedUser!.id == authUser.id)
-        ? syncState.syncedUser
-        : authUser;
+    // Dùng `authNotifierProvider` làm nguồn chân lý duy nhất để thay đổi hồ sơ/avatar/vai trò phản ánh tức thì.
+    final User? effectiveUser = authUser ??
+        (syncState.syncedUser != null && authState.hasError
+            ? syncState.syncedUser
+            : null);
 
     _enforceUserIsolation(effectiveUser);
 
@@ -1246,32 +1255,40 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
                       _buildGroupDivider(),
 
-                      // Group 2: Trips, Favorites & Messages
-                      _buildSettingsMenuTile(
-                        tileKey: const Key('menu_trips_history'),
-                        icon: LucideIcons.calendarCheck,
-                        title: l10n.settingsMyTrips,
-                        onTap: () => _navigateProtectedRoute(
-                          context,
-                          '/account/trips',
-                          effectiveUser,
+                      // Group 2: Trips, Favorites & Messages (ẩn Chuyến đi/Yêu thích cho Admin; định tuyến Tin nhắn Admin đúng cổng)
+                      if (effectiveUser == null || !effectiveUser.isAdmin) ...[
+                        _buildSettingsMenuTile(
+                          tileKey: const Key('menu_trips_history'),
+                          icon: LucideIcons.calendarCheck,
+                          title: l10n.settingsMyTrips,
+                          onTap: () => _navigateProtectedRoute(
+                            context,
+                            '/account/trips',
+                            effectiveUser,
+                          ),
                         ),
-                      ),
-                      _buildSettingsMenuTile(
-                        tileKey: const Key('menu_favorites'),
-                        icon: LucideIcons.heart,
-                        title: l10n.settingsMyFavorites,
-                        onTap: () => context.push('/yeu-thich'),
-                      ),
+                        _buildSettingsMenuTile(
+                          tileKey: const Key('menu_favorites'),
+                          icon: LucideIcons.heart,
+                          title: l10n.settingsMyFavorites,
+                          onTap: () => context.push('/yeu-thich'),
+                        ),
+                      ],
                       _buildSettingsMenuTile(
                         tileKey: const Key('menu_messages'),
                         icon: AppSemanticIcons.messageHost,
                         title: l10n.settingsMessagesWithHost,
-                        onTap: () => _navigateProtectedRoute(
-                          context,
-                          '/messages',
-                          effectiveUser,
-                        ),
+                        onTap: () {
+                          if (effectiveUser != null && effectiveUser.isAdmin) {
+                            context.go('/admin/tin-nhan');
+                            return;
+                          }
+                          _navigateProtectedRoute(
+                            context,
+                            '/messages',
+                            effectiveUser,
+                          );
+                        },
                       ),
 
                       _buildGroupDivider(),
@@ -1282,14 +1299,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           tileKey: const Key('menu_admin_portal'),
                           icon: AppSemanticIcons.adminPortal,
                           title: l10n.navAdminPortal,
-                          onTap: () => context.push('/admin'),
+                          onTap: () => context.go('/admin'),
                         )
                       else if (effectiveUser != null && effectiveUser.isHost)
                         _buildSettingsMenuTile(
                           tileKey: const Key('menu_host_portal'),
                           icon: AppSemanticIcons.home,
                           title: l10n.settingsManageProperties,
-                          onTap: () => context.push('/chu-nha'),
+                          onTap: () => context.go('/chu-nha'),
                         )
                       else if (effectiveUser != null && effectiveUser.isNewHost)
                         _buildSettingsMenuTile(

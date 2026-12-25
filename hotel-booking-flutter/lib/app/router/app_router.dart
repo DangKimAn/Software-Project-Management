@@ -38,71 +38,16 @@ import '../theme/app_colors.dart';
 import '../theme/app_typography.dart';
 import '../../shared/widgets/app_semantic_icons.dart';
 import 'not_found_screen.dart';
+import 'route_access_policy.dart';
 
 export 'not_found_screen.dart';
-
-/// Cấp độ phân quyền truy cập của từng tuyến đường trong ứng dụng.
-///
-/// Phân tách rõ bốn miền quyền hạn: công khai (`public`), đã đăng nhập (`authenticated`),
-/// dành riêng cho Chủ nhà không kiêm Quản trị viên (`hostOnly`) và dành riêng cho Quản trị viên (`adminOnly`).
-enum RouteAccessLevel {
-  public,
-  authenticated,
-  hostOnly,
-  adminOnly,
-}
+export 'route_access_policy.dart' show RouteAccessLevel, RouteAccessPolicy;
 
 /// Bộ phát tín hiệu `ChangeNotifier` cầu nối trạng thái xác thực Riverpod sang `GoRouter.refreshListenable`.
 class _RouterRefreshListenable extends ChangeNotifier {
   void notify() {
     notifyListeners();
   }
-}
-
-/// Kiểm tra xem `path` có phải là trang cổng xác thực (đăng nhập, đăng ký, quên mật khẩu) hay không.
-bool _isAuthEntryPath(String path) {
-  return path == '/dang-nhap' ||
-      path == '/login' ||
-      path == '/dang-ky' ||
-      path == '/register' ||
-      path == '/quen-mat-khau' ||
-      path == '/forgot-password';
-}
-
-/// Kiểm tra xem `path` có thuộc phân hệ Quản trị viên (`/admin` hoặc `/admin/*`) hay không.
-bool _isAdminRoutePath(String path) {
-  return path == '/admin' || path.startsWith('/admin/');
-}
-
-/// Kiểm tra xem `path` có thuộc cổng Chủ nhà (`/chu-nha/*` hoặc `/host/*`) hay không.
-bool _isHostRoutePath(String path) {
-  return path == '/chu-nha' ||
-      path.startsWith('/chu-nha/') ||
-      path == '/host' ||
-      path.startsWith('/host/');
-}
-
-/// Giải thuật nhận diện tuyến đường yêu cầu xác thực bắt buộc:
-/// Bao gồm toàn bộ tuyến đường Admin, tuyến đường Host, danh sách yêu thích, chuyến đi,
-/// hồ sơ tài khoản, tin nhắn, đăng ký làm chủ nhà và luồng thanh toán đơn đặt phòng.
-bool _isProtectedRoutePath(String path) {
-  if (_isAdminRoutePath(path) || _isHostRoutePath(path)) {
-    return true;
-  }
-  return path == '/favorites' ||
-      path == '/yeu-thich' ||
-      path == '/trips' ||
-      path == '/account/trips' ||
-      path == '/settings' ||
-      path == '/account/profile' ||
-      path == '/gio-cho-dat' ||
-      path == '/messages' ||
-      path == '/tin-nhan' ||
-      path == '/tro-thanh-host/dang-ky' ||
-      path == '/tro-thanh-host/trang-thai' ||
-      path == '/thanh-toan/ket-qua' ||
-      path.startsWith('/thanh-toan/') ||
-      (path.startsWith('/villa/') && path.endsWith('/nhan-tin-host'));
 }
 
 /// Giải thuật làm sạch tham số `redirectTo` chống lỗ hổng chuyển hướng mở (Open Redirect):
@@ -199,7 +144,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       final user = authState.valueOrNull;
 
       if (user == null) {
-        if (_isProtectedRoutePath(path)) {
+        if (RouteAccessPolicy.isProtectedRoutePath(path)) {
           final safeRedirect = AuthNotifier.isSafeRedirectPath(fullLocation)
               ? fullLocation
               : path;
@@ -209,7 +154,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           ).toString();
         }
 
-        if (_isAuthEntryPath(path)) {
+        if (RouteAccessPolicy.isAuthEntryPath(path)) {
           final rawRedirect = state.uri.queryParameters['redirectTo'];
           if (rawRedirect != null &&
               !AuthNotifier.isSafeRedirectPath(rawRedirect)) {
@@ -220,22 +165,14 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       }
 
       // User is authenticated and verified
-      if (_isAuthEntryPath(path)) {
+      if (RouteAccessPolicy.isAuthEntryPath(path)) {
         return AuthNotifier.resolvePostAuthRedirectPath(
           user,
           redirectTo: state.uri.queryParameters['redirectTo'],
         );
       }
 
-      if (_isAdminRoutePath(path) && !user.isAdmin) {
-        return AuthNotifier.defaultRouteForUser(user);
-      }
-
-      if (_isHostRoutePath(path) && (!user.isHost || user.isAdmin)) {
-        return AuthNotifier.defaultRouteForUser(user);
-      }
-
-      return null;
+      return RouteAccessPolicy.resolveRestrictedRouteRedirect(user, state.uri);
     },
     errorBuilder: (context, state) => NotFoundScreen(
       requestedLocation: state.uri.toString(),
@@ -267,7 +204,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                 builder: (context, state) {
                   final convId = state.uri.queryParameters['conversationId'];
                   return RouteAuthGuard(
-                    accessLevel: RouteAccessLevel.authenticated,
+                    accessLevel: RouteAccessLevel.nonAdminAuthenticated,
                     child: MessagesScreen(initialConversationId: convId),
                   );
                 },
@@ -277,7 +214,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                 builder: (context, state) {
                   final convId = state.uri.queryParameters['conversationId'];
                   return RouteAuthGuard(
-                    accessLevel: RouteAccessLevel.authenticated,
+                    accessLevel: RouteAccessLevel.nonAdminAuthenticated,
                     child: MessagesScreen(initialConversationId: convId),
                   );
                 },
@@ -290,14 +227,14 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: '/trips',
                 builder: (context, state) => const RouteAuthGuard(
-                  accessLevel: RouteAccessLevel.authenticated,
+                  accessLevel: RouteAccessLevel.nonAdminAuthenticated,
                   child: TripsScreen(),
                 ),
               ),
               GoRoute(
                 path: '/account/trips',
                 builder: (context, state) => const RouteAuthGuard(
-                  accessLevel: RouteAccessLevel.authenticated,
+                  accessLevel: RouteAccessLevel.nonAdminAuthenticated,
                   child: TripsScreen(),
                 ),
               ),
@@ -516,8 +453,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/villa/:villaId/nhan-tin-host',
         pageBuilder: (context, state) {
           final villaId = state.pathParameters['villaId'] ?? '';
-          return _buildSlideTransitionPage(
+          return _buildProtectedSlidePage(
             state: state,
+            accessLevel: RouteAccessLevel.nonAdminAuthenticated,
             child: HostMessageScreen(villaId: villaId),
           );
         },
@@ -597,7 +535,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/favorites',
         pageBuilder: (context, state) => _buildProtectedSlidePage(
           state: state,
-          accessLevel: RouteAccessLevel.authenticated,
+          accessLevel: RouteAccessLevel.nonAdminAuthenticated,
           child: const FavoritesScreen(),
         ),
       ),
@@ -605,7 +543,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/yeu-thich',
         pageBuilder: (context, state) => _buildProtectedSlidePage(
           state: state,
-          accessLevel: RouteAccessLevel.authenticated,
+          accessLevel: RouteAccessLevel.nonAdminAuthenticated,
           child: const FavoritesScreen(),
         ),
       ),
@@ -615,7 +553,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           final qp = state.uri.queryParameters;
           return _buildProtectedSlidePage(
             state: state,
-            accessLevel: RouteAccessLevel.authenticated,
+            accessLevel: RouteAccessLevel.nonAdminAuthenticated,
             child: PaymentResultScreen(
               bookingId: qp['bookingId'],
               paymentId: qp['paymentId'],
@@ -632,7 +570,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           final bookingId = state.pathParameters['bookingId'] ?? '';
           return _buildProtectedSlidePage(
             state: state,
-            accessLevel: RouteAccessLevel.authenticated,
+            accessLevel: RouteAccessLevel.nonAdminAuthenticated,
             child: GuestPaymentScreen(bookingId: bookingId),
           );
         },
@@ -650,7 +588,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/tro-thanh-host/dang-ky',
         pageBuilder: (context, state) => _buildProtectedSlidePage(
           state: state,
-          accessLevel: RouteAccessLevel.authenticated,
+          accessLevel: RouteAccessLevel.guestOnboardingOnly,
           child: const DangKyHostScreen(),
         ),
       ),
@@ -658,7 +596,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/tro-thanh-host/trang-thai',
         pageBuilder: (context, state) => _buildProtectedSlidePage(
           state: state,
-          accessLevel: RouteAccessLevel.authenticated,
+          accessLevel: RouteAccessLevel.guestOnboardingOnly,
           child: const TrangThaiHostScreen(),
         ),
       ),
@@ -668,8 +606,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/chu-nha',
         redirect: (context, state) async {
           try {
+            final userId = ref.read(authNotifierProvider).valueOrNull?.id;
             final prefs = await SharedPreferences.getInstance();
-            final cached = prefs.getString(kHostLastActiveSectionKey);
+            final scopedKey =
+                RouteAccessPolicy.scopedHostSectionPrefsKey(userId);
+            final cached = prefs.getString(scopedKey);
             if (cached != null && cached.isNotEmpty && cached != 'tong-quan') {
               final section = HostPortalSection.fromSlug(cached);
               if (section != HostPortalSection.overview) {
@@ -679,22 +620,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           } catch (_) {}
           return '/chu-nha/tong-quan';
         },
-      ),
-      GoRoute(
-        path: '/chu-nha/tong-quan',
-        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
-          shellKey: const ValueKey<String>('host_portal_shell_page'),
-          accessLevel: RouteAccessLevel.hostOnly,
-          child: const HostPortalScreen(section: 'tong-quan'),
-        ),
-      ),
-      GoRoute(
-        path: '/chu-nha/cho-nghi',
-        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
-          shellKey: const ValueKey<String>('host_portal_shell_page'),
-          accessLevel: RouteAccessLevel.hostOnly,
-          child: const HostPortalScreen(section: 'cho-nghi'),
-        ),
       ),
       GoRoute(
         path: '/chu-nha/cho-nghi/them-moi',
@@ -709,30 +634,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             ),
           );
         },
-      ),
-      GoRoute(
-        path: '/chu-nha/dat-phong',
-        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
-          shellKey: const ValueKey<String>('host_portal_shell_page'),
-          accessLevel: RouteAccessLevel.hostOnly,
-          child: const HostPortalScreen(section: 'dat-phong'),
-        ),
-      ),
-      GoRoute(
-        path: '/chu-nha/lich-luu-tru',
-        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
-          shellKey: const ValueKey<String>('host_portal_shell_page'),
-          accessLevel: RouteAccessLevel.hostOnly,
-          child: const HostPortalScreen(section: 'lich-luu-tru'),
-        ),
-      ),
-      GoRoute(
-        path: '/chu-nha/khach-luu-tru',
-        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
-          shellKey: const ValueKey<String>('host_portal_shell_page'),
-          accessLevel: RouteAccessLevel.hostOnly,
-          child: const HostPortalScreen(section: 'khach-luu-tru'),
-        ),
       ),
       GoRoute(
         path: '/chu-nha/khach',
@@ -752,7 +653,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/chu-nha/tin-nhan',
-        redirect: (context, state) => '/host/tin-nhan',
+        redirect: (context, state) {
+          final query = state.uri.query;
+          return query.isEmpty ? '/host/tin-nhan' : '/host/tin-nhan?$query';
+        },
       ),
       GoRoute(
         path: '/host',
@@ -762,161 +666,169 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/host/khach',
         redirect: (context, state) => '/chu-nha/khach-luu-tru',
       ),
-      GoRoute(
-        path: '/host/tin-nhan',
-        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
-          shellKey: const ValueKey<String>('host_portal_shell_page'),
-          accessLevel: RouteAccessLevel.hostOnly,
-          child: const HostPortalScreen(section: 'tin-nhan'),
-        ),
-      ),
-      GoRoute(
-        path: '/chu-nha/thanh-toan',
-        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
-          shellKey: const ValueKey<String>('host_portal_shell_page'),
-          accessLevel: RouteAccessLevel.hostOnly,
-          child: const HostPortalScreen(section: 'thanh-toan'),
-        ),
-      ),
-      GoRoute(
-        path: '/chu-nha/danh-gia',
-        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
-          shellKey: const ValueKey<String>('host_portal_shell_page'),
-          accessLevel: RouteAccessLevel.hostOnly,
-          child: const HostPortalScreen(section: 'danh-gia'),
-        ),
-      ),
-      GoRoute(
-        path: '/chu-nha/bao-cao',
-        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
-          shellKey: const ValueKey<String>('host_portal_shell_page'),
-          accessLevel: RouteAccessLevel.hostOnly,
-          child: const HostPortalScreen(section: 'bao-cao'),
-        ),
-      ),
-      GoRoute(
-        path: '/chu-nha/ho-tro',
-        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
-          shellKey: const ValueKey<String>('host_portal_shell_page'),
-          accessLevel: RouteAccessLevel.hostOnly,
-          child: const HostPortalScreen(section: 'ho-tro'),
-        ),
-      ),
-      GoRoute(
-        path: '/chu-nha/cai-dat',
-        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
-          shellKey: const ValueKey<String>('host_portal_shell_page'),
-          accessLevel: RouteAccessLevel.hostOnly,
-          child: const HostPortalScreen(section: 'cai-dat'),
-        ),
-      ),
-
-      // ── Admin Portal (/admin/*) — Admin-only ──
-      GoRoute(
-        path: '/admin',
-        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
-          shellKey: const ValueKey<String>('admin_portal_shell_page'),
-          accessLevel: RouteAccessLevel.adminOnly,
-          child: const AdminPortalScreen(activeTab: 'tong-quan'),
-        ),
-      ),
-      GoRoute(
-        path: '/admin/nguoi-dung',
-        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
-          shellKey: const ValueKey<String>('admin_portal_shell_page'),
-          accessLevel: RouteAccessLevel.adminOnly,
-          child: const AdminPortalScreen(activeTab: 'nguoi-dung'),
-        ),
-      ),
-      GoRoute(
-        path: '/admin/kiem-duyet',
-        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
-          shellKey: const ValueKey<String>('admin_portal_shell_page'),
-          accessLevel: RouteAccessLevel.adminOnly,
-          child: const AdminPortalScreen(activeTab: 'kiem-duyet'),
-        ),
-      ),
-      GoRoute(
-        path: '/admin/ho-so-host',
-        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
-          shellKey: const ValueKey<String>('admin_portal_shell_page'),
-          accessLevel: RouteAccessLevel.adminOnly,
-          child: const AdminPortalScreen(activeTab: 'ho-so-host'),
-        ),
-      ),
-      GoRoute(
-        path: '/admin/phan-quyen',
-        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
-          shellKey: const ValueKey<String>('admin_portal_shell_page'),
-          accessLevel: RouteAccessLevel.adminOnly,
-          child: const AdminPortalScreen(activeTab: 'phan-quyen'),
-        ),
-      ),
-      GoRoute(
-        path: '/admin/phi-nen-tang',
-        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
-          shellKey: const ValueKey<String>('admin_portal_shell_page'),
-          accessLevel: RouteAccessLevel.adminOnly,
-          child: const AdminPortalScreen(activeTab: 'phi-nen-tang'),
-        ),
-      ),
-      GoRoute(
-        path: '/admin/chi-tra',
-        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
-          shellKey: const ValueKey<String>('admin_portal_shell_page'),
-          accessLevel: RouteAccessLevel.adminOnly,
-          child: const AdminPortalScreen(activeTab: 'chi-tra'),
-        ),
-      ),
-      GoRoute(
-        path: '/admin/bao-cao',
-        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
-          shellKey: const ValueKey<String>('admin_portal_shell_page'),
-          accessLevel: RouteAccessLevel.adminOnly,
-          child: const AdminPortalScreen(activeTab: 'bao-cao'),
-        ),
-      ),
-      GoRoute(
-        path: '/admin/nhat-ky',
-        pageBuilder: (context, state) => _buildProtectedPortalShellPage(
-          shellKey: const ValueKey<String>('admin_portal_shell_page'),
-          accessLevel: RouteAccessLevel.adminOnly,
-          child: const AdminPortalScreen(activeTab: 'nhat-ky'),
-        ),
-      ),
-      GoRoute(
-        path: '/admin/tin-nhan',
-        pageBuilder: (context, state) {
+      // Giải thuật vỏ bền vững bằng `ShellRoute` chuẩn GoRouter cho Cổng Chủ nhà:
+      // Giữ nguyên thực thể `HostPortalScreen` giữa các lần chuyển phân khu mà mỗi `GoRoute` con vẫn mang `state.pageKey` duy nhất,
+      // loại bỏ hoàn toàn lỗi crash `Duplicate Page.key` ngay cả khi có lệnh `context.push` từ thông báo hoặc deep link.
+      ShellRoute(
+        builder: (context, state, child) {
+          final sectionSlug = _resolveHostPortalSectionSlug(state.uri.path);
           final convId = state.uri.queryParameters['conversationId'];
-          return _buildProtectedPortalShellPage(
-            shellKey: const ValueKey<String>('admin_portal_shell_page'),
-            accessLevel: RouteAccessLevel.adminOnly,
-            child: AdminPortalScreen(
-              activeTab: 'tin-nhan',
-              initialConversationId: convId,
-            ),
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              Offstage(offstage: true, child: child),
+              RouteAuthGuard(
+                accessLevel: RouteAccessLevel.hostOnly,
+                child: HostPortalScreen(
+                  section: sectionSlug,
+                  initialConversationId: convId,
+                ),
+              ),
+            ],
           );
         },
+        routes: [
+          GoRoute(
+            path: '/chu-nha/tong-quan',
+            pageBuilder: (context, state) => _buildShellLeafPage(state),
+          ),
+          GoRoute(
+            path: '/chu-nha/cho-nghi',
+            pageBuilder: (context, state) => _buildShellLeafPage(state),
+          ),
+          GoRoute(
+            path: '/chu-nha/dat-phong',
+            pageBuilder: (context, state) => _buildShellLeafPage(state),
+          ),
+          GoRoute(
+            path: '/chu-nha/lich-luu-tru',
+            pageBuilder: (context, state) => _buildShellLeafPage(state),
+          ),
+          GoRoute(
+            path: '/chu-nha/khach-luu-tru',
+            pageBuilder: (context, state) => _buildShellLeafPage(state),
+          ),
+          GoRoute(
+            path: '/host/tin-nhan',
+            pageBuilder: (context, state) => _buildShellLeafPage(state),
+          ),
+          GoRoute(
+            path: '/chu-nha/thanh-toan',
+            pageBuilder: (context, state) => _buildShellLeafPage(state),
+          ),
+          GoRoute(
+            path: '/chu-nha/danh-gia',
+            pageBuilder: (context, state) => _buildShellLeafPage(state),
+          ),
+          GoRoute(
+            path: '/chu-nha/bao-cao',
+            pageBuilder: (context, state) => _buildShellLeafPage(state),
+          ),
+          GoRoute(
+            path: '/chu-nha/ho-tro',
+            pageBuilder: (context, state) => _buildShellLeafPage(state),
+          ),
+          GoRoute(
+            path: '/chu-nha/cai-dat',
+            pageBuilder: (context, state) => _buildShellLeafPage(state),
+          ),
+        ],
+      ),
+
+      // ── Admin Portal (/admin/*) — Admin-only (`ShellRoute` chống trùng `Page.key`) ──
+      ShellRoute(
+        builder: (context, state, child) {
+          final activeTab = _resolveAdminPortalTabSlug(state.uri.path);
+          final convId = state.uri.queryParameters['conversationId'];
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              Offstage(offstage: true, child: child),
+              RouteAuthGuard(
+                accessLevel: RouteAccessLevel.adminOnly,
+                child: AdminPortalScreen(
+                  activeTab: activeTab,
+                  initialConversationId: convId,
+                ),
+              ),
+            ],
+          );
+        },
+        routes: [
+          GoRoute(
+            path: '/admin',
+            pageBuilder: (context, state) => _buildShellLeafPage(state),
+          ),
+          GoRoute(
+            path: '/admin/nguoi-dung',
+            pageBuilder: (context, state) => _buildShellLeafPage(state),
+          ),
+          GoRoute(
+            path: '/admin/kiem-duyet',
+            pageBuilder: (context, state) => _buildShellLeafPage(state),
+          ),
+          GoRoute(
+            path: '/admin/ho-so-host',
+            pageBuilder: (context, state) => _buildShellLeafPage(state),
+          ),
+          GoRoute(
+            path: '/admin/phan-quyen',
+            pageBuilder: (context, state) => _buildShellLeafPage(state),
+          ),
+          GoRoute(
+            path: '/admin/phi-nen-tang',
+            pageBuilder: (context, state) => _buildShellLeafPage(state),
+          ),
+          GoRoute(
+            path: '/admin/chi-tra',
+            pageBuilder: (context, state) => _buildShellLeafPage(state),
+          ),
+          GoRoute(
+            path: '/admin/bao-cao',
+            pageBuilder: (context, state) => _buildShellLeafPage(state),
+          ),
+          GoRoute(
+            path: '/admin/nhat-ky',
+            pageBuilder: (context, state) => _buildShellLeafPage(state),
+          ),
+          GoRoute(
+            path: '/admin/tin-nhan',
+            pageBuilder: (context, state) => _buildShellLeafPage(state),
+          ),
+        ],
       ),
     ],
   );
 });
 
-/// Giải thuật duy trì vỏ ứng dụng bền vững (`Persistent Portal Shell Page`):
-/// Gắn cùng một `shellKey` cố định với `NoTransitionPage` cho toàn bộ tab con của Cổng Chủ nhà và Cổng Quản trị.
-/// Khi `context.go` chuyển giữa các tab, `Navigator` tái sử dụng trực tiếp Route và State hiện hành qua `didUpdateWidget`
-/// thay vì hủy/dựng lại toàn bộ màn hình và gọi lại API từ đầu.
-NoTransitionPage<void> _buildProtectedPortalShellPage({
-  required LocalKey shellKey,
-  required RouteAccessLevel accessLevel,
-  required Widget child,
-}) {
+/// Phân giải slug phân khu Cổng Chủ nhà từ đường dẫn URI hiện hành cho `ShellRoute`.
+String _resolveHostPortalSectionSlug(String path) {
+  final clean = RouteAccessPolicy.normalizePath(path);
+  if (clean == '/host/tin-nhan' || clean == '/chu-nha/tin-nhan') {
+    return 'tin-nhan';
+  }
+  if (clean.startsWith('/chu-nha/')) {
+    final slug = clean.substring('/chu-nha/'.length).trim();
+    if (slug.isNotEmpty) return slug;
+  }
+  return 'tong-quan';
+}
+
+/// Phân giải mã tab Cổng Quản trị viên từ đường dẫn URI hiện hành cho `ShellRoute`.
+String _resolveAdminPortalTabSlug(String path) {
+  final clean = RouteAccessPolicy.normalizePath(path);
+  if (clean.startsWith('/admin/')) {
+    final slug = clean.substring('/admin/'.length).trim();
+    if (slug.isNotEmpty) return slug;
+  }
+  return 'tong-quan';
+}
+
+/// Dựng trang lá tối giản mang `state.pageKey` duy nhất bên trong `ShellRoute` để triệt tiêu lỗi trùng `Page.key`.
+NoTransitionPage<void> _buildShellLeafPage(GoRouterState state) {
   return NoTransitionPage<void>(
-    key: shellKey,
-    child: RouteAuthGuard(
-      accessLevel: accessLevel,
-      child: child,
-    ),
+    key: state.pageKey,
+    child: const SizedBox.shrink(),
   );
 }
 
@@ -985,18 +897,7 @@ class RouteAuthGuard extends ConsumerWidget {
   });
 
   bool _isAuthorized(User? user) {
-    if (accessLevel == RouteAccessLevel.public) return true;
-    if (user == null) return false;
-    switch (accessLevel) {
-      case RouteAccessLevel.public:
-        return true;
-      case RouteAccessLevel.authenticated:
-        return true;
-      case RouteAccessLevel.hostOnly:
-        return user.isHost && !user.isAdmin;
-      case RouteAccessLevel.adminOnly:
-        return user.isAdmin;
-    }
+    return RouteAccessPolicy.isAuthorized(accessLevel, user);
   }
 
   @override

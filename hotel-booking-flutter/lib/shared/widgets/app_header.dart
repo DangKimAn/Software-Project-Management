@@ -249,7 +249,7 @@ class AppTopHeader extends ConsumerWidget {
                                       onTap: () {
                                         if (authUser != null &&
                                             authUser.isHost) {
-                                          context.push('/chu-nha');
+                                          context.go('/chu-nha');
                                         } else {
                                           context.push('/tro-thanh-host');
                                         }

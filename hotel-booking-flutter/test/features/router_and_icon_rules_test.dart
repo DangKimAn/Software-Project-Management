@@ -531,4 +531,167 @@ void main() {
       expect(find.text('4.5M'), findsOneWidget);
     });
   });
+
+  group('Phase 8: RBAC x Route Matrix & Anti-Regression Guards', () {
+    const guest = User(
+      id: '10',
+      email: 'guest@minhthanhvilla.com',
+      firstName: 'Lê Hoàng',
+      lastName: 'Long',
+      role: 'guest',
+    );
+    const pendingKycHost = User(
+      id: '11',
+      email: 'pending@minhthanhvilla.com',
+      firstName: 'Chờ',
+      lastName: 'Duyệt',
+      role: 'host new',
+      hostApplicationStatus: 'pending',
+    );
+    const revokedHost = User(
+      id: '12',
+      email: 'revoked@minhthanhvilla.com',
+      firstName: 'Thu',
+      lastName: 'Hồi',
+      role: 'guest',
+      hostApplicationStatus: 'revoked',
+    );
+    const approvedHost = User(
+      id: '13',
+      email: 'host.lan@minhthanhvilla.com',
+      firstName: 'Nguyễn Thị',
+      lastName: 'Lan',
+      role: 'host',
+      isHostVerified: true,
+      hostApplicationStatus: 'approved',
+    );
+    const admin = User(
+      id: '14',
+      email: 'admin@minhthanhvilla.com',
+      firstName: 'Quản trị',
+      lastName: 'Viên',
+      role: 'admin',
+    );
+
+    test(
+        'enforces complete 6-state RBAC matrix across onboarding, host, admin, and booking routes',
+        () {
+      // Anonymous (user == null)
+      expect(RouteAccessPolicy.isAuthorized(RouteAccessLevel.public, null),
+          isTrue);
+      expect(
+          RouteAccessPolicy.isAuthorized(RouteAccessLevel.authenticated, null),
+          isFalse);
+      expect(
+          RouteAccessPolicy.isAuthorized(
+              RouteAccessLevel.guestOnboardingOnly, null),
+          isFalse);
+      expect(RouteAccessPolicy.isAuthorized(RouteAccessLevel.hostOnly, null),
+          isFalse);
+      expect(RouteAccessPolicy.isAuthorized(RouteAccessLevel.adminOnly, null),
+          isFalse);
+
+      // Guest & PendingKYC & RevokedHost may access /tro-thanh-host* but never /chu-nha/* or /admin/*
+      for (final user in [guest, pendingKycHost, revokedHost]) {
+        expect(
+          RouteAccessPolicy.resolveRestrictedRouteRedirect(
+              user, Uri.parse('/tro-thanh-host/dang-ky')),
+          isNull,
+        );
+        expect(
+          RouteAccessPolicy.resolveRestrictedRouteRedirect(
+              user, Uri.parse('/chu-nha/tong-quan')),
+          isNotNull,
+        );
+        expect(
+          RouteAccessPolicy.resolveRestrictedRouteRedirect(
+              user, Uri.parse('/admin')),
+          isNotNull,
+        );
+      }
+
+      // ApprovedHost (host.lan@minhthanhvilla.com) is strictly blocked from /tro-thanh-host* and /admin*
+      expect(
+        RouteAccessPolicy.resolveRestrictedRouteRedirect(
+            approvedHost, Uri.parse('/tro-thanh-host')),
+        '/chu-nha/cho-nghi',
+      );
+      expect(
+        RouteAccessPolicy.resolveRestrictedRouteRedirect(
+            approvedHost, Uri.parse('/tro-thanh-host/dang-ky')),
+        '/chu-nha/cho-nghi',
+      );
+      expect(
+        RouteAccessPolicy.resolveRestrictedRouteRedirect(
+            approvedHost, Uri.parse('/tro-thanh-host/trang-thai')),
+        '/chu-nha/cho-nghi',
+      );
+      expect(
+        RouteAccessPolicy.resolveRestrictedRouteRedirect(
+            approvedHost, Uri.parse('/chu-nha/tong-quan')),
+        isNull,
+      );
+      expect(
+        RouteAccessPolicy.resolveRestrictedRouteRedirect(
+            approvedHost, Uri.parse('/admin')),
+        '/chu-nha/cho-nghi',
+      );
+
+      // Cross-role post-auth redirect sanitization: host.lan logging in from /tro-thanh-host/dang-ky
+      expect(
+        AuthNotifier.resolvePostAuthRedirectPath(
+          approvedHost,
+          redirectTo: '/tro-thanh-host/dang-ky',
+        ),
+        '/chu-nha/cho-nghi',
+      );
+
+      // Admin is blocked from /tro-thanh-host*, /chu-nha*, /trips, /thanh-toan/*, and redirected on /messages
+      expect(
+        RouteAccessPolicy.resolveRestrictedRouteRedirect(
+            admin, Uri.parse('/tro-thanh-host/dang-ky')),
+        '/admin',
+      );
+      expect(
+        RouteAccessPolicy.resolveRestrictedRouteRedirect(
+            admin, Uri.parse('/chu-nha/tong-quan')),
+        '/admin',
+      );
+      expect(
+        RouteAccessPolicy.resolveRestrictedRouteRedirect(
+            admin, Uri.parse('/trips')),
+        '/admin',
+      );
+      expect(
+        RouteAccessPolicy.resolveRestrictedRouteRedirect(
+            admin, Uri.parse('/thanh-toan/123')),
+        '/admin',
+      );
+      expect(
+        RouteAccessPolicy.resolveRestrictedRouteRedirect(
+            admin, Uri.parse('/messages?conversationId=42')),
+        '/admin/tin-nhan?conversationId=42',
+      );
+      expect(
+        RouteAccessPolicy.resolveRestrictedRouteRedirect(
+            admin, Uri.parse('/admin/chi-tra')),
+        isNull,
+      );
+    });
+
+    test(
+        'enforces go() instead of push() for shell/tab routes to prevent Duplicate Page.key crashes',
+        () {
+      expect(RouteAccessPolicy.shouldUseGoInsteadOfPush('/chu-nha/tong-quan'),
+          isTrue);
+      expect(RouteAccessPolicy.shouldUseGoInsteadOfPush('/admin/kiem-duyet'),
+          isTrue);
+      expect(RouteAccessPolicy.shouldUseGoInsteadOfPush('/messages'), isTrue);
+      expect(
+        RouteAccessPolicy.shouldUseGoInsteadOfPush(
+            '/chu-nha/cho-nghi/them-moi'),
+        isFalse,
+      );
+    });
+  });
 }

@@ -76,15 +76,8 @@ class _ThePalmVillaAppState extends ConsumerState<ThePalmVillaApp>
       unawaited(ref.read(notificationsProvider.notifier).markAsRead(notifId));
     }
     if (event.route.isNotEmpty) {
-      final clean = event.route.split('?').first.toLowerCase();
-      final isTab = clean == '/' ||
-          clean == '/messages' ||
-          clean == '/tin-nhan' ||
-          clean == '/trips' ||
-          clean == '/account/trips' ||
-          clean == '/settings' ||
-          clean == '/account/profile';
-      if (isTab) {
+      // Dùng `go()` cho các tuyến cấp Shell/Tab/Portal nhằm tránh đẩy chồng `Page.key` trong `Navigator`.
+      if (RouteAccessPolicy.shouldUseGoInsteadOfPush(event.route)) {
         ref.read(appRouterProvider).go(event.route);
       } else {
         ref.read(appRouterProvider).push(event.route);
