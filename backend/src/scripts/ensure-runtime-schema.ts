@@ -191,8 +191,9 @@ const ensureUsersSchema = async () => {
                 \`is_email_verified\` TINYINT(1) NOT NULL DEFAULT 0,
                 \`is_phone_verified\` TINYINT(1) NOT NULL DEFAULT 0,
                 \`is_host_verified\` TINYINT(1) NOT NULL DEFAULT 0,
-                \`host_application_status\` ENUM('pending','approved','rejected') NULL,
+                \`host_application_status\` ENUM('pending','approved','rejected','supplement_required') NULL,
                 \`status\` ENUM('active','inactive','blocked','suspended','deleted','locked') NOT NULL DEFAULT 'active',
+                \`token_version\` INT UNSIGNED NOT NULL DEFAULT 0,
                 \`last_login_at\` DATETIME NULL,
                 \`deleted_at\` DATETIME NULL,
                 \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -230,9 +231,20 @@ const ensureUsersSchema = async () => {
     await ensureColumn(
         "users",
         "host_application_status",
-        "`host_application_status` ENUM('pending','approved','rejected') NULL AFTER `is_host_verified`",
+        "`host_application_status` ENUM('pending','approved','rejected','supplement_required') NULL AFTER `is_host_verified`",
     );
-    await ensureColumn("users", "last_login_at", "`last_login_at` DATETIME NULL AFTER `status`");
+    await ensureEnumContains(
+        "users",
+        "host_application_status",
+        ["pending", "approved", "rejected", "supplement_required"],
+        "NULL",
+    );
+    await ensureColumn(
+        "users",
+        "token_version",
+        "`token_version` INT UNSIGNED NOT NULL DEFAULT 0 AFTER `status`",
+    );
+    await ensureColumn("users", "last_login_at", "`last_login_at` DATETIME NULL AFTER `token_version`");
     await ensureColumn("users", "deleted_at", "`deleted_at` DATETIME NULL AFTER `last_login_at`");
     await ensureIndex("users", "uq_users_username", "UNIQUE INDEX", "`username`");
     await ensureEnumContains(
@@ -885,7 +897,7 @@ const ensureBookingDateLocksSchema = async () => {
     );
 };
 
-// Giải thuật đồng bộ bảng bài viết (`blogs.tags_json`) và bảng báo cáo vi phạm (`reports.target_type` mở rộng `'message'`) (TC-060, TC-095):
+// Giải thuật đồng bộ bảng bài viết (`blogs.tags_json`), báo cáo vi phạm (`reports.target_type`), hồ sơ KYC (`supplement_required`) và khóa chi trả chủ động (`host_payout_booking_item.active_lock_key`):
 const ensureBlogsAndReportsSchema = async () => {
     if (await tableExists("blogs")) {
         await ensureColumn("blogs", "tags_json", "`tags_json` JSON NULL AFTER `content_json`");
@@ -897,6 +909,49 @@ const ensureBlogsAndReportsSchema = async () => {
             "target_type",
             ["listing", "user", "review", "booking", "message"],
             "NOT NULL",
+        );
+    }
+
+    if (await tableExists("host_applications")) {
+        await ensureEnumContains(
+            "host_applications",
+            "status",
+            ["pending", "approved", "rejected", "supplement_required"],
+            "NOT NULL",
+            "DEFAULT 'pending'",
+        );
+    }
+
+    if (await tableExists("host_payout_batch")) {
+        const amountType = await getColumnType("host_payout_batch", "amount");
+        if (amountType && !amountType.toLowerCase().includes("decimal(15,2)")) {
+            await sequelize.query(
+                "ALTER TABLE `host_payout_batch` MODIFY COLUMN `amount` DECIMAL(15,2) NOT NULL",
+            );
+        }
+    }
+
+    if (await tableExists("host_payout_booking_item")) {
+        await ensureColumn(
+            "host_payout_booking_item",
+            "released_at",
+            "`released_at` DATETIME NULL AFTER `created_at`",
+        );
+        await ensureColumn(
+            "host_payout_booking_item",
+            "active_lock_key",
+            "`active_lock_key` TINYINT GENERATED ALWAYS AS (CASE WHEN `released_at` IS NULL THEN 1 ELSE NULL END) VIRTUAL AFTER `released_at`",
+        );
+        if (await indexExists("host_payout_booking_item", "uq_host_payout_booking_item_detail")) {
+            await sequelize.query(
+                "ALTER TABLE `host_payout_booking_item` DROP INDEX `uq_host_payout_booking_item_detail`",
+            );
+        }
+        await ensureIndex(
+            "host_payout_booking_item",
+            "uq_host_payout_booking_item_active_lock",
+            "UNIQUE INDEX",
+            "`booking_detail_id`, `active_lock_key`",
         );
     }
 };

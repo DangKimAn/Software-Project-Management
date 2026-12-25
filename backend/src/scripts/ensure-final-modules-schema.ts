@@ -135,7 +135,7 @@ const ensureHostVerificationSchema = async () => {
                 \`business_address\` VARCHAR(500) NOT NULL,
                 \`entity_type\` ENUM('individual','business') NOT NULL,
                 \`notes\` TEXT NULL,
-                \`status\` ENUM('pending','approved','rejected') NOT NULL DEFAULT 'pending',
+                \`status\` ENUM('pending','approved','rejected','supplement_required') NOT NULL DEFAULT 'pending',
                 \`reviewed_by_user_id\` BIGINT UNSIGNED NULL,
                 \`reviewed_at\` DATETIME NULL,
                 \`rejection_reason\` TEXT NULL,
@@ -169,7 +169,7 @@ const ensurePayoutSchema = async () => {
                 \`payout_id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
                 \`host_id\` BIGINT UNSIGNED NOT NULL,
                 \`payout_account_id\` BIGINT UNSIGNED NOT NULL,
-                \`amount\` DECIMAL(12,2) NOT NULL,
+                \`amount\` DECIMAL(15,2) NOT NULL,
                 \`currency\` VARCHAR(8) NOT NULL DEFAULT 'VND',
                 \`status\` ENUM('pending','processing','paid','failed','cancelled') NOT NULL DEFAULT 'pending',
                 \`notes\` TEXT NULL,
@@ -194,12 +194,27 @@ const ensurePayoutSchema = async () => {
                 \`booking_order_id\` BIGINT UNSIGNED NOT NULL,
                 \`booking_detail_id\` BIGINT UNSIGNED NOT NULL,
                 \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                \`released_at\` DATETIME NULL,
+                \`active_lock_key\` TINYINT GENERATED ALWAYS AS (CASE WHEN \`released_at\` IS NULL THEN 1 ELSE NULL END) VIRTUAL,
                 PRIMARY KEY (\`payout_item_id\`),
-                UNIQUE KEY \`uq_host_payout_booking_item_detail\` (\`booking_detail_id\`),
+                UNIQUE KEY \`uq_host_payout_booking_item_active_lock\` (\`booking_detail_id\`, \`active_lock_key\`),
                 INDEX \`idx_host_payout_booking_item_payout\` (\`payout_id\`)
             )
         `);
         console.info("Created table host_payout_booking_item");
+    } else {
+        await ensureColumn("host_payout_booking_item", "released_at", "`released_at` DATETIME NULL AFTER `created_at`");
+        await ensureColumn(
+            "host_payout_booking_item",
+            "active_lock_key",
+            "`active_lock_key` TINYINT GENERATED ALWAYS AS (CASE WHEN `released_at` IS NULL THEN 1 ELSE NULL END) VIRTUAL AFTER `released_at`",
+        );
+        await ensureIndex(
+            "host_payout_booking_item",
+            "uq_host_payout_booking_item_active_lock",
+            "UNIQUE INDEX",
+            "`booking_detail_id`, `active_lock_key`",
+        );
     }
 };
 
