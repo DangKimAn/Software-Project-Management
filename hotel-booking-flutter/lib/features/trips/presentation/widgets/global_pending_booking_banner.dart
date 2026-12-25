@@ -145,6 +145,7 @@ class _GlobalPendingBookingBannerState
   int get _remainingSeconds => _remainingSecondsNotifier.value;
   set _remainingSeconds(int value) => _remainingSecondsNotifier.value = value;
   String? _initializedBookingKey;
+  String? _invalidatedBookingId;
   bool _tickersEnabled = true;
 
   @override
@@ -185,13 +186,24 @@ class _GlobalPendingBookingBannerState
     super.dispose();
   }
 
+  void _invalidateOnceForExpiredBooking() {
+    if (_invalidatedBookingId == widget.booking.id) return;
+    _invalidatedBookingId = widget.booking.id;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        ref.invalidate(myBookingsProvider);
+      }
+    });
+  }
+
   // Giải thuật đồng bộ đồng hồ đếm ngược giữ chỗ toàn cục (`_syncCountdown`):
-  // Khóa theo tổ hợp `(id, paymentDeadline, remainingPaymentSeconds)` để tránh khởi tạo lại Timer không cần thiết;
-  // mỗi giây tính lại số giây thực tế từ `computeRemainingPaymentSeconds()` qua `ValueNotifier`, và ngay khi chạm mốc `0`
-  // sẽ hủy Timer đồng thời gọi `ref.invalidate(myBookingsProvider)` để tự động thu hồi biểu ngữ hết hạn.
+  // Khóa theo tổ hợp `(id, paymentDeadline)` khi đã có mốc tuyệt đối (tránh reset bộ đếm khi provider trả lại cùng đơn);
+  // ngay khi chạm mốc `0`, ẩn biểu ngữ cục bộ tức thì và chỉ gọi `ref.invalidate(myBookingsProvider)` tối đa 1 lần cho mỗi `booking.id`
+  // để triệt tiêu vòng lặp làm mới vô tận nếu đồng hồ máy lệch so với máy chủ.
   void _syncCountdown() {
-    final bookingKey =
-        '${widget.booking.id}_${widget.booking.paymentDeadline?.toIso8601String()}_${widget.booking.remainingPaymentSeconds}';
+    final bookingKey = widget.booking.paymentDeadline != null
+        ? '${widget.booking.id}_${widget.booking.paymentDeadline!.toIso8601String()}'
+        : '${widget.booking.id}_${widget.booking.remainingPaymentSeconds}';
     if (_initializedBookingKey == bookingKey) return;
     _initializedBookingKey = bookingKey;
 
@@ -201,6 +213,7 @@ class _GlobalPendingBookingBannerState
 
     if (_remainingSeconds <= 0) {
       _remainingSeconds = 0;
+      _invalidateOnceForExpiredBooking();
       return;
     }
     if (!_tickersEnabled) return;
@@ -217,7 +230,7 @@ class _GlobalPendingBookingBannerState
           timer.cancel();
           _countdownTimer = null;
           _remainingSeconds = 0;
-          ref.invalidate(myBookingsProvider);
+          _invalidateOnceForExpiredBooking();
         } else if (next != _remainingSeconds) {
           _remainingSeconds = next;
         }
@@ -226,7 +239,7 @@ class _GlobalPendingBookingBannerState
           timer.cancel();
           _countdownTimer = null;
           _remainingSeconds = 0;
-          ref.invalidate(myBookingsProvider);
+          _invalidateOnceForExpiredBooking();
         } else {
           _remainingSeconds = _remainingSeconds - 1;
         }
@@ -252,114 +265,120 @@ class _GlobalPendingBookingBannerState
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 800),
-        child: Container(
-          margin: widget.margin ?? const EdgeInsets.fromLTRB(16, 6, 16, 8),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: AppColors.borderSoft,
-              width: 1,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.05),
-                blurRadius: 10,
-                offset: const Offset(0, 3),
-              ),
-            ],
-          ),
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(16),
-              onTap: _navigateToPayment,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.s16,
-                  vertical: AppSpacing.s12,
+    return ValueListenableBuilder<int>(
+      valueListenable: _remainingSecondsNotifier,
+      builder: (context, secs, _) {
+        if (secs <= 0) {
+          return const SizedBox.shrink();
+        }
+        return Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 800),
+            child: Container(
+              margin: widget.margin ?? const EdgeInsets.fromLTRB(16, 6, 16, 8),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: AppColors.borderSoft,
+                  width: 1,
                 ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    // Left: Countdown timer (đồng hồ, chữ đen, căn giữa theo chiều dài/chiều cao của banner)
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(minWidth: 85),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: RepaintBoundary(
-                          child: ValueListenableBuilder<int>(
-                            valueListenable: _remainingSecondsNotifier,
-                            builder: (_, secs, __) => Text(
-                              _formatCountdown(secs),
-                              style: AppTypography.bodyMedium.copyWith(
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.textPrimary,
-                                height: 1.25,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.05),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: _navigateToPayment,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.s16,
+                      vertical: AppSpacing.s12,
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        // Left: Countdown timer (đồng hồ, chữ đen, căn giữa theo chiều dài/chiều cao của banner)
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(minWidth: 85),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: RepaintBoundary(
+                              child: Text(
+                                _formatCountdown(secs),
+                                style: AppTypography.bodyMedium.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.textPrimary,
+                                  height: 1.25,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                    ),
 
-                    // Center: Tên villa (căn giữa cho phù hợp)
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.s8,
-                        ),
-                        child: Text(
-                          widget.booking.propertyName,
-                          textAlign: TextAlign.center,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppTypography.titleSmall.copyWith(
-                            color: AppColors.textPrimary,
-                            height: 1.25,
-                          ),
-                        ),
-                      ),
-                    ),
-
-                    // Right: Chỉ giữ nút Thanh toán (hình oval, vùng chạm >= 44dp)
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(minWidth: 88),
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: FilledButton(
-                          onPressed: _navigateToPayment,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: AppColors.primary,
-                            foregroundColor: Colors.white,
-                            elevation: 0,
-                            shape: const StadiumBorder(),
+                        // Center: Tên villa (căn giữa cho phù hợp)
+                        Expanded(
+                          child: Padding(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: AppSpacing.s16,
-                              vertical: AppSpacing.s8,
+                              horizontal: AppSpacing.s8,
                             ),
-                            minimumSize: const Size(88, AppSpacing.touchMin),
-                            textStyle: AppTypography.labelMedium.copyWith(
-                              color: Colors.white,
+                            child: Text(
+                              widget.booking.propertyName,
+                              textAlign: TextAlign.center,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppTypography.titleSmall.copyWith(
+                                color: AppColors.textPrimary,
+                                height: 1.25,
+                              ),
                             ),
                           ),
-                          child: const Text('Thanh toán'),
                         ),
-                      ),
+
+                        // Right: Chỉ giữ nút Thanh toán (hình oval, vùng chạm >= 44dp)
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(minWidth: 88),
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: FilledButton(
+                              onPressed: _navigateToPayment,
+                              style: FilledButton.styleFrom(
+                                backgroundColor: AppColors.primary,
+                                foregroundColor: Colors.white,
+                                elevation: 0,
+                                shape: const StadiumBorder(),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.s16,
+                                  vertical: AppSpacing.s8,
+                                ),
+                                minimumSize:
+                                    const Size(88, AppSpacing.touchMin),
+                                textStyle: AppTypography.labelMedium.copyWith(
+                                  color: Colors.white,
+                                ),
+                              ),
+                              child: const Text('Thanh toán'),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

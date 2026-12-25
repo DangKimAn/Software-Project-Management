@@ -106,14 +106,16 @@ class DailyPriceBreakdown extends StatelessWidget {
                 item.date,
                 localeCode: formatter.localeCode,
               );
-              final priceText = item.isAvailable
-                  ? formatter
-                      .format(
-                        item.priceVnd,
-                        context: MoneyDisplayContext.priceDetail,
-                      )
-                      .formatted
-                  : l10n.statusBooked;
+              final priceText = !item.isAvailable
+                  ? l10n.statusBooked
+                  : (item.priceVnd > 0
+                      ? formatter
+                          .format(
+                            item.priceVnd,
+                            context: MoneyDisplayContext.priceDetail,
+                          )
+                          .formatted
+                      : l10n.contactForPrice);
 
               return Padding(
                 padding: const EdgeInsets.symmetric(vertical: AppSpacing.s8),

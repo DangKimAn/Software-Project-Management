@@ -35,10 +35,12 @@ class BookingDate implements Comparable<BookingDate> {
     );
   }
 
-  /// Parses an ISO string in `YYYY-MM-DD` format.
-  /// Phân tích chuỗi ngày chuẩn ISO `YYYY-MM-DD` thành `BookingDate`, ném `FormatException` nếu sai cấu trúc 3 thành phần.
+  /// Parses an ISO string in `YYYY-MM-DD` format with strict calendar validation (rejects e.g. `2026-02-31`).
+  /// Giải thuật kiểm định lịch thực tế khi phân tích chuỗi `YYYY-MM-DD`:
+  /// Đối chiếu lại `(dt.year, dt.month, dt.day)` của `DateTime.utc(y, m, d)` nhằm chặn hoàn toàn ngày không tồn tại trên lịch.
   factory BookingDate.parse(String isoDate) {
-    final parts = isoDate.split('-');
+    final trimmed = isoDate.trim();
+    final parts = trimmed.split('-');
     if (parts.length != 3) {
       throw FormatException(
           'Invalid booking date format (expected YYYY-MM-DD): "$isoDate"');
@@ -46,6 +48,13 @@ class BookingDate implements Comparable<BookingDate> {
     final y = int.parse(parts[0]);
     final m = int.parse(parts[1]);
     final d = int.parse(parts[2]);
+    if (y < 1 || m < 1 || m > 12 || d < 1 || d > 31) {
+      throw FormatException('Invalid calendar booking date: "$isoDate"');
+    }
+    final probe = DateTime.utc(y, m, d);
+    if (probe.year != y || probe.month != m || probe.day != d) {
+      throw FormatException('Non-existent calendar date: "$isoDate"');
+    }
     return BookingDate(year: y, month: m, day: d);
   }
 
@@ -219,15 +228,24 @@ class SearchDateModeHelper {
   ///    khởi tạo `checkIn` tại ngày mồng 1 của `firstMonth` rồi kẹp lên `today` nếu rơi vào quá khứ.
   /// 3. Tính ngày kết thúc theo tháng cuối: Nếu `lastMonth < firstMonth` thì tăng thêm 1 năm (`startYear + 1`), lấy ngày đầu tiên của tháng kế tiếp qua `DateTime.utc(endYear, lastMonth + 1, 1)`.
   /// 4. Kẹp ngưỡng số đêm trong đoạn `[1, 30]`: Đảm bảo tối thiểu 1 đêm và tối đa 30 đêm nhằm tương thích với giới hạn `maxNights = 30` mặc định của chỗ nghỉ trên máy chủ.
+  /// Giải thuật tính khoảng ngày lưu trú cho chế độ tìm kiếm theo tháng (`months`) hỗ trợ chuyển giao qua năm mới (ví dụ Tháng 12 -> Tháng 1):
+  /// 1. Chuẩn hóa danh sách tháng hợp lệ `1..12` và sắp xếp vòng tròn theo khoảng cách từ `today.month` (`(m - today.month + 12) % 12`)
+  ///    để tháng 12 luôn đứng trước tháng 1 của năm kế tiếp.
+  /// 2. Xác định năm bắt đầu và kẹp biên quá khứ: nếu `firstMonth < today.month` thì đẩy sang `today.year + 1`, kẹp `checkIn >= today`.
+  /// 3. Tính `endYear` theo thứ tự vòng tròn (`lastMonth < firstMonth ? startYear + 1 : startYear`) và kẹp số đêm trong đoạn `[1, 30]`.
   static ({
     BookingDate checkIn,
     BookingDate checkOut,
     List<int> months
   }) computeForMonths(List<int> selectedMonths, {BookingDate? referenceToday}) {
     final today = referenceToday ?? BookingDate.todayVn();
-    final effectiveMonths =
-        selectedMonths.isEmpty ? <int>[today.month] : [...selectedMonths]
-          ..sort();
+    int offsetFromCurrent(int m) => (m - today.month + 12) % 12;
+    final cleaned =
+        selectedMonths.where((m) => m >= 1 && m <= 12).toSet().toList();
+    final effectiveMonths = cleaned.isEmpty ? <int>[today.month] : cleaned;
+    effectiveMonths.sort(
+      (a, b) => offsetFromCurrent(a).compareTo(offsetFromCurrent(b)),
+    );
     final firstMonth = effectiveMonths.first;
     final lastMonth = effectiveMonths.last;
 
@@ -237,10 +255,6 @@ class SearchDateModeHelper {
       checkIn = today;
     }
 
-    // Giải thuật tính khoảng ngày lưu trú cho chế độ tìm kiếm theo 'Tháng':
-    // Giới hạn khoảng đêm mặc định tối đa 30 đêm để tương thích với ngưỡng `maxNights = 30` mặc định của chỗ nghỉ,
-    // tránh hiện tượng tháng có 31 ngày loại bỏ toàn bộ kết quả về 0.
-    // CONFLICT-RESOLVED: Khắc phục lỗi sinh khoảng ngày 31+ đêm ở chế độ 'Tháng' vượt quá `maxNights = 30` mặc định trên backend.
     final endYear = lastMonth < firstMonth ? startYear + 1 : startYear;
     final firstOfNextMonth = DateTime.utc(endYear, lastMonth + 1, 1);
     var checkOut = BookingDate(

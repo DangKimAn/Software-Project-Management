@@ -138,8 +138,14 @@ void main() {
         'status': 'paid',
         'paymentStatus': 'paid',
       });
+      // Trước 12:00 trưa giờ Việt Nam ngày trả phòng (2026-10-12 01:00 ICT == 2026-10-11 18:00 UTC) -> giữ 'paid'
       expect(
         pastPaid.effectiveStatusAt(DateTime.utc(2026, 10, 11, 18, 0)),
+        'paid',
+      );
+      // Từ 12:00 trưa giờ Việt Nam ngày trả phòng (2026-10-12 12:00 ICT == 2026-10-12 05:00 UTC) -> tự động chuyển 'completed'
+      expect(
+        pastPaid.effectiveStatusAt(DateTime.utc(2026, 10, 12, 5, 0)),
         'completed',
       );
       expect(

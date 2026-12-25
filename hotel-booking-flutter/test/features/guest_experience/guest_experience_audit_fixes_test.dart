@@ -277,9 +277,10 @@ void main() {
       // 2 extra guests * 150,000 * 3 nights + 200,000 flat surcharge = 1,100,000
       expect(pricing.extraGuestTotal, 1100000);
       expect(pricing.cleaningFee, 100000);
-      // 10% of (8,000,000 + 1,100,000) = 910,000
-      expect(pricing.serviceFee, 910000);
-      expect(pricing.finalTotal, 10110000);
+      // 10% of (roomSubtotal 8,000,000 + perNightExtraGuestFee 900,000) = 890,000
+      // (flat surcharge 200,000 is excluded from percentage service fee, matching Backend booking-pricing.service.ts)
+      expect(pricing.serviceFee, 890000);
+      expect(pricing.finalTotal, 10090000);
     });
 
     testWidgets(

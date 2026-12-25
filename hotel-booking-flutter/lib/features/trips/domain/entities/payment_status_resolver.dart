@@ -57,8 +57,17 @@ String deriveAuthoritativePaymentStatus({
       return 'refund_pending';
     }
 
-    if (resultStatus == 'paid' ||
-        resultStatus == 'failed' ||
+    if (resultStatus == 'paid') {
+      if (booking != null &&
+          (booking.isExpired ||
+              bookingRawStatus == 'payment_expired' ||
+              bookingRawStatus == 'expired')) {
+        return 'refund_pending';
+      }
+      return 'paid';
+    }
+
+    if (resultStatus == 'failed' ||
         resultStatus == 'cancelled' ||
         resultStatus == 'expired') {
       return resultStatus;

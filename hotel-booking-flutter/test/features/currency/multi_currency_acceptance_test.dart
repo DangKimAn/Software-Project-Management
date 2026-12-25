@@ -153,7 +153,7 @@ class _FakeExchangeRateRepository implements ExchangeRateRepository {
 
 class _FakeAuthRepository implements AuthRepository {
   User? user;
-  _FakeAuthRepository();
+  _FakeAuthRepository({this.user});
 
   @override
   Future<User?> getCurrentUser() async => user;
@@ -904,7 +904,17 @@ void main() {
               preferencesServiceProvider.overrideWithValue(prefs),
               exchangeRateRepositoryProvider.overrideWithValue(fxRepo),
               bookingRepositoryProvider.overrideWithValue(bookingRepo),
-              authRepositoryProvider.overrideWithValue(_FakeAuthRepository()),
+              authRepositoryProvider.overrideWithValue(
+                _FakeAuthRepository(
+                  user: const User(
+                    id: 'guest-901',
+                    email: 'guest@thepalmvilla.vn',
+                    firstName: 'Guest',
+                    lastName: 'User',
+                    role: 'guest',
+                  ),
+                ),
+              ),
               currencyClockProvider.overrideWithValue(() => _fixedNowUtc),
             ],
             child: Consumer(
@@ -1034,7 +1044,17 @@ void main() {
               preferencesServiceProvider.overrideWithValue(prefs),
               exchangeRateRepositoryProvider.overrideWithValue(fxRepo),
               bookingRepositoryProvider.overrideWithValue(bookingRepo),
-              authRepositoryProvider.overrideWithValue(_FakeAuthRepository()),
+              authRepositoryProvider.overrideWithValue(
+                _FakeAuthRepository(
+                  user: const User(
+                    id: 'guest-901',
+                    email: 'guest@thepalmvilla.vn',
+                    firstName: 'Guest',
+                    lastName: 'User',
+                    role: 'guest',
+                  ),
+                ),
+              ),
               currencyClockProvider.overrideWithValue(() => _fixedNowUtc),
             ],
             child: _buildTestRouterApp(
@@ -1097,8 +1117,17 @@ void main() {
                   preferencesServiceProvider.overrideWithValue(prefs),
                   exchangeRateRepositoryProvider.overrideWithValue(fxRepo),
                   bookingRepositoryProvider.overrideWithValue(bookingRepo),
-                  authRepositoryProvider
-                      .overrideWithValue(_FakeAuthRepository()),
+                  authRepositoryProvider.overrideWithValue(
+                    _FakeAuthRepository(
+                      user: const User(
+                        id: 'guest-901',
+                        email: 'guest@thepalmvilla.vn',
+                        firstName: 'Guest',
+                        lastName: 'User',
+                        role: 'guest',
+                      ),
+                    ),
+                  ),
                   currencyClockProvider.overrideWithValue(() => _fixedNowUtc),
                 ],
                 child: MediaQuery(
@@ -1143,7 +1172,17 @@ void main() {
               preferencesServiceProvider.overrideWithValue(prefs),
               exchangeRateRepositoryProvider.overrideWithValue(fxRepo),
               bookingRepositoryProvider.overrideWithValue(bookingRepo),
-              authRepositoryProvider.overrideWithValue(_FakeAuthRepository()),
+              authRepositoryProvider.overrideWithValue(
+                _FakeAuthRepository(
+                  user: const User(
+                    id: 'guest-901',
+                    email: 'guest@thepalmvilla.vn',
+                    firstName: 'Guest',
+                    lastName: 'User',
+                    role: 'guest',
+                  ),
+                ),
+              ),
               currencyClockProvider.overrideWithValue(() => _fixedNowUtc),
               fxFeatureEnabledProvider.overrideWithValue(false),
             ],

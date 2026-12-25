@@ -112,7 +112,7 @@ class _PaymentVerificationCardState extends State<PaymentVerificationCard>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
       if (_effectiveStatus == 'pending' || _effectiveStatus == 'unverified') {
-        _verifyTransaction(resetPollCount: false);
+        _verifyTransaction(resetPollCount: true);
       }
     }
   }
@@ -327,7 +327,9 @@ class _PaymentVerificationCardState extends State<PaymentVerificationCard>
 
     final canRetryPayment = (_effectiveStatus == 'failed' ||
             _effectiveStatus == 'cancelled' ||
-            _effectiveStatus == 'pending') &&
+            _effectiveStatus == 'pending' ||
+            (_effectiveStatus == 'unverified' &&
+                _bookingRecord?.canPayNow == true)) &&
         effectiveBookingId.isNotEmpty &&
         (_bookingRecord == null || _bookingRecord!.canPayNow);
 

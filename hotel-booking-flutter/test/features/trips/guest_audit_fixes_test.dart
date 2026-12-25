@@ -271,9 +271,13 @@ void main() {
         'status': 'paid',
         'paymentStatus': 'paid',
       });
-      // Vietnam time 2026-10-05 01:00 ICT == 2026-10-04 18:00 UTC -> todayVn == 2026-10-05 >= checkOutDate
-      final nowVnCheckoutDay = DateTime.utc(2026, 10, 4, 18, 0);
-      expect(pastPaidBooking.effectiveStatusAt(nowVnCheckoutDay), 'completed');
+      // Trước 12:00 trưa giờ Việt Nam ngày trả phòng (2026-10-05 11:59 ICT == 2026-10-05 04:59 UTC) -> giữ nguyên 'paid'
+      final morningOfCheckoutUtc = DateTime.utc(2026, 10, 5, 4, 59);
+      expect(pastPaidBooking.effectiveStatusAt(morningOfCheckoutUtc), 'paid');
+
+      // Từ 12:00 trưa giờ Việt Nam ngày trả phòng (2026-10-05 12:00 ICT == 2026-10-05 05:00 UTC) -> tự động chuyển 'completed'
+      final noonOfCheckoutUtc = DateTime.utc(2026, 10, 5, 5, 0);
+      expect(pastPaidBooking.effectiveStatusAt(noonOfCheckoutUtc), 'completed');
 
       // Before checkOutDate in Vietnam time -> remains 'paid'
       final beforeCheckoutUtc = DateTime.utc(2026, 10, 3, 12, 0);

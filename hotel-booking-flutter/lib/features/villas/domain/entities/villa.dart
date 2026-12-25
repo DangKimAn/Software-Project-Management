@@ -591,13 +591,16 @@ class VillaDetailPricingCalculator {
       roomSubtotal = sum;
     }
     final extraGuests = (guestsCount - villa.includedGuests).clamp(0, 100);
+    final perNightExtraGuestFee = extraGuests * villa.extraGuestFeeVnd * nights;
     final flatSurcharge =
         guestsCount > villa.includedGuests ? villa.surchargeAmountVnd : 0;
-    final extraGuestTotal =
-        extraGuests * villa.extraGuestFeeVnd * nights + flatSurcharge;
+    final extraGuestTotal = perNightExtraGuestFee + flatSurcharge;
     final cleaningFee = villa.cleaningFeeVnd;
+    // Giải thuật tính phí dịch vụ đồng bộ 100% với `booking-pricing.service.ts`:
+    // Chỉ nhân `serviceFeePct` trên `accommodationAmount = roomSubtotal + perNightExtraGuestFee`,
+    // KHÔNG cộng `flatSurcharge` vào cơ sở tính phần trăm phí dịch vụ.
     final serviceFee = (villa.serviceFeePct != null && villa.serviceFeePct! > 0)
-        ? ((roomSubtotal + extraGuestTotal) * villa.serviceFeePct! / 100)
+        ? ((roomSubtotal + perNightExtraGuestFee) * villa.serviceFeePct! / 100)
             .round()
         : villa.serviceFeeVnd;
     final gross = roomSubtotal + extraGuestTotal + cleaningFee + serviceFee;
