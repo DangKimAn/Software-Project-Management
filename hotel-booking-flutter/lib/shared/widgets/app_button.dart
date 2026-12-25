@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import '../../core/haptics/app_haptics.dart';
+import '../animations/pressable_scale.dart';
 
 /// Các biến thể phân cấp thị giác của nút bấm chuẩn `AppButton`.
 enum AppButtonVariant {
@@ -81,10 +83,16 @@ class AppButton extends StatelessWidget {
   /// Dựng nút theo biến thể tương ứng với chiều cao sàn `>= 48dp` và lớp chồng `Stack` chống xê dịch khi tải.
   @override
   Widget build(BuildContext context) {
-    // Giải thuật bảo toàn kích thước nút trong trạng thái tải (Zero-CLS Loading Stack):
-    // Ẩn dòng nhãn bằng Opacity = 0 thay vì gỡ khỏi cây bố cục để giữ nguyên khung kích thước nội tại,
-    // đồng thời đặt vòng quay tiến trình ở tâm và dùng giá trị tĩnh 0.75 khi bật giảm chuyển động.
-    final callback = isLoading ? null : onPressed;
+    // Giải thuật bảo toàn kích thước nút không dùng Opacity saveLayer (Zero-CLS Loading Stack)
+    // kết hợp phản hồi thu phóng Apple PressableScale và xúc giác nhẹ AppHaptics.light:
+    // Dùng Visibility(maintainSize: true, maintainAnimation: true, maintainState: true) thay cho Opacity(0)
+    // để tránh cấp phát bộ đệm offscreen trong lúc nút hiển thị vòng quay tiến trình.
+    final VoidCallback? callback = (isLoading || onPressed == null)
+        ? null
+        : () {
+            AppHaptics.light();
+            onPressed!.call();
+          };
     final content = Semantics(
       label: semanticLabel ?? text,
       liveRegion: isLoading,
@@ -93,16 +101,20 @@ class AppButton extends StatelessWidget {
         alignment: Alignment.center,
         children: [
           // Preserve label dimensions while loading so surrounding content stays still.
-          Opacity(
-              opacity: isLoading ? 0 : 1,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  if (icon != null) ...[icon!, const SizedBox(width: 8)],
-                  Flexible(child: Text(text, textAlign: TextAlign.center)),
-                ],
-              )),
+          Visibility(
+            visible: !isLoading,
+            maintainSize: true,
+            maintainAnimation: true,
+            maintainState: true,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (icon != null) ...[icon!, const SizedBox(width: 8)],
+                Flexible(child: Text(text, textAlign: TextAlign.center)),
+              ],
+            ),
+          ),
           if (isLoading)
             SizedBox(
                 width: 22,
@@ -121,12 +133,19 @@ class AppButton extends StatelessWidget {
         OutlinedButton(onPressed: callback, child: content),
       AppButtonVariant.ghost => TextButton(onPressed: callback, child: content),
     };
-    return SizedBox(
+    final sizedButton = SizedBox(
         width: width ?? double.infinity,
         child: ConstrainedBox(
           constraints: BoxConstraints(minHeight: math.max(48, height)),
           child: button,
         ));
+    if (callback == null) {
+      return sizedButton;
+    }
+    return PressableScale(
+      scaleDown: 0.98,
+      child: sizedButton,
+    );
   }
 }
 

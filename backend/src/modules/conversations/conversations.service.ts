@@ -9,7 +9,7 @@ import Message, { MessageAttachment, MessageDocument, MessageType } from "../../
 import { emitMessageNew } from "../../socket/socket";
 import { sendPushToUser } from "../../services/fcm-push.service";
 import { sanitizeAndModerateText, sanitizeUserText } from "../../common/text-moderation";
-import { assertBasicUserExists } from "../users/user-access.service";
+import { assertActiveUserExists, userHasRole } from "../users/user-access.service";
 import type { AuthenticatedUser } from "../auth/auth.service";
 
 export type ConversationQuery = {
@@ -659,7 +659,7 @@ const createMessageInTransaction = async (
 
     await Conversation.update(
         {
-            lastMessage: content || (messageType === "image" ? "📷 [Hình ảnh]" : "[Tệp đính kèm]"),
+            lastMessage: content || (messageType === "image" ? "[Hình ảnh]" : "[Tệp đính kèm]"),
             lastMessageAt: now,
         },
         {
@@ -795,8 +795,79 @@ export const createConversation = async (user: AuthenticatedUser, input: CreateC
                 hostUserId = supportAdminId;
             }
         } else if (!bookingId) {
-            hostUserId = input.participantId ?? input.hostUserId ?? null;
-            guestUserId = currentUserId;
+            // Giải thuật kiểm tra phân quyền mở hội thoại trực tiếp 1-1 theo `participantId`/`hostUserId`:
+            // - Xác minh người nhận đang hoạt động (`assertActiveUserExists`).
+            // - Nếu người gọi không phải Quản trị viên, yêu cầu đối phương thuộc vai trò Host/Admin hoặc hai bên
+            //   đã từng có đơn đặt phòng / hội thoại chung, đồng thời gán đúng chiều `guestUserId`/`hostUserId`
+            //   khi Chủ nhà chủ động mở hội thoại với Khách lưu trú.
+            const directTargetUserId = input.participantId ?? input.hostUserId ?? null;
+            if (!directTargetUserId) {
+                throw new ApiError(422, "Validation error", [
+                    {
+                        path: "participantId",
+                        msg: "participantId is required",
+                    },
+                ]);
+            }
+            if (directTargetUserId === currentUserId) {
+                throw new ApiError(403, "Bạn không thể nhắn tin cho chính mình.");
+            }
+
+            await assertActiveUserExists(directTargetUserId, transaction);
+
+            const callerIsAdmin = Boolean(user.roles?.includes("admin"));
+            const callerIsHost = Boolean(user.roles?.includes("host"));
+            const [targetIsHost, targetIsAdmin] = await Promise.all([
+                userHasRole(directTargetUserId, "host", transaction),
+                userHasRole(directTargetUserId, "admin", transaction),
+            ]);
+
+            if (!callerIsAdmin && !targetIsHost && !targetIsAdmin) {
+                const sharedRelationshipRows = await sequelize.query<{ hasRelation: number }>(
+                    `
+                    SELECT 1 AS hasRelation
+                    FROM bookings
+                    WHERE (guest_user_id = ? AND host_user_id = ?)
+                       OR (guest_user_id = ? AND host_user_id = ?)
+                    LIMIT 1
+                    `,
+                    {
+                        replacements: [
+                            currentUserId,
+                            directTargetUserId,
+                            directTargetUserId,
+                            currentUserId,
+                        ],
+                        type: QueryTypes.SELECT,
+                        transaction,
+                    },
+                );
+                const pairKeyCheck = buildPairDedupeKey(currentUserId, directTargetUserId);
+                const existingSharedConv = await Conversation.findOne({
+                    where: {
+                        [Op.or]: [
+                            { dedupeKey: pairKeyCheck },
+                            { guestUserId: currentUserId, hostUserId: directTargetUserId },
+                            { guestUserId: directTargetUserId, hostUserId: currentUserId },
+                        ],
+                    },
+                    transaction,
+                });
+                if (sharedRelationshipRows.length === 0 && !existingSharedConv) {
+                    throw new ApiError(
+                        403,
+                        "Bạn chỉ có thể nhắn tin trực tiếp với Chủ nhà, Quản trị viên hoặc người có giao dịch đặt phòng chung.",
+                    );
+                }
+            }
+
+            if (callerIsHost && !callerIsAdmin && !targetIsHost && !targetIsAdmin) {
+                hostUserId = currentUserId;
+                guestUserId = directTargetUserId;
+            } else {
+                hostUserId = directTargetUserId;
+                guestUserId = currentUserId;
+            }
         }
 
         if (!hostUserId) {
@@ -810,12 +881,12 @@ export const createConversation = async (user: AuthenticatedUser, input: CreateC
 
         const participants = ensureTwoPartyConversation(guestUserId, hostUserId);
 
-        if (!bookingId && !input.support && currentUserId === hostUserId) {
+        if (!bookingId && !input.support && currentUserId === hostUserId && !user.roles?.includes("host")) {
             throw new ApiError(403, "Bạn không thể nhắn tin cho chính chỗ nghỉ của mình.");
         }
 
         const targetOtherUserId = currentUserId === hostUserId ? guestUserId : hostUserId;
-        await assertBasicUserExists(targetOtherUserId, transaction);
+        await assertActiveUserExists(targetOtherUserId, transaction);
 
         const dedupeKey = bookingId
             ? `booking:${bookingId}`
@@ -825,19 +896,29 @@ export const createConversation = async (user: AuthenticatedUser, input: CreateC
         const legacyDedupeKey = bookingId
             ? dedupeKey
             : buildPairDedupeKey(participants.guestUserId, participants.hostUserId, listingId ?? undefined);
+
+        // Giải thuật tra cứu hội thoại hiện có an toàn không ghi đè `bookingOrderId` của đơn khác:
+        // Chỉ tái sử dụng hội thoại theo `(listingId, guestUserId, hostUserId)` khi bản ghi chưa gắn với đơn khác (`bookingOrderId IS NULL`)
+        // hoặc trùng đúng `bookingId` hiện tại.
+        const fallbackPairWhere: Record<string, unknown> = {
+            listingId,
+            guestUserId: participants.guestUserId,
+            hostUserId: participants.hostUserId,
+            bookingOrderId: bookingId ? { [Op.or]: [null, bookingId] } : null,
+        };
         const existingConversation = await Conversation.findOne({
             where: {
                 [Op.or]: [
                     { dedupeKey: { [Op.in]: [dedupeKey, legacyDedupeKey] } },
-                    {
-                        listingId,
-                        guestUserId: participants.guestUserId,
-                        hostUserId: participants.hostUserId,
-                    },
+                    fallbackPairWhere,
                 ],
             },
             transaction,
         });
+
+        const normalizedFirstMessage = input.firstMessage?.trim()
+            ? normalizeMessageContent(input.firstMessage)
+            : "";
 
         if (existingConversation) {
             const existingGuestUserId = Number(existingConversation.guestUserId);
@@ -854,13 +935,19 @@ export const createConversation = async (user: AuthenticatedUser, input: CreateC
                       }
                     : participants;
 
+            const preservedBookingOrderId = existingConversation.bookingOrderId ?? bookingId;
+            const preservedDedupeKey =
+                existingConversation.bookingOrderId != null && !bookingId
+                    ? existingConversation.dedupeKey
+                    : dedupeKey;
+
             await existingConversation.update(
                 {
-                    listingId,
+                    listingId: existingConversation.listingId ?? listingId,
                     guestUserId: nextParticipants.guestUserId,
                     hostUserId: nextParticipants.hostUserId,
-                    bookingOrderId: bookingId ?? existingConversation.bookingOrderId,
-                    dedupeKey,
+                    bookingOrderId: preservedBookingOrderId,
+                    dedupeKey: preservedDedupeKey,
                 },
                 { transaction },
             );
@@ -871,9 +958,30 @@ export const createConversation = async (user: AuthenticatedUser, input: CreateC
                 transaction,
             );
 
+            let sentFirstMessage: MessageDocument | null = null;
+            if (normalizedFirstMessage) {
+                sentFirstMessage = await createMessageInTransaction(
+                    Number(existingConversation.conversationId),
+                    currentUserId,
+                    normalizedFirstMessage,
+                    "text",
+                    [],
+                    transaction,
+                );
+            }
+
+            const receiverUserId =
+                currentUserId === nextParticipants.guestUserId
+                    ? nextParticipants.hostUserId
+                    : nextParticipants.guestUserId;
+
             return {
                 conversationId: Number(existingConversation.conversationId),
                 created: false,
+                firstMessage: sentFirstMessage,
+                receiverUserId,
+                guestUserId: nextParticipants.guestUserId,
+                hostUserId: nextParticipants.hostUserId,
             };
         }
 
@@ -913,26 +1021,75 @@ export const createConversation = async (user: AuthenticatedUser, input: CreateC
             },
         );
 
-        if (input.firstMessage?.trim()) {
-            const firstMessage = normalizeMessageContent(input.firstMessage);
-            await createMessageInTransaction(
+        let sentFirstMessage: MessageDocument | null = null;
+        if (normalizedFirstMessage) {
+            sentFirstMessage = await createMessageInTransaction(
                 conversation.conversationId,
                 currentUserId,
-                firstMessage,
+                normalizedFirstMessage,
                 "text",
                 [],
                 transaction,
             );
         }
 
+        const receiverUserId =
+            currentUserId === participants.guestUserId
+                ? participants.hostUserId
+                : participants.guestUserId;
+
         return {
             conversationId: Number(conversation.conversationId),
             created: true,
+            firstMessage: sentFirstMessage,
+            receiverUserId,
+            guestUserId: participants.guestUserId,
+            hostUserId: participants.hostUserId,
         };
     });
 
+    const conversation = await getConversationForUser(result.conversationId, currentUserId);
+
+    // Sau khi giao dịch CSDL đã commit thành công, phát sự kiện realtime Socket.IO và thông báo đẩy FCM cho `firstMessage` (nếu có).
+    if (result.firstMessage) {
+        const serializedFirstMessage = serializeMessage(result.firstMessage);
+        emitMessageNew({
+            conversationId: result.conversationId,
+            senderUserId: currentUserId,
+            message: serializedFirstMessage,
+            conversation: {
+                id: conversation.id,
+                conversationId: conversation.conversationId,
+                lastMessage: conversation.lastMessage,
+                lastMessageAt: conversation.lastMessageAt,
+                guestUserId: result.guestUserId,
+                hostUserId: result.hostUserId,
+            },
+            receiverUserId: result.receiverUserId,
+        });
+
+        const senderDisplayName = user.name?.trim() || "Tin nhắn mới";
+        const listingSuffix = conversation.listing?.title ? ` • ${conversation.listing.title}` : "";
+        void sendPushToUser(result.receiverUserId, {
+            title: `${senderDisplayName}${listingSuffix}`,
+            body: serializedFirstMessage.content,
+            actionUrl:
+                result.receiverUserId === result.hostUserId
+                    ? "/chu-nha/tin-nhan"
+                    : `/tin-nhan?conversationId=${result.conversationId}`,
+            eventType: "MESSAGE_NEW",
+            targetType: "conversation",
+            targetId: result.conversationId,
+            data: {
+                conversationId: result.conversationId,
+                messageId: serializedFirstMessage.messageId,
+                senderUserId: currentUserId,
+            },
+        });
+    }
+
     return {
-        conversation: await getConversationForUser(result.conversationId, currentUserId),
+        conversation,
         created: result.created,
     };
 };
@@ -1055,6 +1212,16 @@ export const sendConversationMessage = async (
 ) => {
     const userId = getCurrentUserId(user);
     const messageType = input.messageType ?? (input.attachments && input.attachments.length > 0 ? "image" : "text");
+
+    if (messageType === "system") {
+        throw new ApiError(422, "Validation error", [
+            {
+                path: "messageType",
+                msg: "system messages cannot be sent by users",
+            },
+        ]);
+    }
+
     const content = normalizeMessageContent(input.content, true);
     const attachments = normalizeAttachments(input.attachments ?? [], messageType);
 

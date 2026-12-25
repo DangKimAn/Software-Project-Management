@@ -225,24 +225,26 @@ class User {
     );
   }
 
-  /// Tạo bản sao `User` bất biến với các trường hồ sơ được cập nhật mới.
+  static const Object _unset = Object();
+
+  /// Tạo bản sao `User` bất biến với các trường hồ sơ được cập nhật mới (hỗ trợ truyền `null` tường minh để xóa trường tùy chọn).
   User copyWith({
     String? firstName,
     String? lastName,
-    String? phone,
+    Object? phone = _unset,
     String? role,
     List<String>? roles,
-    String? avatarUrl,
+    Object? avatarUrl = _unset,
     bool? isVerified,
-    String? bio,
-    String? location,
-    String? job,
-    String? dreamDestination,
-    String? school,
+    Object? bio = _unset,
+    Object? location = _unset,
+    Object? job = _unset,
+    Object? dreamDestination = _unset,
+    Object? school = _unset,
     List<String>? languages,
-    int? joinedYear,
+    Object? joinedYear = _unset,
     String? status,
-    String? hostApplicationStatus,
+    Object? hostApplicationStatus = _unset,
     bool? isHostVerified,
   }) {
     return User(
@@ -250,21 +252,27 @@ class User {
       email: email,
       firstName: firstName ?? this.firstName,
       lastName: lastName ?? this.lastName,
-      phone: phone ?? this.phone,
+      phone: identical(phone, _unset) ? this.phone : phone as String?,
       role: role ?? this.role,
       roles: roles ?? this.roles,
-      avatarUrl: avatarUrl ?? this.avatarUrl,
+      avatarUrl:
+          identical(avatarUrl, _unset) ? this.avatarUrl : avatarUrl as String?,
       isVerified: isVerified ?? this.isVerified,
-      bio: bio ?? this.bio,
-      location: location ?? this.location,
-      job: job ?? this.job,
-      dreamDestination: dreamDestination ?? this.dreamDestination,
-      school: school ?? this.school,
+      bio: identical(bio, _unset) ? this.bio : bio as String?,
+      location:
+          identical(location, _unset) ? this.location : location as String?,
+      job: identical(job, _unset) ? this.job : job as String?,
+      dreamDestination: identical(dreamDestination, _unset)
+          ? this.dreamDestination
+          : dreamDestination as String?,
+      school: identical(school, _unset) ? this.school : school as String?,
       languages: languages ?? this.languages,
-      joinedYear: joinedYear ?? this.joinedYear,
+      joinedYear:
+          identical(joinedYear, _unset) ? this.joinedYear : joinedYear as int?,
       status: status ?? this.status,
-      hostApplicationStatus:
-          hostApplicationStatus ?? this.hostApplicationStatus,
+      hostApplicationStatus: identical(hostApplicationStatus, _unset)
+          ? this.hostApplicationStatus
+          : hostApplicationStatus as String?,
       isHostVerified: isHostVerified ?? this.isHostVerified,
     );
   }

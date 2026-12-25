@@ -43,7 +43,12 @@ class GuestPaymentScreen extends ConsumerStatefulWidget {
 class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
     with WidgetsBindingObserver {
   String _selectedMethod = 'vnpay'; // 'vnpay' | 'momo'
-  int _remainingSeconds = 0;
+  // Giải thuật cô lập đồng hồ đếm ngược thanh toán (`ValueNotifier<int>`):
+  // Mỗi nhịp 1 giây chỉ cập nhật ô `MM:SS` trong `RepaintBoundary` mà không rebuild toàn màn hình thanh toán;
+  // chỉ gọi `setState` đúng 1 lần khi đồng hồ chạm `0` để khóa nút thanh toán.
+  final ValueNotifier<int> _remainingSecondsNotifier = ValueNotifier<int>(0);
+  int get _remainingSeconds => _remainingSecondsNotifier.value;
+  set _remainingSeconds(int value) => _remainingSecondsNotifier.value = value;
   Timer? _countdownTimer;
   String? _initializedForBookingKey;
   bool _isProcessing = false;
@@ -79,6 +84,7 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _countdownTimer?.cancel();
+    _remainingSecondsNotifier.dispose();
     super.dispose();
   }
 
@@ -143,11 +149,13 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
   }
 
   // Giải thuật đồng bộ bộ đếm ngược giữ chỗ trên màn hình thanh toán (`_syncCountdown`):
-  // Khởi chạy `Timer.periodic` mỗi giây cập nhật số giây còn lại từ `booking.computeRemainingPaymentSeconds()`;
-  // khi chạm mốc `0` sẽ dừng đồng hồ ngay để vô hiệu hóa thao tác gửi thanh toán muộn.
+  // Khi đã có mốc `paymentDeadline` tuyệt đối thì không ghép `remainingPaymentSeconds` vào khóa định danh để tránh reset Timer thừa;
+  // khởi chạy `Timer.periodic` mỗi giây cập nhật số giây còn lại từ `booking.computeRemainingPaymentSeconds()`,
+  // dừng ngay khi chạm `0` để vô hiệu hóa thao tác gửi thanh toán muộn.
   void _syncCountdown(Booking booking) {
-    final bookingKey =
-        '${booking.id}_${booking.status}_${booking.paymentStatus}_${booking.paymentDeadline?.toIso8601String()}_${booking.remainingPaymentSeconds}';
+    final bookingKey = booking.paymentDeadline != null
+        ? '${booking.id}_${booking.status}_${booking.paymentStatus}_${booking.paymentDeadline!.toIso8601String()}'
+        : '${booking.id}_${booking.status}_${booking.paymentStatus}_${booking.remainingPaymentSeconds}';
     if (_initializedForBookingKey == bookingKey) return;
     _initializedForBookingKey = bookingKey;
 
@@ -169,15 +177,15 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
         if (next <= 0) {
           timer.cancel();
           setState(() => _remainingSeconds = 0);
-        } else {
-          setState(() => _remainingSeconds = next);
+        } else if (next != _remainingSeconds) {
+          _remainingSeconds = next;
         }
       } else {
         if (_remainingSeconds <= 1) {
           timer.cancel();
           setState(() => _remainingSeconds = 0);
         } else {
-          setState(() => _remainingSeconds--);
+          _remainingSeconds = _remainingSeconds - 1;
         }
       }
     });
@@ -211,17 +219,17 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
   ) async {
     if (_isProcessing) return;
 
-    if (booking.isPaid) {
+    if (booking.isCancelled && !booking.isExpired) {
       setState(() {
-        _errorMessage = 'Đơn đặt phòng này đã được thanh toán.';
+        _errorMessage =
+            'Đơn đặt phòng đã kết thúc hoặc bị hủy (${booking.statusDisplay}). Không thể tiếp tục thanh toán.';
       });
       return;
     }
 
-    if (booking.isCancelled && !booking.isExpired) {
+    if (booking.isActivePaid) {
       setState(() {
-        _errorMessage =
-            'Đơn đặt phòng đã bị hủy (${booking.statusDisplay}). Không thể tiếp tục thanh toán.';
+        _errorMessage = 'Đơn đặt phòng này đã được thanh toán.';
       });
       return;
     }
@@ -278,6 +286,21 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
       if (!mounted) return;
 
       final rawUrl = paymentSession.paymentUrl?.trim() ?? '';
+      // Giải thuật xử lý phiên đã thanh toán sẵn / đơn 0 VND tự động quyết toán:
+      // Nếu máy chủ trả về phiên đã ở trạng thái `paid` và không có `paymentUrl`, chuyển thẳng sang trang biên lai đối soát.
+      if (rawUrl.isEmpty && paymentSession.isPaid) {
+        setState(() => _isProcessing = false);
+        ref.invalidate(myBookingsProvider);
+        ref.invalidate(bookingDetailProvider(widget.bookingId));
+        final effectiveAmount = paymentSession.amount > 0
+            ? paymentSession.amount
+            : booking.totalAmount;
+        context.go(
+          '/thanh-toan/ket-qua?bookingId=${booking.id}&paymentId=${paymentSession.paymentId}&method=${paymentSession.method}&status=pending&amount=$effectiveAmount',
+        );
+        return;
+      }
+
       final uri = Uri.tryParse(rawUrl);
       final isValidGatewayUrl =
           uri != null && UrlSecurityValidator.isValidPaymentGatewayUrl(rawUrl);
@@ -335,6 +358,15 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<AsyncValue<Booking?>>(
+      bookingDetailProvider(widget.bookingId),
+      (_, next) {
+        final booking = next.valueOrNull;
+        if (booking != null) {
+          _syncCountdown(booking);
+        }
+      },
+    );
     final bookingAsync = ref.watch(bookingDetailProvider(widget.bookingId));
     final methodsAsync = ref.watch(paymentMethodsProvider);
     final liveFormatter = ref.watch(moneyFormatterProvider);
@@ -402,15 +434,65 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
                     );
                   }
 
-                  _syncCountdown(booking);
+                  // Khởi động đồng bộ đồng hồ một lần sau khung hình đầu tiên nếu dữ liệu đã có sẵn trong cache provider.
+                  if (_initializedForBookingKey == null) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted) {
+                        _syncCountdown(booking);
+                      }
+                    });
+                  }
+                  final effStatus = booking.effectiveStatus;
+                  final isRefunded = effStatus == 'refunded';
+                  final isRefundPending = effStatus == 'refund_pending';
+                  final isActivePaid = booking.isActivePaid;
                   final pb = booking.priceBreakdown;
-                  final isHoldExpired = !booking.isPaid &&
-                      (_remainingSeconds <= 0 || booking.isExpired);
+                  final liveRemaining = _initializedForBookingKey == null
+                      ? booking.computeRemainingPaymentSeconds()
+                      : _remainingSeconds;
+                  final isHoldExpired = !isActivePaid &&
+                      !booking.isCancelled &&
+                      (liveRemaining <= 0 || booking.isExpired);
                   final canSubmit = booking.canPayNow &&
                       !isHoldExpired &&
                       selectedMeta.available &&
                       !_isProcessing &&
                       !_isVerifyingResume;
+
+                  // Giải thuật xác định sắc thái biểu ngữ trạng thái đơn thanh toán theo thứ tự ưu tiên chặt:
+                  // Xét hoàn tiền (`refunded`/`refund_pending`), hủy/từ chối và hết hạn TRƯỚC `isActivePaid`
+                  // để không bao giờ hiển thị xanh "Đã thanh toán thành công" cho đơn đã bị hủy hoặc hoàn tiền.
+                  final Color bannerBorderColor = isRefunded
+                      ? AppColors.borderSoft
+                      : (isRefundPending
+                          ? AppColors.warning.withValues(alpha: 0.45)
+                          : (booking.isCancelled || isHoldExpired
+                              ? AppColors.error.withValues(alpha: 0.35)
+                              : (isActivePaid
+                                  ? AppColors.success.withValues(alpha: 0.35)
+                                  : AppColors.borderSoft)));
+                  final IconData bannerIcon = isRefunded
+                      ? LucideIcons.check
+                      : (isRefundPending
+                          ? LucideIcons.refreshCw
+                          : (booking.isCancelled || isHoldExpired
+                              ? LucideIcons.timerOff
+                              : (isActivePaid
+                                  ? LucideIcons.circleCheck
+                                  : LucideIcons.clock)));
+                  final String bannerText = isRefunded
+                      ? 'Đơn đặt phòng đã được hoàn tiền (${booking.statusDisplay}).'
+                      : (isRefundPending
+                          ? 'Đơn đặt phòng đang được xử lý hoàn tiền (${booking.statusDisplay}).'
+                          : (booking.isCancelled && !booking.isExpired
+                              ? 'Đơn đặt phòng đã bị hủy (${booking.statusDisplay}).'
+                              : (isActivePaid
+                                  ? 'Đơn đặt phòng đã được thanh toán thành công.'
+                                  : (!isHoldExpired
+                                      ? 'Hệ thống đang giữ lịch phòng cho bạn. Hoàn tất thanh toán trong:'
+                                      : 'Thời gian giữ chỗ đã hết hạn.'))));
+                  final showCountdownPill =
+                      !isActivePaid && !booking.isCancelled && !isHoldExpired;
 
                   return SingleChildScrollView(
                     keyboardDismissBehavior:
@@ -441,14 +523,7 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
                                       color: AppColors.surfaceBase,
                                       borderRadius: BorderRadius.circular(14),
                                       border: Border.all(
-                                        color: booking.isPaid
-                                            ? AppColors.success
-                                                .withValues(alpha: 0.35)
-                                            : (isHoldExpired ||
-                                                    booking.isCancelled
-                                                ? AppColors.error
-                                                    .withValues(alpha: 0.35)
-                                                : AppColors.borderSoft),
+                                        color: bannerBorderColor,
                                       ),
                                     ),
                                     child: Row(
@@ -456,26 +531,14 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
                                           CrossAxisAlignment.center,
                                       children: [
                                         Icon(
-                                          booking.isPaid
-                                              ? LucideIcons.circleCheck
-                                              : (isHoldExpired ||
-                                                      booking.isCancelled
-                                                  ? LucideIcons.timerOff
-                                                  : LucideIcons.clock),
+                                          bannerIcon,
                                           size: 18,
                                           color: AppColors.iconStrong,
                                         ),
                                         const SizedBox(width: 10),
                                         Expanded(
                                           child: Text(
-                                            booking.isPaid
-                                                ? 'Đơn đặt phòng đã được thanh toán thành công.'
-                                                : (booking.isCancelled &&
-                                                        !booking.isExpired
-                                                    ? 'Đơn đặt phòng đã bị hủy (${booking.statusDisplay}).'
-                                                    : (!isHoldExpired
-                                                        ? 'Hệ thống đang giữ lịch phòng cho bạn. Hoàn tất thanh toán trong:'
-                                                        : 'Thời gian giữ chỗ đã hết hạn.')),
+                                            bannerText,
                                             style: const TextStyle(
                                               fontSize: 13,
                                               height: 1.35,
@@ -484,9 +547,7 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
                                             ),
                                           ),
                                         ),
-                                        if (!booking.isPaid &&
-                                            (!booking.isCancelled ||
-                                                booking.isExpired)) ...[
+                                        if (showCountdownPill) ...[
                                           const SizedBox(width: 10),
                                           Container(
                                             padding: const EdgeInsets.symmetric(
@@ -502,14 +563,23 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
                                                     .withValues(alpha: 0.25),
                                               ),
                                             ),
-                                            child: Text(
-                                              _formatCountdown(
-                                                _remainingSeconds,
-                                              ),
-                                              style: const TextStyle(
-                                                fontSize: 15,
-                                                fontWeight: FontWeight.w800,
-                                                color: AppColors.primary,
+                                            child: RepaintBoundary(
+                                              child:
+                                                  ValueListenableBuilder<int>(
+                                                valueListenable:
+                                                    _remainingSecondsNotifier,
+                                                builder: (_, secs, __) => Text(
+                                                  _formatCountdown(secs),
+                                                  style: const TextStyle(
+                                                    fontSize: 15,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: AppColors.primary,
+                                                    fontFeatures: [
+                                                      FontFeature
+                                                          .tabularFigures(),
+                                                    ],
+                                                  ),
+                                                ),
                                               ),
                                             ),
                                           ),
@@ -1093,14 +1163,20 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
                                   ],
 
                                   const SizedBox(height: 20),
-                                  if (booking.isPaid)
+                                  if (isActivePaid ||
+                                      isRefunded ||
+                                      isRefundPending ||
+                                      (booking.isCancelled &&
+                                          !booking.isExpired))
                                     SizedBox(
                                       width: double.infinity,
                                       child: ElevatedButton.icon(
                                         onPressed: () =>
                                             context.go('/account/trips'),
-                                        icon: const Icon(
-                                          LucideIcons.check,
+                                        icon: Icon(
+                                          isActivePaid
+                                              ? LucideIcons.check
+                                              : LucideIcons.arrowLeft,
                                           size: 18,
                                           color: Colors.white,
                                         ),

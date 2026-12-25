@@ -43,8 +43,10 @@ class AdminUserStatusClassification {
 /// Nhóm trạng thái xét duyệt hồ sơ đăng ký Host và Legacy Verifications.
 enum AdminReviewStatusKind {
   pending,
+  supplementRequired,
   approved,
   rejected,
+  revoked,
   closed,
 }
 
@@ -154,6 +156,15 @@ abstract final class AdminStatusHelper {
           badgeLabel: 'Chờ duyệt',
           canApproveOrReject: true,
         );
+      case 'supplement_required':
+      case 'needs_more_info':
+      case 'action_required':
+        return const AdminReviewStatusClassification(
+          kind: AdminReviewStatusKind.supplementRequired,
+          rawStatus: 'supplement_required',
+          badgeLabel: 'Yêu cầu bổ sung',
+          canApproveOrReject: false,
+        );
       case 'approved':
         return const AdminReviewStatusClassification(
           kind: AdminReviewStatusKind.approved,
@@ -166,6 +177,13 @@ abstract final class AdminStatusHelper {
           kind: AdminReviewStatusKind.rejected,
           rawStatus: 'rejected',
           badgeLabel: 'Đã từ chối',
+          canApproveOrReject: false,
+        );
+      case 'revoked':
+        return const AdminReviewStatusClassification(
+          kind: AdminReviewStatusKind.revoked,
+          rawStatus: 'revoked',
+          badgeLabel: 'Đã thu hồi',
           canApproveOrReject: false,
         );
       default:

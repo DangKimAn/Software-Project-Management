@@ -32,7 +32,7 @@ dependencies:
   intl: ^0.20.2
 
   # Icons (Lucide Icons compliant with The Palm Villa Design System)
-  lucide_icons_flutter: ^3.1.24
+  lucide_icons_flutter: ^4.0.4
 
   # Native Integrations (Zalo, Hotline, External Links, Google Sign-In, Media & Charts)
   url_launcher: ^6.3.1
@@ -72,73 +72,23 @@ flutter:
     - assets/images/
     - assets/images/banks/
     - assets/icons/
-    - assets/fonts/
 
+  # Giải thuật tối ưu gói phông chữ Apple SF Pro (Font Weight Pruning):
+  # Chỉ đóng gói đúng 10 tệp trọng số đang sử dụng thực tế trong ứng dụng (w400/w500/w600/w700, Italic và Rounded Semibold)
+  # thay vì toàn bộ 48 tệp (114 MB), giúp giảm >80% dung lượng tải khởi động trên Web/Mobile mà vẫn bảo toàn 100% chuẩn kiểu chữ.
   fonts:
     - family: SF Pro Display
       fonts:
-        - asset: assets/fonts/SF-Pro-Display-Ultralight.otf
-          weight: 100
-        - asset: assets/fonts/SF-Pro-Display-UltralightItalic.otf
-          weight: 100
-          style: italic
-        - asset: assets/fonts/SF-Pro-Display-Thin.otf
-          weight: 200
-        - asset: assets/fonts/SF-Pro-Display-ThinItalic.otf
-          weight: 200
-          style: italic
-        - asset: assets/fonts/SF-Pro-Display-Light.otf
-          weight: 300
-        - asset: assets/fonts/SF-Pro-Display-LightItalic.otf
-          weight: 300
-          style: italic
         - asset: assets/fonts/SF-Pro-Display-Regular.otf
           weight: 400
-        - asset: assets/fonts/SF-Pro-Display-RegularItalic.otf
-          weight: 400
-          style: italic
         - asset: assets/fonts/SF-Pro-Display-Medium.otf
           weight: 500
-        - asset: assets/fonts/SF-Pro-Display-MediumItalic.otf
-          weight: 500
-          style: italic
         - asset: assets/fonts/SF-Pro-Display-Semibold.otf
           weight: 600
-        - asset: assets/fonts/SF-Pro-Display-SemiboldItalic.otf
-          weight: 600
-          style: italic
         - asset: assets/fonts/SF-Pro-Display-Bold.otf
           weight: 700
-        - asset: assets/fonts/SF-Pro-Display-BoldItalic.otf
-          weight: 700
-          style: italic
-        - asset: assets/fonts/SF-Pro-Display-Heavy.otf
-          weight: 800
-        - asset: assets/fonts/SF-Pro-Display-HeavyItalic.otf
-          weight: 800
-          style: italic
-        - asset: assets/fonts/SF-Pro-Display-Black.otf
-          weight: 900
-        - asset: assets/fonts/SF-Pro-Display-BlackItalic.otf
-          weight: 900
-          style: italic
     - family: SF Pro Text
       fonts:
-        - asset: assets/fonts/SF-Pro-Text-Ultralight.otf
-          weight: 100
-        - asset: assets/fonts/SF-Pro-Text-UltralightItalic.otf
-          weight: 100
-          style: italic
-        - asset: assets/fonts/SF-Pro-Text-Thin.otf
-          weight: 200
-        - asset: assets/fonts/SF-Pro-Text-ThinItalic.otf
-          weight: 200
-          style: italic
-        - asset: assets/fonts/SF-Pro-Text-Light.otf
-          weight: 300
-        - asset: assets/fonts/SF-Pro-Text-LightItalic.otf
-          weight: 300
-          style: italic
         - asset: assets/fonts/SF-Pro-Text-Regular.otf
           weight: 400
         - asset: assets/fonts/SF-Pro-Text-RegularItalic.otf
@@ -146,53 +96,11 @@ flutter:
           style: italic
         - asset: assets/fonts/SF-Pro-Text-Medium.otf
           weight: 500
-        - asset: assets/fonts/SF-Pro-Text-MediumItalic.otf
-          weight: 500
-          style: italic
         - asset: assets/fonts/SF-Pro-Text-Semibold.otf
           weight: 600
-        - asset: assets/fonts/SF-Pro-Text-SemiboldItalic.otf
-          weight: 600
-          style: italic
         - asset: assets/fonts/SF-Pro-Text-Bold.otf
           weight: 700
-        - asset: assets/fonts/SF-Pro-Text-BoldItalic.otf
-          weight: 700
-          style: italic
-        - asset: assets/fonts/SF-Pro-Text-Heavy.otf
-          weight: 800
-        - asset: assets/fonts/SF-Pro-Text-HeavyItalic.otf
-          weight: 800
-          style: italic
-        - asset: assets/fonts/SF-Pro-Text-Black.otf
-          weight: 900
-        - asset: assets/fonts/SF-Pro-Text-BlackItalic.otf
-          weight: 900
-          style: italic
     - family: SF Pro Rounded
       fonts:
-        - asset: assets/fonts/SF-Pro-Rounded-Ultralight.otf
-          weight: 100
-        - asset: assets/fonts/SF-Pro-Rounded-Thin.otf
-          weight: 200
-        - asset: assets/fonts/SF-Pro-Rounded-Light.otf
-          weight: 300
-        - asset: assets/fonts/SF-Pro-Rounded-Regular.otf
-          weight: 400
-        - asset: assets/fonts/SF-Pro-Rounded-Medium.otf
-          weight: 500
         - asset: assets/fonts/SF-Pro-Rounded-Semibold.otf
           weight: 600
-        - asset: assets/fonts/SF-Pro-Rounded-Bold.otf
-          weight: 700
-        - asset: assets/fonts/SF-Pro-Rounded-Heavy.otf
-          weight: 800
-        - asset: assets/fonts/SF-Pro-Rounded-Black.otf
-          weight: 900
-    - family: SF Pro
-      fonts:
-        - asset: assets/fonts/SF-Pro.ttf
-          weight: 400
-        - asset: assets/fonts/SF-Pro-Italic.ttf
-          weight: 400
-          style: italic

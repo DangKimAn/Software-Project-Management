@@ -54,13 +54,36 @@ export const claimNextPendingSheetSyncJob = async (
         return null;
     }
 
+    // Chặn poison job lặp vô tận sau khi hết hạn thuê bao (`attempts >= maxAttempts`):
+    // Đánh dấu thất bại vĩnh viễn và giải phóng khóa thay vì tiếp tục giành lại.
+    const currentAttempts = Number(candidate.attempts ?? 0);
+    const maxAttempts = Number(candidate.maxAttempts ?? 5);
+    if (currentAttempts >= maxAttempts) {
+        await HostSheetSyncJob.update(
+            {
+                status: "failed",
+                lastError: "Exceeded max retry attempts after lease expiration",
+                lockedBy: null,
+                lockedUntil: null,
+                completedAt: now,
+            },
+            {
+                where: {
+                    jobId: candidate.jobId,
+                    status: candidate.status,
+                },
+            },
+        );
+        return null;
+    }
+
     const leaseUntil = new Date(now.getTime() + JOB_CLAIM_LEASE_MS);
     const [claimedCount] = await HostSheetSyncJob.update(
         {
             status: "processing",
             lockedBy: workerId,
             lockedUntil: leaseUntil,
-            attempts: Number(candidate.attempts ?? 0) + 1,
+            attempts: currentAttempts + 1,
         },
         {
             where: {
@@ -120,6 +143,10 @@ export const processClaimedSheetSyncJob = async (
         const forceConfirm =
             job.jobType === "manual_sync" || mode === "initialize";
 
+        // Ghi nhận mốc bắt đầu TRƯỚC khi đọc DB/Google Sheets để bước gộp hàng đợi (coalesce)
+        // không bao giờ nuốt nhầm sự kiện mới phát sinh trong lúc đồng bộ đang chạy.
+        const syncStartedAt = new Date();
+
         const result = await runHostSheetSyncCycle(job.hostUserId, {
             mode,
             trigger: job.jobType,
@@ -144,7 +171,8 @@ export const processClaimedSheetSyncJob = async (
         job.completedAt = new Date();
         await job.save();
 
-        // Coalesce any duplicate pending jobs of lower/equal urgency that were covered by this fresh DB sync!
+        // Coalesce ONLY pending jobs created strictly before syncStartedAt - 1000ms (chống mất sự kiện đồng thời).
+        const coalesceCutoff = new Date(syncStartedAt.getTime() - 1_000);
         await HostSheetSyncJob.update(
             {
                 status: "succeeded",
@@ -158,7 +186,7 @@ export const processClaimedSheetSyncJob = async (
                         [Op.in]: ["periodic_poll", "booking_changed", "app_calendar_updated", "listing_updated"],
                     },
                     createdAt: {
-                        [Op.lte]: job.updatedAt ?? new Date(),
+                        [Op.lt]: coalesceCutoff,
                     },
                 },
             },

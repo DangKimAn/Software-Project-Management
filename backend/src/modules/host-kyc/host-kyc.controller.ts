@@ -1,5 +1,6 @@
 // CONFLICT-RESOLVED: Hợp nhất tầng Controller của 3 module KYC (`host-applications`, `host-onboarding`, `verifications`)
 // về một tệp điều phối duy nhất, gọi trực tiếp các mô-đun dịch vụ cụ thể để bảo toàn khả năng monkey-patch trong kiểm thử.
+import { pipeline } from "node:stream";
 import type { RequestHandler } from "express";
 
 import { ApiError } from "../../common/api-error";
@@ -11,13 +12,15 @@ import {
     getValidatedParams,
     getValidatedQuery,
 } from "../../common/validation";
+import { logger } from "../../config/logger";
+import HostIdentityDocument from "../../models/host-identity-document";
 import { authenticate } from "../../middlewares/authenticate.middleware";
 import { requireActiveUser } from "../../middlewares/require-active-user.middleware";
 import { requireRole } from "../../middlewares/require-role.middleware";
 import * as hostApplicationService from "./host-application.service";
 import * as hostVerificationService from "./host-verification.service";
 
-const adminStatusValues = new Set(["pending", "approved", "rejected", "all"]);
+const adminStatusValues = new Set(["pending", "approved", "rejected", "supplement_required", "all"]);
 
 const getFieldFile = (
     files: Express.Request["files"],
@@ -87,24 +90,37 @@ export const authenticateAdminHostDocumentStream: RequestHandler = (req, res, ne
                 try {
                     const headerToken = req.get("x-document-stream-token")?.trim() ?? "";
                     if (headerToken) {
-                        const applicationId = parsePositiveIntParam(
-                            req.params.applicationId,
-                            "applicationId",
-                        );
                         const documentId = parsePositiveIntParam(
                             req.params.documentId,
                             "documentId",
                         );
-                        const verified = hostApplicationService.verifyHostDocStreamToken(
-                            headerToken,
-                            {
-                                applicationId,
-                                documentId,
-                            },
-                        );
-                        if (String(verified.adminUserId) !== String(req.user!.id)) {
-                            throw new ApiError(403, "Document stream token does not match current admin");
-                        }
+                        const resolveAppIdAndVerify = async () => {
+                            let applicationId: number;
+                            if (req.params.applicationId !== undefined) {
+                                applicationId = parsePositiveIntParam(
+                                    req.params.applicationId,
+                                    "applicationId",
+                                );
+                            } else {
+                                const doc = await HostIdentityDocument.findByPk(documentId);
+                                if (!doc) {
+                                    throw new ApiError(404, "Identity document not found");
+                                }
+                                applicationId = Number(doc.applicationId);
+                            }
+                            const verified = hostApplicationService.verifyHostDocStreamToken(
+                                headerToken,
+                                {
+                                    applicationId,
+                                    documentId,
+                                },
+                            );
+                            if (String(verified.adminUserId) !== String(req.user!.id)) {
+                                throw new ApiError(403, "Document stream token does not match current admin");
+                            }
+                        };
+                        resolveAppIdAndVerify().then(() => next()).catch(next);
+                        return;
                     }
                     next();
                 } catch (err) {
@@ -193,13 +209,13 @@ export const listAdminHostApplicationsController: RequestHandler = asyncHandler(
         throw new ApiError(422, "Validation error", [
             {
                 path: "status",
-                msg: "status must be pending, approved, rejected, or all",
+                msg: "status must be pending, approved, rejected, supplement_required, or all",
             },
         ]);
     }
 
     const result = await hostApplicationService.listAdminHostApplications(req.user!, {
-        status: rawStatus as "pending" | "approved" | "rejected" | "all" | undefined,
+        status: rawStatus as "pending" | "approved" | "rejected" | "supplement_required" | "all" | undefined,
         page: parseOptionalPositiveIntQuery(req.query.page, "page"),
         limit: parseOptionalPositiveIntQuery(req.query.limit, "limit"),
     });
@@ -219,8 +235,17 @@ export const getAdminHostApplicationDetailController: RequestHandler = asyncHand
 });
 
 export const streamAdminHostDocumentController: RequestHandler = asyncHandler(async (req, res) => {
-    const applicationId = parsePositiveIntParam(req.params.applicationId, "applicationId");
     const documentId = parsePositiveIntParam(req.params.documentId, "documentId");
+    let applicationId: number;
+    if (req.params.applicationId !== undefined) {
+        applicationId = parsePositiveIntParam(req.params.applicationId, "applicationId");
+    } else {
+        const doc = await HostIdentityDocument.findByPk(documentId);
+        if (!doc) {
+            throw new ApiError(404, "Identity document not found");
+        }
+        applicationId = Number(doc.applicationId);
+    }
 
     const { document, stream } = await hostApplicationService.getAdminHostDocumentStream(
         req.user!,
@@ -244,7 +269,20 @@ export const streamAdminHostDocumentController: RequestHandler = asyncHandler(as
     );
 
     const readable = stream as import("stream").Readable;
-    readable.pipe(res);
+    pipeline(readable, res, (err) => {
+        if (err && !res.destroyed) {
+            logger.warn("Admin host document stream failed", {
+                applicationId,
+                documentId,
+                message: err.message,
+            });
+            if (!res.headersSent) {
+                res.status(502).json({ success: false, message: "Failed to stream identity document" });
+            } else {
+                res.destroy(err);
+            }
+        }
+    });
 });
 
 export const approveHostApplicationController: RequestHandler = asyncHandler(async (req, res) => {

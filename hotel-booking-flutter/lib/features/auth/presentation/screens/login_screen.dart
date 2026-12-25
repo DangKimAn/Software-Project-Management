@@ -88,6 +88,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     });
 
     try {
+      // Áp dụng tùy chọn "Ghi nhớ đăng nhập": nếu bỏ chọn, chỉ giữ phiên trên RAM thay vì lưu xuống đĩa.
+      await ref.read(secureStorageProvider).setEphemeralOnly(!_rememberMe);
       final user = await ref.read(authNotifierProvider.notifier).login(
             _identifierController.text.trim(),
             _passwordController.text,
@@ -115,6 +117,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     });
 
     try {
+      await ref.read(secureStorageProvider).setEphemeralOnly(!_rememberMe);
       final user =
           await ref.read(authNotifierProvider.notifier).signInWithGoogle();
       if (mounted) {
@@ -443,11 +446,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 },
                                 style: TextButton.styleFrom(
                                   padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
+                                    horizontal: AppSpacing.s8,
                                   ),
-                                  minimumSize: const Size(48, 48),
-                                  tapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
+                                  minimumSize: const Size(
+                                    AppSpacing.touchTarget,
+                                    AppSpacing.touchTarget,
+                                  ),
                                 ),
                                 child: Text(
                                   activeL10n.authRegisterBtn,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_spacing.dart';
 import '../../../../app/theme/app_typography.dart';
 import '../../domain/entities/villa_specs.dart';
 
@@ -52,8 +53,8 @@ class PropertySpecsRow extends StatelessWidget {
 
     // Uses Wrap to prevent RenderFlex overflow on small screens and large text scaling
     return Wrap(
-      spacing: 14.0,
-      runSpacing: 8.0,
+      spacing: AppSpacing.s12,
+      runSpacing: AppSpacing.s8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: items,
     );
@@ -64,7 +65,7 @@ class PropertySpecsRow extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Icon(icon, size: 14, color: AppColors.iconMuted),
-        const SizedBox(width: 6),
+        const SizedBox(width: AppSpacing.s4),
         Flexible(
           child: Text(
             text,

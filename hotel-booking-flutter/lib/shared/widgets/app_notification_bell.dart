@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../app/di/notifications_view_model.dart';
+import '../../app/router/route_access_policy.dart';
 import '../../features/host/presentation/view_models/host_sheet_sync_notifier.dart';
 import 'notification_glass_widgets.dart';
 
@@ -52,15 +53,8 @@ class NotificationBell extends ConsumerWidget {
   ) {
     final route = item.resolveInternalRoute();
     if (route != null && route.isNotEmpty) {
-      final clean = route.split('?').first.toLowerCase();
-      final isTab = clean == '/' ||
-          clean == '/messages' ||
-          clean == '/tin-nhan' ||
-          clean == '/trips' ||
-          clean == '/account/trips' ||
-          clean == '/settings' ||
-          clean == '/account/profile';
-      if (isTab) {
+      // Dùng `go()` cho toàn bộ tuyến Tab/Host Portal/Admin Portal để không trùng `Page.key`.
+      if (RouteAccessPolicy.shouldUseGoInsteadOfPush(route)) {
         context.go(route);
       } else {
         context.push(route);
@@ -70,7 +64,12 @@ class NotificationBell extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final notifState = ref.watch(notificationsProvider);
+    // Giải thuật lọc trạng thái tinh (`Riverpod .select`):
+    // Chỉ theo dõi duy nhất `unreadCount` thay vì toàn bộ `NotificationsState` để nút chuông kính mờ
+    // không bị rebuild mỗi khi vòng thăm dò nền 60 giây bật/tắt cờ `isLoading`.
+    final unreadCount = ref.watch(
+      notificationsProvider.select((s) => s.unreadCount),
+    );
     final sheetWarningsCount = includeHostSheetWarnings
         ? ref.watch(
             hostSheetSyncNotifierProvider.select(
@@ -80,7 +79,7 @@ class NotificationBell extends ConsumerWidget {
         : 0;
 
     return GlassNotificationBellButton(
-      unreadCount: notifState.unreadCount + sheetWarningsCount,
+      unreadCount: unreadCount + sheetWarningsCount,
       isOverlayTop: isOverlayTop,
       onTap: () => _openNotificationsSheet(context, ref),
     );

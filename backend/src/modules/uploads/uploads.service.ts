@@ -289,14 +289,96 @@ export const createPresignedUploadUrl = async (
     };
 };
 
+/**
+ * Giải thuật nhận diện chữ ký nhị phân (Magic Bytes) thực tế của tệp ảnh hoặc âm thanh tải lên trực tiếp:
+ * Chống giả mạo đuôi/Content-Type (ví dụ gửi tệp HTML/SVG/JS gắn nhãn `image/jpeg` hoặc `audio/mpeg`).
+ */
+const detectMediaMagicFamily = (buffer: Buffer): "image" | "audio" | null => {
+    if (!buffer || buffer.length < 4) {
+        return null;
+    }
+    // JPEG: FF D8 FF
+    if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+        return "image";
+    }
+    // PNG: 89 50 4E 47 0D 0A 1A 0A
+    if (
+        buffer.length >= 8 &&
+        buffer[0] === 0x89 &&
+        buffer[1] === 0x50 &&
+        buffer[2] === 0x4e &&
+        buffer[3] === 0x47 &&
+        buffer[4] === 0x0d &&
+        buffer[5] === 0x0a &&
+        buffer[6] === 0x1a &&
+        buffer[7] === 0x0a
+    ) {
+        return "image";
+    }
+    // GIF: GIF87a / GIF89a
+    if (
+        buffer.length >= 6 &&
+        buffer[0] === 0x47 &&
+        buffer[1] === 0x49 &&
+        buffer[2] === 0x46 &&
+        buffer[3] === 0x38 &&
+        (buffer[4] === 0x37 || buffer[4] === 0x39) &&
+        buffer[5] === 0x61
+    ) {
+        return "image";
+    }
+    // RIFF container: WebP ("WEBP") or WAV ("WAVE")
+    if (
+        buffer.length >= 12 &&
+        buffer[0] === 0x52 &&
+        buffer[1] === 0x49 &&
+        buffer[2] === 0x46 &&
+        buffer[3] === 0x46
+    ) {
+        const formatTag = buffer.subarray(8, 12).toString("ascii");
+        if (formatTag === "WEBP") return "image";
+        if (formatTag === "WAVE") return "audio";
+    }
+    // OGG: "OggS"
+    if (buffer[0] === 0x4f && buffer[1] === 0x67 && buffer[2] === 0x67 && buffer[3] === 0x53) {
+        return "audio";
+    }
+    // WebM / Matroska EBML header: 1A 45 DF A3
+    if (buffer[0] === 0x1a && buffer[1] === 0x45 && buffer[2] === 0xdf && buffer[3] === 0xa3) {
+        return "audio";
+    }
+    // MP3 ID3 tag ("ID3") or MPEG/AAC frame sync (FF FB / FF F3 / FF F2 / FF F1 / FF F9)
+    if (
+        (buffer[0] === 0x49 && buffer[1] === 0x44 && buffer[2] === 0x33) ||
+        (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0)
+    ) {
+        return "audio";
+    }
+    // ISO Base Media (MP4 / M4A / AAC): bytes 4..7 == "ftyp"
+    if (
+        buffer.length >= 8 &&
+        buffer[4] === 0x66 &&
+        buffer[5] === 0x74 &&
+        buffer[6] === 0x79 &&
+        buffer[7] === 0x70
+    ) {
+        return "audio";
+    }
+    return null;
+};
+
 export const uploadBufferToR2 = async ({
     userId,
+    actor,
+    listingId,
     buffer,
     filename,
     contentType,
     folder = "chat",
 }: {
     userId: string;
+    actor?: UploadActor;
+    listingId?: number | null;
     buffer: Buffer;
     filename: string;
     contentType: string;
@@ -304,13 +386,46 @@ export const uploadBufferToR2 = async ({
 }) => {
     validateFilename(filename);
     assertPublicUploadFolderAllowed(folder);
-    if (!allowedContentTypes.has(contentType)) {
-        throw new ApiError(422, "Unsupported media type");
+
+    if (!buffer || buffer.length < 1) {
+        throw new ApiError(422, "Uploaded file cannot be empty");
     }
+    if (buffer.length > maxUploadSizeBytes) {
+        throw new ApiError(413, "Upload file size must be between 1 byte and 25MB");
+    }
+
+    const isChatFolder = folder === "chat";
+    const isDeclaredImage = imageContentTypes.has(contentType);
+    if (isChatFolder) {
+        if (!allowedContentTypes.has(contentType)) {
+            throw new ApiError(422, "Unsupported media type");
+        }
+    } else if (!isDeclaredImage) {
+        throw new ApiError(422, "Only JPG, PNG, WebP, or GIF images are allowed for this folder");
+    }
+
+    const detectedFamily = detectMediaMagicFamily(buffer);
+    const expectedFamily = isDeclaredImage ? "image" : "audio";
+    if (!detectedFamily || detectedFamily !== expectedFamily) {
+        throw new ApiError(422, "File content does not match the declared media type");
+    }
+
+    const resolvedActor: UploadActor = actor ?? {
+        userId,
+        isAdmin: false,
+        isHost: false,
+    };
+    const listingAccess =
+        folder === "listings"
+            ? await assertListingUploadAccess(listingId, resolvedActor)
+            : null;
+
     const r2Config = assertRequiredR2Env();
     const extension = mediaExtensionsByContentType[contentType] ?? "bin";
     const uuid = crypto.randomUUID();
-    const objectKey = `${folder}/${userId}/${uuid}.${extension}`;
+    const objectKey = listingAccess
+        ? `listings/${listingAccess.userPathSegment}/${listingAccess.listingPathSegment}/${uuid}.${extension}`
+        : `${folder}/${userId}/${uuid}.${extension}`;
     const client = createR2Client(r2Config);
     const command = new PutObjectCommand({
         Bucket: r2Config.bucket,

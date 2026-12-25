@@ -445,7 +445,9 @@ class PreferencesService {
   final _InMemoryPrefsBacking? _memory;
   final Set<void Function()> _sessionStateListeners = <void Function()>{};
   bool _isAuthenticatedSession = false;
-  List<String>? _justSyncedAuthoritativeIds;
+
+  /// Cho phép dịch vụ cục bộ (như lưu bản nháp KYC theo `userId`) truy cập trực tiếp `SharedPreferences` đã khởi tạo.
+  SharedPreferences? get rawSharedPreferences => _prefs;
 
   PreferencesService(SharedPreferences prefs)
       : _prefs = prefs,
@@ -612,12 +614,6 @@ class PreferencesService {
   }
 
   Future<bool> setFavorites(List<String> villaIds) async {
-    if (_justSyncedAuthoritativeIds != null) {
-      final authoritative = _justSyncedAuthoritativeIds!;
-      _justSyncedAuthoritativeIds = null;
-      return _setStringList(AppConstants.storageFavoritesKey, authoritative);
-    }
-
     final invalid = _isAuthenticatedSession
         ? getInvalidWishlistIds().toSet()
         : const <String>{};
@@ -630,6 +626,16 @@ class PreferencesService {
       await _setBool(_keyWishlistSynced, false);
     }
     return _setStringList(AppConstants.storageFavoritesKey, normalized);
+  }
+
+  /// Loại bỏ một `listingId` khỏi danh sách đen không hợp lệ khi chỗ nghỉ được mở bán lại hoặc người dùng thả tim thành công.
+  Future<void> clearInvalidWishlistId(String listingId) async {
+    final trimmed = listingId.trim();
+    if (trimmed.isEmpty) return;
+    final current = getInvalidWishlistIds();
+    if (!current.contains(trimmed)) return;
+    final next = current.where((id) => id != trimmed).toList(growable: false);
+    await _setStringList(_keyWishlistInvalidIds, next);
   }
 
   /// Returns local guest favorites that have not yet been migrated to the server.
@@ -690,7 +696,6 @@ class PreferencesService {
     ]);
 
     _isAuthenticatedSession = true;
-    _justSyncedAuthoritativeIds = merged;
     await _setBool(_keyWishlistSynced, true);
     if (userId != null && userId.isNotEmpty) {
       await _setString(_keyWishlistSyncedUserId, userId);
@@ -952,7 +957,6 @@ class PreferencesService {
   /// Clears session-scoped storage on logout matching `authService.ts`
   Future<void> clearSessionData() async {
     _isAuthenticatedSession = false;
-    _justSyncedAuthoritativeIds = null;
     await _remove(AppConstants.storageFavoritesKey);
     await _remove(_keyGuestFavorites);
     await _remove(_keyWishlistSynced);
@@ -964,13 +968,15 @@ class PreferencesService {
     await _remove(_keyPendingBookingIntent);
     await _remove(_keyAccountProfile);
     await _remove('host_onboarding_kyc_draft_v2');
+    await _remove('host_last_active_section_slug');
 
     final existingKeys =
         _prefs?.getKeys() ?? _memory?.getKeys() ?? const <String>[];
     for (final key in existingKeys.toList()) {
       if (key.startsWith('${_keyAccountProfile}_') ||
           key.startsWith('${_keyProfileUnsavedDraftPrefix}_') ||
-          key.startsWith('host_onboarding_kyc_draft_v2_')) {
+          key.startsWith('host_onboarding_kyc_draft_v2_') ||
+          key.startsWith('host_last_active_section_slug_')) {
         await _remove(key);
       }
     }

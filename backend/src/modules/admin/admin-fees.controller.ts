@@ -4,7 +4,9 @@
  */
 
 import { Request, Response, RequestHandler } from "express";
+import { validationResult } from "express-validator";
 
+import { ApiError } from "../../common/api-error";
 import { asyncHandler } from "../../common/async-handler";
 import {
     cancelScheduledPlatformFee,
@@ -26,14 +28,34 @@ export const getCurrentPlatformFeeStatusHandler: RequestHandler = asyncHandler(a
 
 /**
  * Đặt lịch áp dụng mức phí nền tảng mới vào thời điểm hiệu lực xác định.
+ * Kiểm tra chặt kết quả `express-validator`, kiểu dữ liệu số của `feePct` và đọc chính xác `req.user!.id`.
  */
 export const schedulePlatformFeeChangeHandler: RequestHandler = asyncHandler(async (req: Request, res: Response) => {
-    const { feePct, reason } = req.body;
-    const adminUserId = Number((req as any).user?.userId ?? 1);
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+        throw new ApiError(400, errors.array()[0]?.msg ?? "Dữ liệu biểu phí không hợp lệ");
+    }
+
+    const rawFeePct = req.body?.feePct;
+    const rawReason = req.body?.reason;
+    const parsedFeePct = typeof rawFeePct === "number" ? rawFeePct : Number(rawFeePct);
+    if (
+        rawFeePct === undefined ||
+        rawFeePct === null ||
+        rawFeePct === "" ||
+        !Number.isFinite(parsedFeePct)
+    ) {
+        throw new ApiError(400, "Tỷ lệ phí nền tảng phải là số hợp lệ từ 0% đến 100%");
+    }
+
+    const adminUserId = Number(req.user!.id);
+    if (!Number.isInteger(adminUserId) || adminUserId <= 0) {
+        throw new ApiError(401, "Unauthorized");
+    }
 
     const data = await schedulePlatformFeeChange({
-        feePct: Number(feePct),
-        reason: typeof reason === "string" ? reason : undefined,
+        feePct: parsedFeePct,
+        reason: typeof rawReason === "string" ? rawReason : undefined,
         adminUserId,
     });
 
@@ -48,7 +70,10 @@ export const schedulePlatformFeeChangeHandler: RequestHandler = asyncHandler(asy
  * Hủy bỏ lịch thay đổi phí dịch vụ nền tảng đang chờ áp dụng.
  */
 export const cancelScheduledPlatformFeeHandler: RequestHandler = asyncHandler(async (req: Request, res: Response) => {
-    const adminUserId = Number((req as any).user?.userId ?? 1);
+    const adminUserId = Number(req.user!.id);
+    if (!Number.isInteger(adminUserId) || adminUserId <= 0) {
+        throw new ApiError(401, "Unauthorized");
+    }
     const data = await cancelScheduledPlatformFee(adminUserId);
 
     res.status(200).json({

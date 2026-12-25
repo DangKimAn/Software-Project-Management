@@ -21,7 +21,7 @@ import {
 } from "../../services/private-r2-storage.service";
 import { sanitizeLlmOutputText } from "../ai/ai-vision-guardrails";
 import { analyzeIdentityDocument } from "../ai/identity-vision.service";
-import type { AuthenticatedUser } from "../auth/auth.service";
+import { getUserRoles, type AuthenticatedUser } from "../auth/auth.service";
 import { notifyHostApplicationSubmitted } from "../notifications/notification.service";
 import {
     type AdminActionContext,
@@ -108,6 +108,10 @@ export const submitHostApplication = async (
 
     for (const item of uploadPlan) {
         assertValidPrivateIdentityFile(item.file);
+    }
+
+    if (user.roles.includes("admin")) {
+        throw new ApiError(403, "Administrator accounts cannot submit a host application");
     }
 
     const preCheckLatestApplication = await getLatestHostApplication(userId);
@@ -259,15 +263,25 @@ export const submitHostApplication = async (
 
     try {
         return await sequelize.transaction(async (transaction) => {
+            // Khóa bi quan dòng `users` để tuần tự hóa các yêu cầu nộp hồ sơ song song, chống tạo trùng 2 đơn `pending`.
+            await User.findOne({
+                where: { userId },
+                transaction,
+                lock: transaction.LOCK.UPDATE,
+            });
             const latestApplication = await getLatestHostApplication(userId, transaction);
 
             if (latestApplication?.status === "pending") {
                 throw new ApiError(409, "Pending host application already exists");
             }
 
+            const currentRoles = await getUserRoles(userId, transaction);
+            if (currentRoles.includes("admin")) {
+                throw new ApiError(403, "Administrator accounts cannot submit a host application");
+            }
             if (
-                user.roles.includes("host") ||
-                (latestApplication?.status === "approved" && user.roles.includes("host"))
+                currentRoles.includes("host") ||
+                (latestApplication?.status === "approved" && currentRoles.includes("host"))
             ) {
                 throw new ApiError(409, "Host application is already approved");
             }
@@ -316,7 +330,12 @@ export const submitHostApplication = async (
             }
 
             await updateUserHostApplicationStatus(userId, "pending", transaction);
-            await notifyHostApplicationSubmitted(Number(application.applicationId), userId, transaction);
+            await notifyHostApplicationSubmitted(
+                Number(application.applicationId),
+                userId,
+                transaction,
+                application.updatedAt ?? application.createdAt,
+            );
 
             return {
                 id: Number(application.applicationId),
@@ -359,6 +378,15 @@ export const getMyHostApplication = async (user: AuthenticatedUser) => {
 
     const documents = await getDocumentsForApplication(Number(application.applicationId));
     const serialized = serializeHostApplication(application, documents);
+    const supplementPrefix = "[Yêu cầu bổ sung hồ sơ]";
+    if (
+        application.status === "rejected" &&
+        typeof application.rejectionReason === "string" &&
+        application.rejectionReason.trim().startsWith(supplementPrefix)
+    ) {
+        serialized.status = "supplement_required";
+        serialized.hostApplicationStatus = "supplement_required";
+    }
 
     if (application.status === "approved" && !isCurrentHost) {
         serialized.status = "rejected";
@@ -376,47 +404,81 @@ export const getMyHostApplication = async (user: AuthenticatedUser) => {
     }
 
     return {
-        status: application.status,
-        hostApplicationStatus: application.status,
+        status: serialized.status,
+        hostApplicationStatus: serialized.hostApplicationStatus,
         application: serialized,
     };
 };
 
+/**
+ * Giải thuật hủy hồ sơ đăng ký Host an toàn chống tranh chấp với Admin phê duyệt:
+ * 1. Thực hiện toàn bộ bước đọc, kiểm tra trạng thái `pending` và xóa bản ghi bên trong giao dịch có khóa `FOR UPDATE`.
+ * 2. Chỉ xóa tệp chứng từ trên Private R2 sau khi giao dịch DB đã COMMIT thành công.
+ */
 export const cancelHostApplication = async (user: AuthenticatedUser) => {
     const userId = Number(user.id);
-    const existingUser = await User.findById(userId);
-
-    if (!existingUser) {
-        throw new ApiError(404, "User not found");
+    if (user.roles.includes("admin")) {
+        throw new ApiError(403, "Administrator accounts cannot cancel host applications");
     }
 
-    const application = await getLatestHostApplication(userId);
+    const objectKeys = await sequelize.transaction(async (transaction) => {
+        const lockedUser = await User.findOne({
+            where: { userId },
+            transaction,
+            lock: transaction.LOCK.UPDATE,
+        });
 
-    if (!application) {
-        throw new ApiError(404, "Không tìm thấy hồ sơ đăng ký Host để hủy");
-    }
+        if (!lockedUser) {
+            throw new ApiError(404, "User not found");
+        }
 
-    if (application.status === "approved" || user.roles.includes("host")) {
-        throw new ApiError(400, "Không thể hủy hồ sơ đã được phê duyệt");
-    }
+        const currentRoles = await getUserRoles(userId, transaction);
+        const application = await HostApplication.findOne({
+            where: { userId },
+            order: [
+                ["createdAt", "DESC"],
+                ["applicationId", "DESC"],
+            ],
+            transaction,
+            lock: transaction.LOCK.UPDATE,
+        });
 
-    if (application.status === "rejected") {
-        throw new ApiError(400, "Không thể hủy hồ sơ đã bị từ chối");
-    }
+        if (!application) {
+            throw new ApiError(404, "Không tìm thấy hồ sơ đăng ký Host để hủy");
+        }
 
-    const documents = await getDocumentsForApplication(Number(application.applicationId));
-    const objectKeys = documents.map((doc) => doc.objectKey).filter(Boolean);
+        if (application.status === "approved" || currentRoles.includes("host")) {
+            throw new ApiError(400, "Không thể hủy hồ sơ đã được phê duyệt");
+        }
 
-    await sequelize.transaction(async (transaction) => {
+        if (application.status !== "pending") {
+            throw new ApiError(400, "Không thể hủy hồ sơ đã bị từ chối");
+        }
+
+        const documents = await getDocumentsForApplication(
+            Number(application.applicationId),
+            transaction,
+        );
+        const keys = documents.map((doc) => doc.objectKey).filter(Boolean);
+
+        const deletedCount = await HostApplication.destroy({
+            where: {
+                applicationId: Number(application.applicationId),
+                status: "pending",
+            },
+            transaction,
+        });
+
+        if (deletedCount !== 1) {
+            throw new ApiError(409, "Hồ sơ đã thay đổi trạng thái trong lúc xử lý");
+        }
+
         await HostIdentityDocument.destroy({
             where: { applicationId: Number(application.applicationId) },
             transaction,
         });
-        await HostApplication.destroy({
-            where: { applicationId: Number(application.applicationId) },
-            transaction,
-        });
         await updateUserHostApplicationStatus(userId, null, transaction);
+        return keys;
     });
 
     if (objectKeys.length > 0) {
@@ -465,6 +527,9 @@ export const registerHostApplication = async (
                   status: "active",
               };
     const userId = Number(actor.id);
+    if (Array.isArray(actor.roles) && actor.roles.includes("admin")) {
+        throw new ApiError(403, "Administrator accounts cannot register as host");
+    }
     const existingUser = await User.findById(userId);
 
     if (!existingUser) {
@@ -483,8 +548,10 @@ export const registerHostApplication = async (
         effectiveEntityType,
         preExistingDocuments,
     );
+    // Chỉ chấp nhận xác minh loại `identity` (hoặc `business` khi entityType=business); tuyệt đối không cho phép `bank` thay thế KYC định danh/GPKD.
+    const requiredVerificationType = effectiveEntityType === "business" ? "business" : "identity";
     const preApprovedVerification = await HostVerification.findOne({
-        where: { hostId: userId, status: "approved" },
+        where: { hostId: userId, verificationType: requiredVerificationType, status: "approved" },
     });
     const preHasApprovedVerificationDocs = Boolean(
         preApprovedVerification &&
@@ -545,7 +612,7 @@ export const registerHostApplication = async (
             existingDocuments,
         );
         const approvedVerification = await HostVerification.findOne({
-            where: { hostId: userId, status: "approved" },
+            where: { hostId: userId, verificationType: requiredVerificationType, status: "approved" },
             transaction,
         });
         const hasApprovedVerificationDocs = Boolean(
@@ -559,7 +626,19 @@ export const registerHostApplication = async (
             return serializeOnboardingSummary(latestApplication, false);
         }
 
-        if (Array.isArray(actor.roles) && actor.roles.includes("host") && (kycCompleteness.valid || hasApprovedVerificationDocs)) {
+        if (Array.isArray(actor.roles) && actor.roles.includes("host")) {
+            // Chặn Host đã duyệt tự lật hồ sơ `rejected`/`pending` sang `approved` mà không qua quy trình xét duyệt.
+            if (latestApplication && latestApplication.status !== "approved") {
+                throw new ApiError(409, "Host application status cannot be self-approved via /register");
+            }
+            if (!kycCompleteness.valid && !hasApprovedVerificationDocs) {
+                throw new ApiError(422, "Validation error", [
+                    {
+                        path: "documents",
+                        msg: "Hồ sơ thiếu giấy tờ KYC hợp lệ tương ứng loại hình kinh doanh.",
+                    },
+                ]);
+            }
             const application =
                 latestApplication ??
                 (await HostApplication.create(
@@ -573,11 +652,6 @@ export const registerHostApplication = async (
                     },
                     { transaction },
                 ));
-
-            if (application.status !== "approved") {
-                application.set({ ...applicationPayload, status: "approved", rejectionReason: null });
-                await application.save({ transaction });
-            }
 
             await updateUserHostApplicationStatus(userId, "approved", transaction);
             if (applicationPayload.contactName && applicationPayload.contactName.trim().length > 0) {
@@ -596,7 +670,12 @@ export const registerHostApplication = async (
             latestApplication.set(applicationPayload);
             await latestApplication.save({ transaction });
             await updateUserHostApplicationStatus(userId, "pending", transaction);
-            await notifyHostApplicationSubmitted(Number(latestApplication.applicationId), userId, transaction);
+            await notifyHostApplicationSubmitted(
+                Number(latestApplication.applicationId),
+                userId,
+                transaction,
+                latestApplication.updatedAt ?? new Date(),
+            );
             return serializeOnboardingSummary(latestApplication, false);
         }
 

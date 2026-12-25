@@ -373,6 +373,29 @@ export const updatePayoutAccount = async (
 
     return sequelize.transaction(async (transaction) => {
         const account = await getPayoutAccountForActor(payoutAccountId, user, transaction);
+        const isMutatingBankDetails =
+            hasOwn(input, "bankName") ||
+            hasOwn(input, "bankCode") ||
+            hasOwn(input, "accountName") ||
+            hasOwn(input, "accountNumber");
+
+        if (isMutatingBankDetails) {
+            // Chặn thay đổi số tài khoản/ngân hàng tại chỗ khi tài khoản này đang gắn với đợt chi trả đã duyệt hoặc đang giải ngân.
+            const lockedPayoutCount = await HostPayoutBatch.count({
+                where: {
+                    payoutAccountId: account.payoutAccountId,
+                    status: { [Op.in]: ["approved", "processing"] },
+                },
+                transaction,
+            });
+            if (lockedPayoutCount > 0) {
+                throw new ApiError(
+                    409,
+                    "Không thể thay đổi thông tin tài khoản ngân hàng khi đang có đợt chi trả đã duyệt hoặc đang xử lý.",
+                );
+            }
+        }
+
         const nextBankName = input.bankName?.trim() ?? account.bankName;
         const nextBankCode = hasOwn(input, "bankCode") ? normalizeOptional(input.bankCode) : account.bankCode;
         const rawUpdatedAccountNumber =
@@ -428,15 +451,17 @@ export const deletePayoutAccount = async (user: AuthenticatedUser, payoutAccount
     sequelize.transaction(async (transaction) => {
         const account = await getPayoutAccountForActor(payoutAccountId, user, transaction);
 
-        if (account.isDefault) {
-            const activePayoutCount = await HostPayoutBatch.countDocuments({
+        // Kiểm tra đợt chi trả đang hoạt động cho MỌI tài khoản ngân hàng (không chỉ tài khoản mặc định).
+        const activePayoutCount = await HostPayoutBatch.count({
+            where: {
                 payoutAccountId: account.payoutAccountId,
-                status: { $in: ["pending", "approved", "processing"] },
-            });
+                status: { [Op.in]: ["pending", "approved", "processing"] },
+            },
+            transaction,
+        });
 
-            if (activePayoutCount > 0) {
-                throw new ApiError(409, "Cannot delete default account used by active payouts");
-            }
+        if (activePayoutCount > 0) {
+            throw new ApiError(409, "Cannot delete payout account used by active payouts");
         }
 
         account.deletedAt = new Date();
@@ -534,6 +559,20 @@ export const saveHostBankAccount = async (
             );
 
             return serializeHostBankAccount(created);
+        }
+
+        const lockedPayoutCount = await HostPayoutBatch.count({
+            where: {
+                payoutAccountId: account.payoutAccountId,
+                status: { [Op.in]: ["approved", "processing"] },
+            },
+            transaction,
+        });
+        if (lockedPayoutCount > 0) {
+            throw new ApiError(
+                409,
+                "Không thể sửa tài khoản ngân hàng khi đang có đợt chi trả đã duyệt hoặc đang xử lý.",
+            );
         }
 
         account.bankName = canonicalBankName;

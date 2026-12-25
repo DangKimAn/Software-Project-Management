@@ -1,10 +1,11 @@
-import { Readable } from "node:stream";
+import { pipeline, Readable } from "node:stream";
 import type { RequestHandler } from "express";
 
 import { ApiError } from "../../common/api-error";
 import { asyncHandler } from "../../common/async-handler";
 import { sendSuccess } from "../../common/http";
 import { assertValidRequest, getValidatedBody } from "../../common/validation";
+import { logger } from "../../config/logger";
 import {
     createPresignedUploadUrl as createUploadUrl,
     getPublicR2Object,
@@ -40,8 +41,23 @@ export const uploadDirectFile: RequestHandler = asyncHandler(async (req, res) =>
     }
 
     const folder = (req.body.folder as UploadFolder) || "chat";
+    const rawListingId = req.body.listingId;
+    const parsedListingId =
+        rawListingId !== undefined && rawListingId !== null && String(rawListingId).trim() !== ""
+            ? Number(rawListingId)
+            : null;
+    if (parsedListingId !== null && (!Number.isInteger(parsedListingId) || parsedListingId < 1)) {
+        throw new ApiError(422, "listingId must be a positive integer");
+    }
+
     const result = await uploadBufferToR2({
         userId: req.user!.id,
+        actor: {
+            userId: req.user!.id,
+            isAdmin: req.user!.roles.includes("admin"),
+            isHost: req.user!.roles.includes("host"),
+        },
+        listingId: parsedListingId,
         buffer: req.file.buffer,
         filename: req.file.originalname,
         contentType: req.file.mimetype,
@@ -62,6 +78,7 @@ export const proxyPublicR2Object: RequestHandler = asyncHandler(async (req, res)
 
     const obj = await getPublicR2Object(objectKey, rangeHeader);
 
+    res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
     res.setHeader("Cache-Control", "public, max-age=3600");
     res.setHeader("Accept-Ranges", obj.acceptRanges);
@@ -79,7 +96,16 @@ export const proxyPublicR2Object: RequestHandler = asyncHandler(async (req, res)
     res.status(obj.statusCode);
 
     if (obj.body instanceof Readable) {
-        obj.body.pipe(res);
+        // Giải thuật truyền tải luồng an toàn qua `stream.pipeline`:
+        // Tự động hủy luồng nguồn khi client đóng kết nối sớm và bắt lỗi stream để không làm sập tiến trình Node.js.
+        pipeline(obj.body, res, (err) => {
+            if (err && (err as NodeJS.ErrnoException).code !== "ERR_STREAM_PREMATURE_CLOSE") {
+                logger.warn("Public R2 stream pipeline failed", {
+                    objectKey,
+                    error: err.message,
+                });
+            }
+        });
         return;
     }
 

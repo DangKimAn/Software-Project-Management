@@ -27,6 +27,7 @@ import {
     updateHostSheetSettings,
     UpdateHostSheetSettingsInput,
     verifyHostSpreadsheetPermissions,
+    verifySheetButtonRequestSignature,
     previewSheetButtonChanges,
     applySheetButtonSync,
 } from "./host-sheet-sync.service";
@@ -166,6 +167,11 @@ export const listHostSheetChangeLogsHandler: RequestHandler = asyncHandler(async
 export const sheetButtonPreviewHandler: RequestHandler = asyncHandler(async (req, res) => {
     assertValidRequest(req);
     const body = getValidatedBody<{ spreadsheetId: string }>(req);
+    await verifySheetButtonRequestSignature(
+        body.spreadsheetId,
+        req.header("x-sheet-sync-signature"),
+        req.header("x-sheet-sync-timestamp"),
+    );
     const data = await previewSheetButtonChanges(body.spreadsheetId);
     return sendSuccess(res, { data });
 });
@@ -173,6 +179,11 @@ export const sheetButtonPreviewHandler: RequestHandler = asyncHandler(async (req
 export const sheetButtonSyncHandler: RequestHandler = asyncHandler(async (req, res) => {
     assertValidRequest(req);
     const body = getValidatedBody<{ spreadsheetId: string }>(req);
+    await verifySheetButtonRequestSignature(
+        body.spreadsheetId,
+        req.header("x-sheet-sync-signature"),
+        req.header("x-sheet-sync-timestamp"),
+    );
     const data = await applySheetButtonSync(body.spreadsheetId);
     return sendSuccess(res, {
         message: data.message,

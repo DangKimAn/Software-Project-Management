@@ -4,6 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../app/di/providers.dart';
 import '../../app/theme/app_colors.dart';
+import '../../app/theme/app_motion.dart';
+import '../../app/theme/app_radii.dart';
+import '../../app/theme/app_spacing.dart';
+import '../../app/theme/app_typography.dart';
 import '../../features/auth/presentation/view_models/auth_notifier.dart';
 import '../../features/search/presentation/widgets/source_search_bar.dart';
 import '../../features/trips/presentation/view_models/trips_view_model.dart';
@@ -99,231 +103,238 @@ class AppTopHeader extends ConsumerWidget {
   /// Dựng bố cục thanh đầu trang thích ứng điểm ngắt Desktop (`>= 900dp`) và Mobile nhỏ (`< 380dp`).
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // Giải thuật chuyển cảnh hai chiều giữa thanh thương hiệu và thanh tìm kiếm ghim:
-    // Sử dụng AnimatedSwitcher định danh bằng ValueKey ('pinned_search_content' so với 'top_header_content')
-    // kết hợp trượt dọc đối xứng, mờ dần theo khoảng Interval(0.1, 1.0) và phóng nhẹ từ 0.94 -> 1.0.
-    final authUser = ref.watch(authNotifierProvider).valueOrNull;
+    // Giải thuật chuyển cảnh hai chiều chuẩn Apple giữa thanh thương hiệu và thanh tìm kiếm ghim:
+    // Sử dụng `RepaintBoundary` cô lập toàn bộ thanh tiêu đề, `.select` tinh trên `authNotifierProvider`
+    // và rút ngắn thời lượng chuyển cảnh về `220ms` theo đường cong `AppMotion.appleEaseOut`.
+    final authUser = ref.watch(
+      authNotifierProvider.select((s) => s.valueOrNull),
+    );
     final activeLocale = ref.watch(localeProvider);
     final activeL10n = lookupAppLocalizations(Locale(activeLocale));
-    return LayoutBuilder(builder: (context, constraints) {
-      // Giải thuật co giãn thanh đầu trang chống tràn ngang ở dải màn hình 1024px–1280px và hệ số chữ 1.2x:
-      // Thu gọn khoảng đệm ngang về 20px dưới 1280px, hạ ngưỡng nút Host xuống 1024px kèm giới hạn chiều rộng chữ,
-      // và tự động ẩn nhãn mã tiền tệ trên nút Ngôn ngữ/Tiền tệ dưới 1220px để giữ đủ không gian cho các liên kết chính.
-      final screenWidth = constraints.maxWidth;
-      final isDesktop = screenWidth >= 900;
-      final isCompactMobile = screenWidth < 380;
+    final animDuration = AppMotion.resolveDuration(context, AppMotion.standard);
+    return RepaintBoundary(
+      child: LayoutBuilder(builder: (context, constraints) {
+        // Giải thuật co giãn thanh đầu trang chống tràn ngang ở dải màn hình 1024px–1280px và hệ số chữ 1.2x:
+        // Thu gọn khoảng đệm ngang về 20px dưới 1280px, hạ ngưỡng nút Host xuống 1024px kèm giới hạn chiều rộng chữ,
+        // và tự động ẩn nhãn mã tiền tệ trên nút Ngôn ngữ/Tiền tệ dưới 1220px để giữ đủ không gian cho các liên kết chính.
+        final screenWidth = constraints.maxWidth;
+        final isDesktop = screenWidth >= 900;
+        final isCompactMobile = screenWidth < 380;
 
-      return AnimatedContainer(
-        duration: MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : const Duration(milliseconds: 350),
-        curve: Curves.easeOutCubic,
-        decoration: BoxDecoration(
-          color: isOverlayTop ? Colors.transparent : Colors.white,
-          border: isOverlayTop
-              ? null
-              : const Border(
-                  bottom: BorderSide(color: Color(0xFFE4E4E7), width: 1),
-                ),
-        ),
-        padding: EdgeInsets.symmetric(
-          horizontal: isDesktop
-              ? (screenWidth >= 1280
-                  ? (centerSearchTrigger != null ? 24 : 36)
-                  : 20)
-              : (isCompactMobile ? 12.0 : 16.0),
-          vertical: 10,
-        ),
-        child: SafeArea(
-          bottom: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Center(
-                heightFactor: 1.0,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1440),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: AnimatedSwitcher(
-                          duration: MediaQuery.disableAnimationsOf(context)
-                              ? Duration.zero
-                              : const Duration(milliseconds: 380),
-                          switchInCurve: Curves.easeOutCubic,
-                          switchOutCurve: Curves.easeInCubic,
-                          layoutBuilder: (currentChild, previousChildren) {
-                            return Stack(
-                              alignment: Alignment.centerLeft,
-                              children: [
-                                ...previousChildren,
-                                if (currentChild != null) currentChild,
-                              ],
-                            );
-                          },
-                          transitionBuilder: (child, animation) {
-                            final isSearch = (child.key as ValueKey?)?.value ==
-                                'pinned_search_content';
-                            if (isSearch) {
+        return AnimatedContainer(
+          duration: animDuration,
+          curve: AppMotion.appleEaseOut,
+          decoration: BoxDecoration(
+            color: isOverlayTop ? Colors.transparent : Colors.white,
+            border: isOverlayTop
+                ? null
+                : const Border(
+                    bottom: BorderSide(color: Color(0xFFE4E4E7), width: 1),
+                  ),
+          ),
+          padding: EdgeInsets.symmetric(
+            horizontal: isDesktop
+                ? (screenWidth >= 1280
+                    ? (centerSearchTrigger != null ? 24 : 36)
+                    : 20)
+                : (isCompactMobile ? AppSpacing.s12 : AppSpacing.s16),
+            vertical: AppSpacing.s12,
+          ),
+          child: SafeArea(
+            bottom: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Center(
+                  heightFactor: 1.0,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1440),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: AnimatedSwitcher(
+                            duration: animDuration,
+                            switchInCurve: AppMotion.appleEaseOut,
+                            switchOutCurve: AppMotion.appleEaseIn,
+                            layoutBuilder: (currentChild, previousChildren) {
+                              return Stack(
+                                alignment: Alignment.centerLeft,
+                                children: [
+                                  ...previousChildren,
+                                  if (currentChild != null) currentChild,
+                                ],
+                              );
+                            },
+                            transitionBuilder: (child, animation) {
+                              final isSearch =
+                                  (child.key as ValueKey?)?.value ==
+                                      'pinned_search_content';
+                              if (isSearch) {
+                                return SlideTransition(
+                                  position: Tween<Offset>(
+                                    begin: const Offset(0.0, 0.70),
+                                    end: Offset.zero,
+                                  ).animate(CurvedAnimation(
+                                    parent: animation,
+                                    curve: Curves.easeOutCubic,
+                                  )),
+                                  child: FadeTransition(
+                                    opacity: CurvedAnimation(
+                                      parent: animation,
+                                      curve: const Interval(0.1, 1.0,
+                                          curve: Curves.easeOut),
+                                    ),
+                                    child: ScaleTransition(
+                                      scale: Tween<double>(
+                                        begin: 0.94,
+                                        end: 1.0,
+                                      ).animate(CurvedAnimation(
+                                        parent: animation,
+                                        curve: Curves.easeOutCubic,
+                                      )),
+                                      child: child,
+                                    ),
+                                  ),
+                                );
+                              }
                               return SlideTransition(
                                 position: Tween<Offset>(
-                                  begin: const Offset(0.0, 0.70),
+                                  begin: const Offset(0.0, -0.2),
                                   end: Offset.zero,
                                 ).animate(CurvedAnimation(
                                   parent: animation,
                                   curve: Curves.easeOutCubic,
                                 )),
                                 child: FadeTransition(
-                                  opacity: CurvedAnimation(
-                                    parent: animation,
-                                    curve: const Interval(0.1, 1.0,
-                                        curve: Curves.easeOut),
-                                  ),
-                                  child: ScaleTransition(
-                                    scale: Tween<double>(
-                                      begin: 0.94,
-                                      end: 1.0,
-                                    ).animate(CurvedAnimation(
-                                      parent: animation,
-                                      curve: Curves.easeOutCubic,
-                                    )),
-                                    child: child,
-                                  ),
+                                  opacity: animation,
+                                  child: child,
                                 ),
                               );
-                            }
-                            return SlideTransition(
-                              position: Tween<Offset>(
-                                begin: const Offset(0.0, -0.2),
-                                end: Offset.zero,
-                              ).animate(CurvedAnimation(
-                                parent: animation,
-                                curve: Curves.easeOutCubic,
-                              )),
-                              child: FadeTransition(
-                                opacity: animation,
-                                child: child,
-                              ),
-                            );
-                          },
-                          child: centerSearchTrigger != null
-                              ? KeyedSubtree(
-                                  key: const ValueKey('pinned_search_content'),
-                                  child: Padding(
-                                    padding: EdgeInsets.only(
-                                      right: isDesktop ? 16 : 8,
+                            },
+                            child: centerSearchTrigger != null
+                                ? KeyedSubtree(
+                                    key:
+                                        const ValueKey('pinned_search_content'),
+                                    child: Padding(
+                                      padding: EdgeInsets.only(
+                                        right: isDesktop ? 16 : 8,
+                                      ),
+                                      child: centerSearchTrigger!,
                                     ),
-                                    child: centerSearchTrigger!,
+                                  )
+                                : KeyedSubtree(
+                                    key: const ValueKey('top_header_content'),
+                                    child: _buildBrandAndDesktopNav(
+                                      context,
+                                      l10n: activeL10n,
+                                      screenWidth: screenWidth,
+                                      isDesktop: isDesktop,
+                                      isCompactMobile: isCompactMobile,
+                                    ),
                                   ),
-                                )
-                              : KeyedSubtree(
-                                  key: const ValueKey('top_header_content'),
-                                  child: _buildBrandAndDesktopNav(
-                                    context,
-                                    l10n: activeL10n,
-                                    screenWidth: screenWidth,
-                                    isDesktop: isDesktop,
-                                    isCompactMobile: isCompactMobile,
-                                  ),
-                                ),
+                          ),
                         ),
-                      ),
-                      AnimatedSize(
-                        duration: const Duration(milliseconds: 320),
-                        curve: Curves.easeOutCubic,
-                        child: (centerSearchTrigger == null &&
-                                (authUser == null || !authUser.isAdmin) &&
-                                screenWidth >= 1024)
-                            ? Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  InkWell(
-                                    key: const Key('header_become_host_button'),
-                                    onTap: () {
-                                      if (authUser != null && authUser.isHost) {
-                                        context.push('/chu-nha');
-                                      } else {
-                                        context.push('/tro-thanh-host');
-                                      }
-                                    },
-                                    borderRadius: BorderRadius.circular(999),
-                                    child: Container(
-                                      constraints:
-                                          const BoxConstraints(minHeight: 48),
-                                      padding: EdgeInsets.symmetric(
-                                        horizontal:
-                                            screenWidth >= 1280 ? 16 : 12,
-                                        vertical: 9,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: isOverlayTop
-                                            ? Colors.transparent
-                                            : Colors.white,
-                                        borderRadius:
-                                            BorderRadius.circular(999),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          ConstrainedBox(
-                                            constraints: BoxConstraints(
-                                              maxWidth: screenWidth >= 1280
-                                                  ? 180
-                                                  : 140,
-                                            ),
-                                            child: Text(
-                                              authUser != null &&
-                                                      authUser.isHost
-                                                  ? activeL10n.navHostPortal
-                                                  : activeL10n.navBecomeHost,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontSize: 13,
-                                                fontWeight: FontWeight.w600,
-                                                color: isOverlayTop
-                                                    ? Colors.white
-                                                    : const Color(0xFF18181B),
+                        AnimatedSize(
+                          duration: animDuration,
+                          curve: AppMotion.appleEaseOut,
+                          child: (centerSearchTrigger == null &&
+                                  (authUser == null || !authUser.isAdmin) &&
+                                  screenWidth >= 1024)
+                              ? Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    InkWell(
+                                      key: const Key(
+                                          'header_become_host_button'),
+                                      onTap: () {
+                                        if (authUser != null &&
+                                            authUser.isHost) {
+                                          context.go('/chu-nha');
+                                        } else {
+                                          context.push('/tro-thanh-host');
+                                        }
+                                      },
+                                      borderRadius: BorderRadius.circular(999),
+                                      child: Container(
+                                        constraints:
+                                            const BoxConstraints(minHeight: 48),
+                                        padding: EdgeInsets.symmetric(
+                                          horizontal: screenWidth >= 1280
+                                              ? AppSpacing.s16
+                                              : AppSpacing.s12,
+                                          vertical: AppSpacing.s8,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: isOverlayTop
+                                              ? Colors.transparent
+                                              : Colors.white,
+                                          borderRadius: AppRadii.roundedPill,
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            ConstrainedBox(
+                                              constraints: BoxConstraints(
+                                                maxWidth: screenWidth >= 1280
+                                                    ? 180
+                                                    : 140,
+                                              ),
+                                              child: Text(
+                                                authUser != null &&
+                                                        authUser.isHost
+                                                    ? activeL10n.navHostPortal
+                                                    : activeL10n.navBecomeHost,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: AppTypography.bodyMedium
+                                                    .copyWith(
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.w600,
+                                                  height: 1.25,
+                                                  color: isOverlayTop
+                                                      ? Colors.white
+                                                      : const Color(0xFF18181B),
+                                                ),
                                               ),
                                             ),
-                                          ),
-                                        ],
+                                          ],
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 4),
-                                ],
-                              )
-                            : const SizedBox.shrink(),
-                      ),
-                      if (isDesktop && centerSearchTrigger == null) ...[
-                        HeaderCurrencyLanguageButton(
-                          isOverlayTop: isOverlayTop,
-                          showCodePill: screenWidth >= 1220,
+                                    const SizedBox(width: 4),
+                                  ],
+                                )
+                              : const SizedBox.shrink(),
                         ),
-                        const SizedBox(width: 2),
+                        if (isDesktop && centerSearchTrigger == null) ...[
+                          HeaderCurrencyLanguageButton(
+                            isOverlayTop: isOverlayTop,
+                            showCodePill: screenWidth >= 1220,
+                          ),
+                          const SizedBox(width: AppSpacing.s4),
+                        ],
+                        NotificationBell(isOverlayTop: isOverlayTop),
+                        const SizedBox(width: AppSpacing.s4),
+                        AppHeaderMenuButton(
+                          authUser: authUser,
+                          isDesktop: isDesktop,
+                          isOverlayTop: isOverlayTop,
+                          currentPath: currentPath,
+                        ),
                       ],
-                      NotificationBell(isOverlayTop: isOverlayTop),
-                      const SizedBox(width: 2),
-                      AppHeaderMenuButton(
-                        authUser: authUser,
-                        isDesktop: isDesktop,
-                        isOverlayTop: isOverlayTop,
-                        currentPath: currentPath,
-                      ),
-                    ],
+                    ),
                   ),
                 ),
-              ),
-              if (!hidePendingBanner)
-                const GlobalPendingBookingHeaderBanner(
-                  margin: EdgeInsets.only(top: 8),
-                ),
-            ],
+                if (!hidePendingBanner)
+                  const GlobalPendingBookingHeaderBanner(
+                    margin: EdgeInsets.only(top: 8),
+                  ),
+              ],
+            ),
           ),
-        ),
-      );
-    });
+        );
+      }),
+    );
   }
 
   Widget _buildBrandAndDesktopNav(
@@ -333,8 +344,9 @@ class AppTopHeader extends ConsumerWidget {
     required bool isDesktop,
     required bool isCompactMobile,
   }) {
-    final navSpacing =
-        screenWidth >= 1280 ? 26.0 : (screenWidth >= 1120 ? 16.0 : 12.0);
+    final navSpacing = screenWidth >= 1280
+        ? AppSpacing.s24
+        : (screenWidth >= 1120 ? AppSpacing.s16 : AppSpacing.s12);
     final brandWidget = ConstrainedBox(
       constraints: BoxConstraints(
         minHeight: 48,
@@ -359,10 +371,11 @@ class AppTopHeader extends ConsumerWidget {
                   'The Palm Villa',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
+                  style: AppTypography.sectionHeading.copyWith(
                     fontSize: isDesktop ? 19 : (isCompactMobile ? 16 : 19),
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w700,
                     letterSpacing: -0.4,
+                    height: 1.25,
                     color: isOverlayTop ? Colors.white : AppColors.textPrimary,
                   ),
                 ),
@@ -455,30 +468,35 @@ class _NavTextLink extends StatelessWidget {
       splashColor: Colors.transparent,
       highlightColor: Colors.transparent,
       hoverColor: Colors.transparent,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: isActive ? FontWeight.w800 : FontWeight.w700,
-                color: textColor,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: AppSpacing.touchTarget),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: AppSpacing.s8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                label,
+                style: AppTypography.bodyLarge.copyWith(
+                  fontFamily: AppTypography.primaryFontFamily,
+                  fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
+                  height: 1.25,
+                  color: textColor,
+                ),
               ),
-            ),
-            const SizedBox(height: 4),
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 220),
-              height: 2,
-              width: isActive ? 28 : 0,
-              decoration: BoxDecoration(
-                color: isActive ? indicatorColor : Colors.transparent,
-                borderRadius: BorderRadius.circular(999),
+              const SizedBox(height: AppSpacing.s4),
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 220),
+                height: 2,
+                width: isActive ? 28 : 0,
+                decoration: BoxDecoration(
+                  color: isActive ? indicatorColor : Colors.transparent,
+                  borderRadius: AppRadii.roundedPill,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

@@ -88,7 +88,7 @@ router.post(
             .trim()
             .isLength({ max: 2000 })
             .withMessage("content must be at most 2000 characters"),
-        body("messageType").optional().isIn(messageTypeValues).withMessage("messageType is invalid"),
+        body("messageType").optional().isIn(["text", "image", "file"]).withMessage("messageType is invalid"),
         body("attachments").optional().isArray({ max: 10 }).withMessage("attachments must be an array"),
         body("attachments.*.url")
             .optional()

@@ -31,9 +31,10 @@ const buildBankAccountAad = (ownerUserId?: number | string | null): Buffer => {
  *    đảm bảo khóa mã hóa AES không bao giờ dùng chung trực tiếp byte thô với HMAC token.
  */
 const derivePiiAes256Key = (): Buffer => {
-    const rawCustomKey = process.env.PII_ENCRYPTION_KEY?.trim();
+    const env = getEnv();
+    const rawCustomKey = env.piiEncryptionKey?.trim();
     const masterSecret =
-        rawCustomKey && rawCustomKey.length >= 16 ? rawCustomKey : getEnv().tokenHashSecret;
+        rawCustomKey && rawCustomKey.length >= 16 ? rawCustomKey : env.tokenHashSecret;
 
     return Buffer.from(hkdfSync("sha256", masterSecret, HKDF_SALT, HKDF_INFO, 32));
 };

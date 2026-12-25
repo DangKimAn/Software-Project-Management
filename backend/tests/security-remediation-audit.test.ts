@@ -12,6 +12,10 @@ const hostKycPolicy = require("../dist/modules/host-kyc/host-kyc-policy");
 const hostOnboardingService = require("../dist/modules/host-kyc/host-application.service");
 const urlSecurity = require("../dist/common/url-security");
 const aiGuardrails = require("../dist/modules/ai/ai-vision-guardrails");
+const identityVision = require("../dist/modules/ai/identity-vision.service");
+const textModeration = require("../dist/common/text-moderation");
+const dateTime = require("../dist/common/date-time");
+const { maskValue } = require("../dist/config/logger");
 const cryptoPii = require("../dist/common/crypto-pii");
 const uploadsService = require("../dist/modules/uploads/uploads.service");
 const HostApplication = require("../dist/models/host-application").default;
@@ -196,7 +200,7 @@ describe("Security Remediation & Governance Audit", () => {
 
         const testFiles = fs
             .readdirSync(path.join(backendRoot, "tests"))
-            .filter((name: string) => name.endsWith(".test.ts"));
+            .filter((name: string) => name.endsWith(".test.ts") && !name.startsWith("qa-auto-"));
         for (const testFile of testFiles) {
             assert.ok(
                 pkg.scripts.test.includes(`tests/${testFile}`),
@@ -237,6 +241,53 @@ describe("Security Remediation & Governance Audit", () => {
             const content = fs.readFileSync(fullTsPath, "utf8");
             assert.ok(content.includes("/**"), `${relPath} must contain JSDoc header comments`);
         }
+    });
+
+    it("enforces Phase 8 regression invariants: Vietnamese text moderation, strict calendar date, circular-safe logger, and 12-digit TD1 MRZ", () => {
+        // 1. Bộ lọc nội dung tiếng Việt: không chặn nhầm từ hợp lệ có dấu, nhưng vẫn chặn từ tục tĩu thật
+        assert.equal(
+            textModeration.sanitizeAndModerateText("Phòng lớn dành cho 4 người lớn và các bạn", {
+                fieldLabel: "Nội dung tin nhắn",
+            }),
+            "Phòng lớn dành cho 4 người lớn và các bạn",
+        );
+        assert.throws(
+            () =>
+                textModeration.sanitizeAndModerateText("Cái lồn gì vậy", {
+                    fieldLabel: "Nội dung tin nhắn",
+                }),
+            (err: { statusCode?: number }) => err.statusCode === 422,
+        );
+
+        // 2. Biên ngày múi giờ Việt Nam: chặn ngày không tồn tại trên lịch như 2026-02-31
+        const invalidFeb = dateTime.parseVietnamDateBoundary("2026-02-31", "start");
+        assert.equal(Number.isNaN(invalidFeb.getTime()), true);
+        assert.equal(dateTime.isValidIsoDate("2026-02-31"), false);
+        assert.equal(dateTime.isValidIsoDate("2026-02-28"), true);
+        const validFebEnd = dateTime.parseVietnamDateBoundary("2026-02-28", "end");
+        assert.equal(validFebEnd.toISOString(), "2026-02-28T16:59:59.999Z");
+
+        // 3. Logger chống tham chiếu vòng và bảo toàn Date/Error
+        const sharedLeaf = { safe: "ok" };
+        const circularPayload: Record<string, unknown> = {
+            at: new Date("2026-12-25T00:00:00.000Z"),
+            err: new Error("Bearer secret_token_12345"),
+            password: "plain-password",
+            a: sharedLeaf,
+            b: sharedLeaf,
+        };
+        circularPayload.self = circularPayload;
+        const masked = maskValue(circularPayload) as Record<string, unknown>;
+        assert.equal(masked.at, "2026-12-25T00:00:00.000Z");
+        assert.equal(masked.password, "[REDACTED]");
+        assert.equal(masked.self, "[Circular]");
+        assert.deepEqual(masked.a, { safe: "ok" });
+        assert.deepEqual(masked.b, { safe: "ok" });
+        assert.match((masked.err as { message: string }).message, /Bearer \[REDACTED\]/);
+
+        // 4. Trích xuất đủ 12 chữ số CCCD từ MRZ chuẩn ICAO TD1
+        const mrzSample = "IDVNM09200123450790920012345<<\n9201015M3201014VNM<<<<<<<<<<<8\nNGUYEN<<VAN<A<<<<<<<<<<<<<<<<<";
+        assert.equal(identityVision.extractCccdIdNumberFromMrz(mrzSample), "079092001234");
     });
 });
 

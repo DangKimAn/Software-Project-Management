@@ -26,6 +26,7 @@ export const getBasicUserById = async (userId: number, transaction?: Transaction
             status
         FROM users
         WHERE user_id = ?
+          AND deleted_at IS NULL
         LIMIT 1
         `,
         {
@@ -46,6 +47,20 @@ export const assertBasicUserExists = async (userId: number, transaction?: Transa
 
     if (!user) {
         throw new ApiError(404, "User not found");
+    }
+
+    return user;
+};
+
+/**
+ * Giải thuật kiểm tra người dùng tồn tại, chưa bị xóa mềm và đang ở trạng thái hoạt động (`status === 'active'`):
+ * Chặn mở hội thoại hoặc thao tác tương tác tới tài khoản đã bị đình chỉ, vô hiệu hóa hoặc xóa.
+ */
+export const assertActiveUserExists = async (userId: number, transaction?: Transaction) => {
+    const user = await assertBasicUserExists(userId, transaction);
+
+    if (user.status && user.status !== "active") {
+        throw new ApiError(403, "Tài khoản người nhận hiện không hoạt động.");
     }
 
     return user;

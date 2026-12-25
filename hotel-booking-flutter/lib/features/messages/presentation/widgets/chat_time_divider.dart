@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_spacing.dart';
+import '../../../../app/theme/app_typography.dart';
 import '../../../../core/media/app_media_image.dart';
 import '../../../../l10n/l10n.dart';
 
@@ -195,15 +197,13 @@ class ChatTimeDivider extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 14),
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.s12),
       alignment: Alignment.center,
       child: Text(
         label,
         textAlign: TextAlign.center,
-        style: const TextStyle(
-          fontSize: 11.5,
-          fontWeight: FontWeight.w600,
-          color: Color(0xFF64748B),
+        style: AppTypography.labelMedium.copyWith(
+          color: const Color(0xFF64748B),
           letterSpacing: 0.2,
         ),
       ),
@@ -316,14 +316,16 @@ class MessengerStatusIndicator extends StatelessWidget {
                 : Container(
                     color: AppColors.brandSoft,
                     alignment: Alignment.center,
-                    child: Text(
-                      (recipientName != null && recipientName!.isNotEmpty)
-                          ? recipientName![0].toUpperCase()
-                          : 'U',
-                      style: const TextStyle(
-                        fontSize: 8,
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.primary,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        (recipientName != null && recipientName!.isNotEmpty)
+                            ? recipientName![0].toUpperCase()
+                            : 'U',
+                        style: AppTypography.labelSmall.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.primary,
+                        ),
                       ),
                     ),
                   ),
@@ -357,8 +359,7 @@ class MessengerStatusIndicator extends StatelessWidget {
           Text(
             displayText,
             key: statusKey,
-            style: TextStyle(
-              fontSize: 10.5,
+            style: AppTypography.labelSmall.copyWith(
               fontWeight: state == MessengerDeliveryState.failed
                   ? FontWeight.w700
                   : FontWeight.w500,

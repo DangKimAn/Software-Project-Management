@@ -95,7 +95,7 @@ HostPayoutBatchModel.init(
             field: "payout_account_id",
         },
         amount: {
-            type: DataTypes.DECIMAL(12, 2),
+            type: DataTypes.DECIMAL(15, 2),
             allowNull: false,
         },
         currency: {

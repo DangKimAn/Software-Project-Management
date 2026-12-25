@@ -162,7 +162,7 @@ const buildIdentityVisionSystemInstructions = (): string =>
         "   * Lưu ý đặc biệt về CĂN CƯỚC CÔNG DÂN (CCCD) gắn chip Việt Nam:",
         "     - Mặt trước (front): Có Quốc huy, ảnh chân dung chủ thẻ bên trái, dòng chữ 'CĂN CƯỚC CÔNG DÂN', số CCCD (12 số), Họ và tên, Ngày sinh, Giới tính, Quê quán, Nơi thường trú, Có giá trị đến.",
         "     - Mặt sau (back): Có CHIP điện tử màu vàng ở bên trái, 2 ô vân tay, đặc điểm nhân dạng, ngày cấp, con dấu đỏ và chữ ký CỤC TRƯỞNG CỤC CẢNH SÁT QUẢN LÝ HÀNH CHÍNH VỀ TRẬT TỰ XÃ HỘI, và 3 dòng mã MRZ ở dưới cùng. Đây CHÍNH LÀ MẶT SAU CỦA CCCD (documentType: 'cccd', side: 'back'), TUYỆT ĐỐI KHÔNG NHẬN NHẦM THÀNH HỘ CHIẾU HAY MẶT TRƯỚC!",
-        "     - Trên mặt sau CCCD: Tên Cục trưởng ký cấp KHÔNG PHẢI là fullName của chủ thẻ (fullName ở mặt sau để null hoặc đọc từ MRZ). Số CCCD là 12 chữ số nằm sau 'IDVNM' trên dòng MRZ đầu tiên.",
+        "     - Trên mặt sau CCCD: Tên Cục trưởng ký cấp KHÔNG PHẢI là fullName của chủ thẻ (fullName ở mặt sau để null hoặc đọc từ MRZ). Trên dòng MRZ đầu tiên theo chuẩn TD1 (`IDVNM<9-số-cuối><chữ-số-kiểm-tra><12-số-CCCD>`), số CCCD đầy đủ là cụm 12 chữ số đứng SAU chữ số kiểm tra.",
         "2. Trích xuất chính xác các trường có dấu tiếng Việt chuẩn (idNumber, fullName IN HOA, dateOfBirth DD/MM/YYYY, gender, placeOfOrigin, placeOfResidence, issueDate, issuePlace, mrz).",
         "3. Kiểm tra tính toàn vẹn và chất lượng hình ảnh:",
         "   - isClear: Ảnh có rõ nét, dễ đọc không?",
@@ -195,6 +195,29 @@ export type AnalyzeIdentityInput = {
     mimeType?: string;
     imageUrl?: string;
     base64Data?: string;
+};
+
+/**
+ * Giải thuật bóc tách chính xác số CCCD 12 chữ số từ chuỗi MRZ chuẩn ICAO TD1 của CCCD gắn chip Việt Nam:
+ * - Cấu trúc dòng 1 TD1: `IDVNM` + `9 chữ số cuối số định danh` + `1 chữ số kiểm tra` + `12 chữ số CCCD đầy đủ` + `<<`.
+ * - Ưu tiên khớp chuẩn `/IDVNM(\d{9})\d(\d{12})/i` (kiểm chứng thêm 9 số đầu trùng 9 số cuối của cụm 12 số khi hợp lệ),
+ *   sau đó dự phòng biến thể có ký tự đệm `<` (`/IDVNM\d{9}<+(\d{12})/i`) hoặc bản ghi rút gọn (`/IDVNM(\d{12})/i`).
+ */
+export const extractCccdIdNumberFromMrz = (mrz: string): string | null => {
+    const compact = mrz.replace(/\s+/g, "").toUpperCase();
+    const td1Exact = compact.match(/IDVNM(\d{9})\d(\d{12})/);
+    if (td1Exact) {
+        return td1Exact[2];
+    }
+    const td1Padded = compact.match(/IDVNM\d{9}<+(\d{12})/);
+    if (td1Padded) {
+        return td1Padded[1];
+    }
+    const legacy12 = compact.match(/IDVNM(\d{12})(?!\d)/);
+    if (legacy12) {
+        return legacy12[1];
+    }
+    return null;
 };
 
 /**
@@ -299,9 +322,9 @@ export const analyzeIdentityDocument = async (input: AnalyzeIdentityInput): Prom
         const parsed = sanitizeIdentityVisionResult(identityVisionResponseSchema.parse(rawJson));
 
         if (!parsed.idNumber && parsed.mrz) {
-            const mrzMatch = parsed.mrz.match(/IDVNM(\d{9,12})/i);
-            if (mrzMatch) {
-                parsed.idNumber = mrzMatch[1];
+            const extractedId = extractCccdIdNumberFromMrz(parsed.mrz);
+            if (extractedId) {
+                parsed.idNumber = extractedId;
             }
         }
 

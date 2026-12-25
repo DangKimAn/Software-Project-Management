@@ -893,13 +893,16 @@ class Booking {
     this.hasReview = false,
     this.hostName,
     this.hostPhone,
-    this.cancellationPolicy = 'moderate',
+    this.cancellationPolicy = 'strict',
     this.priceBreakdown,
     this.createdAt,
   });
 
   /// Giải thuật ước tính tỷ lệ và số tiền hoàn trả dự kiến theo chính sách hủy phòng (`flexible` / `moderate` / `strict`),
-  /// đối chiếu khoảng cách thời gian thực tới mốc nhận phòng tiêu chuẩn `14:00` giờ Việt Nam (`UTC+7`) đồng bộ với Backend.
+  /// đối chiếu khoảng cách thời gian thực tới mốc nhận phòng tiêu chuẩn `14:00` giờ Việt Nam (`UTC+7`) đồng bộ 100% với Backend:
+  /// - `flexible`: `>= 24h` hoàn `100%`, `< 24h` hoàn `0%`.
+  /// - `moderate`: `>= 120h` hoàn `100%`, `24h..120h` hoàn `50%`, `< 24h` hoàn `0%`.
+  /// - `strict` (mặc định dự phòng khớp Backend): `>= 168h` hoàn `50%`, `< 168h` hoàn `0%`.
   ({int refundPct, int estimatedRefundVnd, String policyKey})
       estimatePolicyRefund({DateTime? now}) {
     final policy = cancellationPolicy.trim().toLowerCase();
@@ -918,15 +921,14 @@ class Booking {
       hoursBeforeCheckIn = checkInUtc.difference(refNow).inMinutes / 60.0;
     }
 
+    final normalizedPolicy =
+        (policy == 'flexible' || policy == 'moderate') ? policy : 'strict';
     int pct;
     if (hoursBeforeCheckIn <= 0) {
       pct = 0;
-    } else if (policy == 'flexible') {
-      pct = hoursBeforeCheckIn >= 24 ? 100 : 50;
-    } else if (policy == 'strict') {
-      pct = hoursBeforeCheckIn >= 168 ? 50 : 0;
-    } else {
-      // Chính sách mặc định 'moderate': >= 5 ngày (120h) hoàn 100%, >= 24h hoàn 50%, < 24h hoàn 0%.
+    } else if (normalizedPolicy == 'flexible') {
+      pct = hoursBeforeCheckIn >= 24 ? 100 : 0;
+    } else if (normalizedPolicy == 'moderate') {
       if (hoursBeforeCheckIn >= 120) {
         pct = 100;
       } else if (hoursBeforeCheckIn >= 24) {
@@ -934,10 +936,10 @@ class Booking {
       } else {
         pct = 0;
       }
+    } else {
+      pct = hoursBeforeCheckIn >= 168 ? 50 : 0;
     }
 
-    final normalizedPolicy =
-        (policy == 'flexible' || policy == 'strict') ? policy : 'moderate';
     final estimated = ((totalAmount * pct) / 100).round();
     return (
       refundPct: pct,
@@ -949,8 +951,8 @@ class Booking {
   /// Mốc thời hạn cuối cùng phải hoàn tất thanh toán giữ chỗ (`paymentExpiresAt` ưu tiên hơn `lockedUntil`).
   DateTime? get paymentDeadline => paymentExpiresAt ?? lockedUntil;
 
-  /// Cho biết đơn đặt phòng đã được thanh toán thành công dựa trên `paymentStatus`, `paidAt` hoặc trạng thái vòng đời sau thanh toán.
-  bool get isPaid {
+  /// Cho biết đơn đặt phòng từng ghi nhận giao dịch thanh toán thành công (dùng cho nghiệp vụ kiểm tra hoàn tiền khi hủy).
+  bool get hasSuccessfulPayment {
     final pStatus = paymentStatus.trim().toLowerCase();
     final rawStatus = (internalStatus ?? status).trim().toLowerCase();
     return pStatus == 'paid' ||
@@ -969,17 +971,38 @@ class Booking {
         }.contains(rawStatus);
   }
 
+  /// Cho biết đơn đặt phòng đã được thanh toán thành công dựa trên `paymentStatus`, `paidAt` hoặc trạng thái vòng đời sau thanh toán.
+  bool get isPaid => hasSuccessfulPayment;
+
+  /// Cho biết đơn đặt phòng đã thanh toán thành công và hiện KHÔNG bị hủy, từ chối, hết hạn hay đang/đã hoàn tiền.
+  bool get isActivePaid => hasSuccessfulPayment && !isCancelled;
+
   /// Tính số giây giữ chỗ thanh toán còn lại tính từ thời điểm `now` (mặc định là thời gian thực hiện tại),
-  /// đảm bảo trả về `0` khi đơn đã thanh toán hoặc đã quá hạn, tuyệt đối không tự đặt lại về `900` giây.
+  /// đảm bảo trả về `0` khi đơn đã thanh toán, đã hủy hoặc đã quá hạn, tuyệt đối không tự đặt lại về `900` giây.
   int computeRemainingPaymentSeconds({DateTime? now}) {
     // Giải thuật tính đếm ngược thời gian giữ chỗ chờ thanh toán:
-    // So sánh `paymentDeadline.toUtc()` với mốc `now.toUtc()` theo mili-giây và làm tròn lên (`ceil`) theo giây;
-    // nếu không có mốc tuyệt đối mới dùng `remainingPaymentSeconds` dương từ máy chủ.
+    // Ngắt sớm trả `0` nếu đơn đã thanh toán hoặc rơi vào bất kỳ trạng thái kết thúc/hủy/hết hạn/hoàn tiền nào
+    // (đối chiếu trực tiếp trên trạng thái thô để tránh đệ quy với `effectiveStatus` / `isCancelled`).
     if (isPaid) return 0;
 
     final rawStatus = (internalStatus ?? status).trim().toLowerCase();
-    if (rawStatus == 'payment_expired' ||
-        rawStatus == 'expired' ||
+    final topStatus = status.trim().toLowerCase();
+    const endedRawStatuses = {
+      'payment_expired',
+      'expired',
+      'cancelled',
+      'cancelled_by_guest',
+      'cancelled_by_host',
+      'cancelled_by_admin',
+      'host_cancelled',
+      'rejected',
+      'refund_pending',
+      'refunded',
+      'completed',
+      'checked_out',
+    };
+    if (endedRawStatuses.contains(rawStatus) ||
+        endedRawStatuses.contains(topStatus) ||
         cancellationReason?.trim().toUpperCase() == 'PAYMENT_EXPIRED') {
       return 0;
     }
@@ -1127,14 +1150,18 @@ class Booking {
     if (resolved == 'paid') {
       final parsedCheckOut = BookingDate.tryParse(checkOutDate.trim());
       if (parsedCheckOut != null) {
-        final vnNow =
-            (now ?? DateTime.now()).toUtc().add(const Duration(hours: 7));
-        final todayVn = BookingDate(
-          year: vnNow.year,
-          month: vnNow.month,
-          day: vnNow.day,
+        // Giải thuật mốc trả phòng chuẩn 12:00 giờ Việt Nam (05:00 UTC):
+        // Chỉ tự động chuyển `paid -> completed` khi đã tới hoặc qua 12:00+07:00 ngày `checkOutDate`,
+        // tránh việc đơn chuyển sớm sang "Hoàn tất" lúc 00:00 khi khách vẫn đang lưu trú buổi sáng.
+        final refUtc = (now ?? DateTime.now()).toUtc();
+        final checkoutNoonUtc = DateTime.utc(
+          parsedCheckOut.year,
+          parsedCheckOut.month,
+          parsedCheckOut.day,
+          5,
+          0,
         );
-        if (!todayVn.isBefore(parsedCheckOut)) {
+        if (!refUtc.isBefore(checkoutNoonUtc)) {
           return 'completed';
         }
       }
@@ -1583,7 +1610,7 @@ class Booking {
       hostPhone: hostMap?['phone']?.toString() ?? json['hostPhone']?.toString(),
       cancellationPolicy: (listing?['cancellationPolicy'] ??
               json['cancellationPolicy'] ??
-              'moderate')
+              'strict')
           .toString(),
       priceBreakdown: breakdown,
       createdAt: json['createdAt'] != null

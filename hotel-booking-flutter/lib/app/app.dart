@@ -11,6 +11,7 @@ import '../l10n/generated/app_localizations.dart';
 import '../shared/widgets/app_header.dart';
 import 'di/providers.dart';
 import 'router/app_router.dart';
+import 'theme/app_motion.dart';
 import 'theme/app_theme.dart';
 
 /// Widget gốc của ứng dụng The Palm Villa quản lý định tuyến, đa ngôn ngữ và vòng đời toàn cục.
@@ -75,15 +76,8 @@ class _ThePalmVillaAppState extends ConsumerState<ThePalmVillaApp>
       unawaited(ref.read(notificationsProvider.notifier).markAsRead(notifId));
     }
     if (event.route.isNotEmpty) {
-      final clean = event.route.split('?').first.toLowerCase();
-      final isTab = clean == '/' ||
-          clean == '/messages' ||
-          clean == '/tin-nhan' ||
-          clean == '/trips' ||
-          clean == '/account/trips' ||
-          clean == '/settings' ||
-          clean == '/account/profile';
-      if (isTab) {
+      // Dùng `go()` cho các tuyến cấp Shell/Tab/Portal nhằm tránh đẩy chồng `Page.key` trong `Navigator`.
+      if (RouteAccessPolicy.shouldUseGoInsteadOfPush(event.route)) {
         ref.read(appRouterProvider).go(event.route);
       } else {
         ref.read(appRouterProvider).push(event.route);
@@ -139,6 +133,7 @@ class _ThePalmVillaAppState extends ConsumerState<ThePalmVillaApp>
       title: 'The Palm Villa',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
+      scrollBehavior: const AppleGlobalScrollBehavior(),
       routerConfig: router,
       locale: Locale(currentLanguageCode),
       supportedLocales: const [

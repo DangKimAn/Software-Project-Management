@@ -73,12 +73,31 @@ describe("Disbursement & Refund Mock Engine Unit Tests", () => {
         const origFindByPk = HostPayoutBatch.findByPk;
         const origFindOne = PayoutAccount.findOne;
         const origBookingItemFindAll = HostPayoutBookingItem.findAll;
+        const origQuery = sequelize.query;
         const origTransaction = sequelize.transaction;
 
         HostPayoutBatch.findByPk = async (id: number) => (id === 101 ? mockPayout : null);
         PayoutAccount.findOne = async () => mockAccount;
-        HostPayoutBookingItem.findAll = async () => [];
-        sequelize.transaction = async (cb: any) => cb({});
+        HostPayoutBookingItem.findAll = async () => [
+            { payoutId: 101, bookingDetailId: 901, hostAmount: "5000000" },
+        ];
+        sequelize.query = async () => [
+            {
+                bookingId: 901,
+                bookingDetailId: 901,
+                listingId: 11,
+                hostId: 202,
+                bookingStatus: "completed",
+                paymentStatus: "paid",
+                listingTitle: "Villa Test",
+                totalAmount: "5555556",
+                currency: "VND",
+                serviceFeeAmount: "555556",
+                hostAmount: "5000000",
+                pendingRefundCount: 0,
+            },
+        ];
+        sequelize.transaction = async (cb: any) => cb({ LOCK: { UPDATE: "UPDATE" } });
 
         try {
             const result = await disburseHostPayout({
@@ -95,6 +114,7 @@ describe("Disbursement & Refund Mock Engine Unit Tests", () => {
             HostPayoutBatch.findByPk = origFindByPk;
             PayoutAccount.findOne = origFindOne;
             HostPayoutBookingItem.findAll = origBookingItemFindAll;
+            sequelize.query = origQuery;
             sequelize.transaction = origTransaction;
         }
     });
@@ -249,10 +269,11 @@ describe("Disbursement & Refund Mock Engine Unit Tests", () => {
             },
         );
 
-        // Test successful payout creation with mocked account & batch
+        // Test successful payout creation with mocked account, eligible booking & batch
         const origFindOne = PayoutAccount.findOne;
         const origQuery = sequelize.query;
         const origBatchCreate = HostPayoutBatch.create;
+        const origItemBulkCreate = HostPayoutBookingItem.bulkCreate;
         const origTransaction = sequelize.transaction;
 
         PayoutAccount.findOne = async () => ({
@@ -262,12 +283,28 @@ describe("Disbursement & Refund Mock Engine Unit Tests", () => {
             accountName: "DANG KIM AN",
             accountNumber: "0929399893",
         });
-        sequelize.query = async () => [];
+        sequelize.query = async () => [
+            {
+                bookingId: 902,
+                bookingDetailId: 902,
+                listingId: 12,
+                hostId: 202,
+                bookingStatus: "completed",
+                paymentStatus: "paid",
+                listingTitle: "Villa Test 2",
+                totalAmount: "1100000",
+                currency: "VND",
+                serviceFeeAmount: "100000",
+                hostAmount: "1000000",
+                pendingRefundCount: 0,
+            },
+        ];
         HostPayoutBatch.create = async (data: any) => ({
             payoutId: 888,
             ...data,
             createdAt: new Date(),
         });
+        HostPayoutBookingItem.bulkCreate = async (rows: any[]) => rows;
         sequelize.transaction = async (cb: any) => cb({});
 
         try {
@@ -280,10 +317,18 @@ describe("Disbursement & Refund Mock Engine Unit Tests", () => {
             assert.equal(result.amount, 1000000);
             assert.equal(result.status, "pending");
             assert.equal(result.payoutAccount.bankName, "MBBank");
+
+            // Also verify 0-balance withdrawal is rejected with 422
+            sequelize.query = async () => [];
+            await assert.rejects(
+                async () => requestHostPayout(mockHost, { amount: 1000000 }),
+                (err: any) => err.statusCode === 422,
+            );
         } finally {
             PayoutAccount.findOne = origFindOne;
             sequelize.query = origQuery;
             HostPayoutBatch.create = origBatchCreate;
+            HostPayoutBookingItem.bulkCreate = origItemBulkCreate;
             sequelize.transaction = origTransaction;
         }
     });

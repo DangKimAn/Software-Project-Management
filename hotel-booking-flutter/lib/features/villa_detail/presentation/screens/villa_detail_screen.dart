@@ -1,11 +1,13 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../app/di/providers.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_motion.dart';
 import '../../../../app/theme/app_typography.dart';
 import '../../../../core/date/booking_date.dart';
 import '../../../../core/errors/app_failure.dart';
@@ -22,6 +24,7 @@ import '../../../auth/presentation/view_models/auth_notifier.dart';
 import '../../../reviews/presentation/widgets/review_list_widget.dart';
 import '../../../search/presentation/widgets/booking_date_range_picker.dart';
 import '../../../trips/domain/entities/booking.dart';
+import '../../../villas/data/repositories/villa_repository_impl.dart';
 import '../../../villas/domain/entities/nightly_price.dart';
 import '../../../villas/domain/entities/villa.dart';
 import '../view_models/villa_detail_view_model.dart';
@@ -50,8 +53,15 @@ class VillaDetailScreen extends ConsumerStatefulWidget {
   /// Mã định danh của biệt thự cần hiển thị chi tiết.
   final String villaId;
 
+  /// Dữ liệu xem trước tùy chọn (truyền qua `GoRouterState.extra` hoặc bộ đệm danh sách) giúp dựng ngay Frame 0 không chờ spinner.
+  final Villa? initialVilla;
+
   /// Khởi tạo màn hình chi tiết biệt thự `VillaDetailScreen`.
-  const VillaDetailScreen({super.key, required this.villaId});
+  const VillaDetailScreen({
+    super.key,
+    required this.villaId,
+    this.initialVilla,
+  });
 
   @override
   ConsumerState<VillaDetailScreen> createState() => _VillaDetailScreenState();
@@ -67,11 +77,13 @@ class _VillaDetailScreenState extends ConsumerState<VillaDetailScreen> {
   String? _appliedCouponCode;
   String? _couponMessage;
   bool _isValidatingCoupon = false;
+  int _couponRequestEpoch = 0;
   bool _isSubmittingBooking = false;
   String? _recordedVillaId;
   bool _hasCustomSelectedDates = false;
   bool _didAutoAdjustInitialDates = false;
   String? _pendingAutoCouponCode;
+  List<NightlyPrice>? _latestNightlyPrices;
 
   @override
   void initState() {
@@ -85,36 +97,48 @@ class _VillaDetailScreenState extends ConsumerState<VillaDetailScreen> {
       _guestsCount = filter.effectiveGuests;
     }
 
-    // Giải thuật khôi phục ý định đặt phòng sau đăng nhập (Post-Login Pending Booking Intent Hydration):
-    // Nếu kho lưu trữ cục bộ có bản ghi `PendingBookingIntent` khớp `widget.villaId`, tự động điền lại
-    // ngày nhận/trả, số lượng khách, mã ưu đãi và yêu cầu đặc biệt rồi xóa bản ghi tạm để tránh lặp lại.
+    // Giải thuật khôi phục ý định đặt phòng sau đăng nhập an toàn (TTL 15 phút + kiểm tra vai trò/ngày):
+    // 1. Bỏ qua và dọn sạch intent nếu quá 15 phút, hoặc người đăng nhập là Admin, hoặc `restoredIn < todayVn`.
+    // 2. Nếu hợp lệ và khớp `widget.villaId`, khôi phục ngày nhận/trả, số khách, mã ưu đãi và ghi chú rồi xóa bản ghi tạm.
+    final authUser = ref.read(authNotifierProvider).valueOrNull;
     final pendingIntent =
         ref.read(villaDetailViewModelProvider).getPendingBookingIntent();
     if (pendingIntent != null &&
         pendingIntent['listingId']?.toString() == widget.villaId) {
-      final restoredIn =
-          BookingDate.tryParse(pendingIntent['checkInDate']?.toString());
-      final restoredOut =
-          BookingDate.tryParse(pendingIntent['checkOutDate']?.toString());
-      if (restoredIn != null &&
-          restoredOut != null &&
-          restoredOut.isAfter(restoredIn)) {
-        _checkIn = restoredIn;
-        _checkOut = restoredOut;
-        _hasCustomSelectedDates = true;
-      }
-      final restoredGuests = (pendingIntent['guestsCount'] as num?)?.toInt();
-      if (restoredGuests != null && restoredGuests > 0) {
-        _guestsCount = restoredGuests;
-      }
-      final restoredCoupon = pendingIntent['couponCode']?.toString().trim();
-      if (restoredCoupon != null && restoredCoupon.isNotEmpty) {
-        _couponCtrl.text = restoredCoupon.toUpperCase();
-        _pendingAutoCouponCode = restoredCoupon.toUpperCase();
-      }
-      final restoredNotes = pendingIntent['specialRequests']?.toString().trim();
-      if (restoredNotes != null && restoredNotes.isNotEmpty) {
-        _specialRequestsCtrl.text = restoredNotes;
+      final savedAtRaw = pendingIntent['savedAt']?.toString();
+      final savedAt = savedAtRaw != null ? DateTime.tryParse(savedAtRaw) : null;
+      final isExpiredIntent = savedAt != null &&
+          DateTime.now().toUtc().difference(savedAt.toUtc()) >
+              const Duration(minutes: 15);
+      final isForbiddenActor = authUser?.isAdmin == true;
+
+      if (!isExpiredIntent && !isForbiddenActor) {
+        final restoredIn =
+            BookingDate.tryParse(pendingIntent['checkInDate']?.toString());
+        final restoredOut =
+            BookingDate.tryParse(pendingIntent['checkOutDate']?.toString());
+        if (restoredIn != null &&
+            restoredOut != null &&
+            !restoredIn.isBefore(today) &&
+            restoredOut.isAfter(restoredIn)) {
+          _checkIn = restoredIn;
+          _checkOut = restoredOut;
+          _hasCustomSelectedDates = true;
+        }
+        final restoredGuests = (pendingIntent['guestsCount'] as num?)?.toInt();
+        if (restoredGuests != null && restoredGuests > 0) {
+          _guestsCount = restoredGuests;
+        }
+        final restoredCoupon = pendingIntent['couponCode']?.toString().trim();
+        if (restoredCoupon != null && restoredCoupon.isNotEmpty) {
+          _couponCtrl.text = restoredCoupon.toUpperCase();
+          _pendingAutoCouponCode = restoredCoupon.toUpperCase();
+        }
+        final restoredNotes =
+            pendingIntent['specialRequests']?.toString().trim();
+        if (restoredNotes != null && restoredNotes.isNotEmpty) {
+          _specialRequestsCtrl.text = restoredNotes;
+        }
       }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -174,10 +198,12 @@ class _VillaDetailScreenState extends ConsumerState<VillaDetailScreen> {
   }
 
   void _clearCouponState({bool clearInput = false}) {
+    _couponRequestEpoch++;
     setState(() {
       if (clearInput) {
         _couponCtrl.clear();
       }
+      _isValidatingCoupon = false;
       _couponDiscountVnd = 0;
       _appliedCouponCode = null;
       _couponMessage = null;
@@ -185,14 +211,14 @@ class _VillaDetailScreenState extends ConsumerState<VillaDetailScreen> {
   }
 
   void _handleBookingParamsMutated(Villa villa) {
+    if (_checkIn == null || _checkOut == null) {
+      _clearCouponState();
+      return;
+    }
     if (_appliedCouponCode != null && _couponCtrl.text.trim().isNotEmpty) {
-      _applyCoupon(villa);
+      _applyCoupon(villa, nightlyPrices: _latestNightlyPrices);
     } else if (_couponMessage != null || _couponDiscountVnd > 0) {
-      setState(() {
-        _couponDiscountVnd = 0;
-        _appliedCouponCode = null;
-        _couponMessage = null;
-      });
+      _clearCouponState();
     }
   }
 
@@ -238,15 +264,19 @@ class _VillaDetailScreenState extends ConsumerState<VillaDetailScreen> {
     List<NightlyPrice>? nightlyPrices,
   }) async {
     final code = _couponCtrl.text.trim().toUpperCase();
-    if (code.isEmpty || _checkIn == null || _checkOut == null) return;
+    if (code.isEmpty || _checkIn == null || _checkOut == null) {
+      _clearCouponState();
+      return;
+    }
+    final requestEpoch = ++_couponRequestEpoch;
     final pricing = _calculatePricing(
       villa,
-      nightlyPrices: nightlyPrices,
+      nightlyPrices: nightlyPrices ?? _latestNightlyPrices,
       couponDiscountOverride: 0,
     );
     // Giải thuật đồng bộ cơ sở tính mã giảm giá với `booking-pricing.service.ts` trên máy chủ:
     // Gửi tổng gộp trước giảm giá (`preDiscountTotal = roomSubtotal + extraGuestTotal + cleaningFee + serviceFee`)
-    // để mức chiết khấu phần trăm (%) trên giao diện khớp tuyệt đối tới từng đồng VNĐ với đơn tạo thực tế.
+    // và gắn `_couponRequestEpoch` để loại bỏ phản hồi mạng đến trễ khi người dùng vừa đổi ngày/số khách/mã khác.
     final preDiscountTotal = pricing.roomSubtotal +
         pricing.extraGuestTotal +
         pricing.cleaningFee +
@@ -267,7 +297,7 @@ class _VillaDetailScreenState extends ConsumerState<VillaDetailScreen> {
             guestsCount: _guestsCount,
             subtotalAmount: preDiscountTotal,
           );
-      if (!mounted) return;
+      if (!mounted || requestEpoch != _couponRequestEpoch) return;
       setState(() {
         _isValidatingCoupon = false;
         if (res.valid && res.discountAmount > 0) {
@@ -285,7 +315,7 @@ class _VillaDetailScreenState extends ConsumerState<VillaDetailScreen> {
         }
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || requestEpoch != _couponRequestEpoch) return;
       final rawMsg = DioClient.handleError(e).message;
       setState(() {
         _isValidatingCoupon = false;
@@ -307,10 +337,59 @@ class _VillaDetailScreenState extends ConsumerState<VillaDetailScreen> {
   /// 2. Nếu người dùng chưa đăng nhập, lưu tạm `PendingBookingIntent` vào bộ nhớ cục bộ rồi chuyển sang `/dang-nhap`.
   /// 3. Nếu đã đăng nhập, tạo đơn giữ chỗ qua `VillaDetailViewModel.createBooking` và chuyển tới `/thanh-toan/:id`.
   Future<void> _handleBookNow(Villa villa) async {
+    final todayVn = BookingDate.todayVn();
     if (_checkIn == null || _checkOut == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Vui lòng chọn ngày nhận phòng và trả phòng.'),
+        ),
+      );
+      return;
+    }
+
+    if (_checkIn!.isBefore(todayVn) || !_checkOut!.isAfter(_checkIn!)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'Khoảng ngày lưu trú không hợp lệ. Vui lòng chọn lại ngày nhận và trả phòng.'),
+        ),
+      );
+      return;
+    }
+
+    if (villa.basePriceVnd == null || villa.basePriceVnd! <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(context.l10n.contactForPrice),
+        ),
+      );
+      return;
+    }
+
+    final maxGuests = villa.specs.maxGuests > 0 ? villa.specs.maxGuests : 30;
+    if (_guestsCount < 1 || _guestsCount > maxGuests) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+              'Số lượng khách vượt quá sức chứa tối đa ($maxGuests khách).'),
+        ),
+      );
+      return;
+    }
+
+    final bookedSet = <BookingDate>{
+      for (final iso in villa.bookedDatesIso)
+        if (BookingDate.tryParse(iso) != null) BookingDate.parse(iso),
+    };
+    if (bookedSet.isNotEmpty &&
+        !BookingDate.isRangeAvailable(
+          checkIn: _checkIn!,
+          checkOut: _checkOut!,
+          bookedNights: bookedSet,
+        )) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(context.l10n.dateBooked),
         ),
       );
       return;
@@ -359,6 +438,17 @@ class _VillaDetailScreenState extends ConsumerState<VillaDetailScreen> {
         queryParameters: {'redirectTo': '/villa/${villa.id}'},
       );
       await context.push(loginUri.toString());
+      return;
+    }
+
+    if (user.isAdmin) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Tài khoản quản trị viên không thể thực hiện đặt phòng lưu trú.',
+          ),
+        ),
+      );
       return;
     }
 
@@ -415,8 +505,13 @@ class _VillaDetailScreenState extends ConsumerState<VillaDetailScreen> {
           failure.message.toLowerCase().contains('not available') ||
           failure.message.toLowerCase().contains('conflict')) {
         // Giải thuật tự động làm mới lịch khả dụng khi xung đột đặt đồng thời (HTTP 409 Race Recovery):
-        // Vô hiệu hóa `villaDetailProvider` để nạp lại danh sách đêm vừa bị khách khác giữ chỗ trên giao diện.
+        // Xóa sạch bộ nhớ đệm RAM lịch khả dụng của biệt thự rồi vô hiệu hóa provider để nạp lại danh sách đêm mới nhất từ máy chủ.
+        final repo = ref.read(villaRepositoryProvider);
+        if (repo is VillaRepositoryImpl) {
+          repo.invalidateAvailabilityCache(widget.villaId);
+        }
         ref.invalidate(villaDetailProvider(widget.villaId));
+        ref.invalidate(villaUnavailableDatesProvider(widget.villaId));
         displayError = lang == 'en'
             ? 'Selected dates were just booked by another guest. Please choose different dates.'
             : (lang == 'ko'
@@ -446,405 +541,446 @@ class _VillaDetailScreenState extends ConsumerState<VillaDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Giải thuật dựng tức thì Frame 0 kết hợp nạp bất đồng bộ lịch kín phòng (Instant Preview + Non-Blocking Hydration):
+    // 1. Khi `villaDetailProvider` đang tải nhưng người dùng đi từ thẻ Trang chủ/Tìm kiếm (`widget.initialVilla != null`),
+    //    dựng ngay toàn bộ giao diện chi tiết với dữ liệu xem trước để ảnh Hero và thông tin cơ bản xuất hiện ở 0ms không chờ spinner.
+    // 2. Hợp nhất tập `bookedDatesIso` từ `villaUnavailableDatesProvider` (nạp nền bất đồng bộ) khi sẵn sàng.
     final villaAsync = ref.watch(villaDetailProvider(widget.villaId));
-    final favorites = ref.watch(favoritesProvider);
-    final isFav = favorites.contains(widget.villaId);
+    final unavailableAsync =
+        ref.watch(villaUnavailableDatesProvider(widget.villaId));
+    final previewVilla = widget.initialVilla;
 
-    return villaAsync.when(
-      data: (villa) {
-        if (villa == null) {
-          return Scaffold(
-            appBar: AppBar(),
-            body: const AppErrorView(
-              title: 'Không tìm thấy biệt thự',
-              message:
-                  'Biệt thự bạn tìm kiếm không tồn tại hoặc đã ngừng phục vụ.',
-            ),
-          );
-        }
+    final isFullDetailReady = villaAsync.hasValue && !villaAsync.isLoading;
 
-        // Record in Recently Viewed once
-        if (_recordedVillaId != villa.id) {
-          _recordedVillaId = villa.id;
+    Widget buildVillaScaffold(Villa rawVilla) {
+      final extraUnavailable = unavailableAsync.valueOrNull;
+      final villa = (extraUnavailable != null && extraUnavailable.isNotEmpty)
+          ? rawVilla.copyWith(
+              bookedDatesIso: <String>{
+                ...rawVilla.bookedDatesIso,
+                ...extraUnavailable,
+              },
+            )
+          : rawVilla;
+
+      final authUser = ref.watch(
+        authNotifierProvider.select((s) => s.valueOrNull),
+      );
+      final isAdminUser = authUser?.isAdmin == true;
+      final isOwnListing = authUser != null &&
+          villa.host != null &&
+          villa.host!.hostId.isNotEmpty &&
+          authUser.id == villa.host!.hostId;
+
+      // Record in Recently Viewed once
+      if (_recordedVillaId != villa.id) {
+        _recordedVillaId = villa.id;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            ref.read(recentlyViewedProvider.notifier).recordVilla(villa);
+          }
+        });
+      }
+
+      // Giải thuật đợi tải đủ chi tiết thật (`isFullDetailReady`) trước khi kẹp số khách, dời ngày mặc định và tự áp coupon:
+      // Ngăn dữ liệu xem trước thiếu `bookedDatesIso` / `maxGuests` / `host` kích hoạt sớm logic đặt phòng hoặc áp mã sai.
+      if (isFullDetailReady) {
+        final maxGuests =
+            villa.specs.maxGuests > 0 ? villa.specs.maxGuests : 30;
+        if (_guestsCount > maxGuests) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) {
-              ref.read(recentlyViewedProvider.notifier).recordVilla(villa);
+            if (mounted && _guestsCount > maxGuests) {
+              setState(() => _guestsCount = maxGuests);
             }
           });
         }
-
-        _ensureInitialDatesAvailable(villa);
+        if (villa.bookedDatesIso.isNotEmpty) {
+          _ensureInitialDatesAvailable(villa);
+        }
         if (_pendingAutoCouponCode != null) {
-          _pendingAutoCouponCode = null;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) {
-              _applyCoupon(villa);
-            }
-          });
+          if (isOwnListing || isAdminUser) {
+            _pendingAutoCouponCode = null;
+          } else {
+            _pendingAutoCouponCode = null;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) {
+                _applyCoupon(villa, nightlyPrices: _latestNightlyPrices);
+              }
+            });
+          }
         }
+      }
 
-        // Giải thuật tính khoảng ngày nhận/trả phòng mặc định theo múi giờ Việt Nam (Asia/Ho_Chi_Minh, UTC+7):
-        // Mặc định nhận phòng vào ngày mai (todayVn + 1) và lưu trú 2 đêm để không chọn nhầm ngày quá khứ theo giờ máy.
-        final checkIn = _checkIn ?? BookingDate.todayVn().addDays(1);
-        final checkOut = _checkOut ?? checkIn.addDays(2);
-        final pricingParams = (
-          villaId: villa.id,
-          checkIn: checkIn,
-          checkOut: checkOut,
-        );
-        final pricingAsync =
-            ref.watch(villaNightlyPricingProvider(pricingParams));
-        final recommendationsAsync =
-            ref.watch(villaRecommendationsProvider(villa.id));
-        final calc = _calculatePricing(
-          villa,
-          nightlyPrices: pricingAsync.valueOrNull,
-        );
-        final authUser = ref.watch(authNotifierProvider).valueOrNull;
-        final isOwnListing = authUser != null &&
-            villa.host != null &&
-            villa.host!.hostId.isNotEmpty &&
-            authUser.id == villa.host!.hostId;
-        final screenWidth = MediaQuery.sizeOf(context).width;
-        final useDesktopBentoCover =
-            screenWidth >= 900 && villa.imageUrls.length >= 5;
+      // Giải thuật tính khoảng ngày nhận/trả phòng mặc định theo múi giờ Việt Nam (Asia/Ho_Chi_Minh, UTC+7):
+      // Mặc định nhận phòng vào ngày mai (todayVn + 1) và lưu trú 2 đêm để không chọn nhầm ngày quá khứ theo giờ máy.
+      final checkIn = _checkIn ?? BookingDate.todayVn().addDays(1);
+      final checkOut = _checkOut ?? checkIn.addDays(2);
+      final pricingParams = (
+        villaId: villa.id,
+        checkIn: checkIn,
+        checkOut: checkOut,
+      );
+      final pricingAsync =
+          ref.watch(villaNightlyPricingProvider(pricingParams));
+      _latestNightlyPrices = pricingAsync.valueOrNull;
+      final recommendationsAsync =
+          ref.watch(villaRecommendationsProvider(villa.id));
+      final calc = _calculatePricing(
+        villa,
+        nightlyPrices: pricingAsync.valueOrNull,
+      );
+      final screenWidth = MediaQuery.sizeOf(context).width;
+      final useDesktopBentoCover =
+          screenWidth >= 900 && villa.imageUrls.length >= 5;
 
-        return Scaffold(
-          backgroundColor: AppColors.surfaceBase,
-          body: CustomScrollView(
-            slivers: [
-              // SliverAppBar with monochrome stroke icons directly on UI (no CircleAvatar around icons!)
-              SliverAppBar(
-                expandedHeight: useDesktopBentoCover ? 400 : 300,
-                pinned: true,
-                elevation: 0,
-                backgroundColor: AppColors.surfaceBase,
-                leading: Semantics(
+      return Scaffold(
+        backgroundColor: AppColors.surfaceBase,
+        body: CustomScrollView(
+          scrollCacheExtent: const ScrollCacheExtent.pixels(
+            AppMotion.defaultListCacheExtent,
+          ),
+          slivers: [
+            // SliverAppBar with monochrome stroke icons directly on UI (no CircleAvatar around icons!)
+            SliverAppBar(
+              expandedHeight: useDesktopBentoCover ? 400 : 300,
+              pinned: true,
+              elevation: 0,
+              backgroundColor: AppColors.surfaceBase,
+              leading: Semantics(
+                button: true,
+                label: 'Quay lại',
+                child: InkWell(
+                  onTap: () {
+                    if (Navigator.of(context).canPop()) {
+                      Navigator.of(context).pop();
+                    } else {
+                      context.go('/');
+                    }
+                  },
+                  child: const SizedBox(
+                    width: 48,
+                    height: 48,
+                    child: Center(
+                      child: Icon(
+                        LucideIcons.arrowLeft,
+                        size: 22,
+                        color: AppColors.iconStrong,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              actions: [
+                Semantics(
                   button: true,
-                  label: 'Quay lại',
+                  label: context.l10n.galleryViewAllPhotosSemantic,
                   child: InkWell(
-                    onTap: () {
-                      if (Navigator.of(context).canPop()) {
-                        Navigator.of(context).pop();
-                      } else {
-                        context.go('/');
-                      }
-                    },
+                    onTap: () => _openFullscreenGallery(context, villa),
                     child: const SizedBox(
                       width: 48,
                       height: 48,
                       child: Center(
                         child: Icon(
-                          LucideIcons.arrowLeft,
-                          size: 22,
+                          LucideIcons.images,
+                          size: 20,
                           color: AppColors.iconStrong,
                         ),
                       ),
                     ),
                   ),
                 ),
-                actions: [
-                  Semantics(
-                    button: true,
-                    label: context.l10n.galleryViewAllPhotosSemantic,
-                    child: InkWell(
-                      onTap: () => _openFullscreenGallery(context, villa),
-                      child: const SizedBox(
-                        width: 48,
-                        height: 48,
-                        child: Center(
-                          child: Icon(
-                            LucideIcons.images,
-                            size: 20,
-                            color: AppColors.iconStrong,
-                          ),
+                Semantics(
+                  button: true,
+                  label: context.l10n.ctaCopyLink,
+                  child: InkWell(
+                    onTap: () {
+                      final shareLink = kIsWeb
+                          ? '${Uri.base.origin}/#/villa/${villa.id}'
+                          : 'minhthanhvilla://villa/${villa.id}';
+                      Clipboard.setData(
+                        ClipboardData(text: shareLink),
+                      );
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(context.l10n.villaDetailShareCopied),
+                          duration: const Duration(seconds: 2),
+                        ),
+                      );
+                    },
+                    child: const SizedBox(
+                      width: 48,
+                      height: 48,
+                      child: Center(
+                        child: Icon(
+                          LucideIcons.share2,
+                          size: 19,
+                          color: AppColors.iconStrong,
                         ),
                       ),
                     ),
-                  ),
-                  Semantics(
-                    button: true,
-                    label: context.l10n.ctaCopyLink,
-                    child: InkWell(
-                      onTap: () {
-                        final shareLink = kIsWeb
-                            ? '${Uri.base.origin}/#/villa/${villa.id}'
-                            : 'minhthanhvilla://villa/${villa.id}';
-                        Clipboard.setData(
-                          ClipboardData(text: shareLink),
-                        );
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(context.l10n.villaDetailShareCopied),
-                            duration: const Duration(seconds: 2),
-                          ),
-                        );
-                      },
-                      child: const SizedBox(
-                        width: 48,
-                        height: 48,
-                        child: Center(
-                          child: Icon(
-                            LucideIcons.share2,
-                            size: 19,
-                            color: AppColors.iconStrong,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.only(right: 12.0),
-                    child: AnimatedHeartButton(
-                      isFavorite: isFav,
-                      onToggle: () async {
-                        final err = await ref
-                            .read(favoritesProvider.notifier)
-                            .toggleFavorite(villa.id);
-                        if (err != null && context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text(err)),
-                          );
-                        }
-                      },
-                    ),
-                  ),
-                ],
-                flexibleSpace: FlexibleSpaceBar(
-                  background: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      if (useDesktopBentoCover)
-                        _buildDesktopBentoGallery(context, villa)
-                      else
-                        Hero(
-                          tag: 'villa_image_${villa.id}',
-                          child: PropertyImageCarousel(
-                            imageUrls: villa.imageUrls,
-                            aspectRatio: 16 / 10,
-                            borderRadius: BorderRadius.zero,
-                          ),
-                        ),
-                      Positioned(
-                        right: 16,
-                        bottom: 16,
-                        child: OutlinedButton.icon(
-                          onPressed: () =>
-                              _openFullscreenGallery(context, villa),
-                          icon: const Icon(
-                            LucideIcons.grid2x2,
-                            size: 15,
-                            color: AppColors.iconStrong,
-                          ),
-                          label: Text(
-                            context.l10n.villaDetailViewAllPhotos(
-                                villa.imageUrls.length),
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.textPrimary,
-                            ),
-                          ),
-                          style: OutlinedButton.styleFrom(
-                            backgroundColor: Colors.white,
-                            side: BorderSide.none,
-                          ),
-                        ),
-                      ),
-                    ],
                   ),
                 ),
+                Padding(
+                  padding: const EdgeInsets.only(right: 12.0),
+                  child: Consumer(
+                    builder: (context, ref, _) {
+                      final isFav = ref.watch(
+                        favoritesProvider
+                            .select((favs) => favs.contains(villa.id)),
+                      );
+                      return AnimatedHeartButton(
+                        isFavorite: isFav,
+                        onToggle: () async {
+                          final err = await ref
+                              .read(favoritesProvider.notifier)
+                              .toggleFavorite(villa.id);
+                          if (err != null && context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(err)),
+                            );
+                          }
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+              flexibleSpace: FlexibleSpaceBar(
+                background: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (useDesktopBentoCover)
+                      _buildDesktopBentoGallery(context, villa)
+                    else
+                      Hero(
+                        tag: 'villa_image_${villa.id}',
+                        child: PropertyImageCarousel(
+                          imageUrls: villa.imageUrls,
+                          aspectRatio: 16 / 10,
+                          borderRadius: BorderRadius.zero,
+                        ),
+                      ),
+                    Positioned(
+                      right: 16,
+                      bottom: 16,
+                      child: OutlinedButton.icon(
+                        onPressed: () => _openFullscreenGallery(context, villa),
+                        icon: const Icon(
+                          LucideIcons.grid2x2,
+                          size: 15,
+                          color: AppColors.iconStrong,
+                        ),
+                        label: Text(
+                          context.l10n
+                              .villaDetailViewAllPhotos(villa.imageUrls.length),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          backgroundColor: Colors.white,
+                          side: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
+            ),
 
-              // Detail Body
-              SliverToBoxAdapter(
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 1120),
-                    child: FadeSlideIn(
-                      duration: const Duration(milliseconds: 400),
-                      child: Padding(
-                        padding: const EdgeInsets.all(16.0),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            // Villa Title & Code
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.baseline,
-                              textBaseline: TextBaseline.alphabetic,
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    villa.name,
-                                    style: AppTypography.displayMedium
-                                        .copyWith(fontSize: 22),
-                                  ),
+            // Detail Body
+            SliverToBoxAdapter(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1120),
+                  child: FadeSlideIn(
+                    duration: const Duration(milliseconds: 400),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // Villa Title & Code
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.baseline,
+                            textBaseline: TextBaseline.alphabetic,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  villa.name,
+                                  style: AppTypography.displayMedium
+                                      .copyWith(fontSize: 22),
                                 ),
-                                const SizedBox(width: 12),
-                                Text(
-                                  villa.code,
-                                  style: AppTypography.caption.copyWith(
-                                    color: AppColors.primary,
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 13,
-                                  ),
+                              ),
+                              const SizedBox(width: 12),
+                              Text(
+                                villa.code,
+                                style: AppTypography.caption.copyWith(
+                                  color: AppColors.primary,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13,
                                 ),
-                              ],
+                              ),
+                            ],
+                          ),
+
+                          const SizedBox(height: 8),
+
+                          // Address & Rating Summary
+                          Wrap(
+                            spacing: 16,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(LucideIcons.star,
+                                      size: 16, color: AppColors.iconStrong),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    villa.rating.toStringAsFixed(1),
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13,
+                                      color: AppColors.textPrimary,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    '(${context.l10n.reviewsCount(villa.reviewCount)})',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w500,
+                                      fontSize: 13,
+                                      color: AppColors.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(LucideIcons.mapPin,
+                                      size: 16, color: AppColors.iconMuted),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      villa.address,
+                                      style: AppTypography.bodyMuted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+
+                          const SizedBox(height: 16),
+
+                          // 2-Tier Specification Summary (Rule 8.1)
+                          MobileSpecSummary(specs: villa.specs),
+
+                          _buildSectionDivider(),
+
+                          // Host Card + Contact Host button (`HostMessagePage.tsx`)
+                          _buildHostCard(context, villa),
+
+                          _buildSectionDivider(),
+
+                          // Description (with dynamic multi-language translation & original toggle)
+                          VillaDescriptionSection(villa: villa),
+
+                          _buildSectionDivider(),
+
+                          // Amenities List
+                          if (villa.amenities.isNotEmpty) ...[
+                            Text(
+                              context.l10n.villaDetailAmenitiesTitle,
+                              style: AppTypography.sectionHeading
+                                  .copyWith(fontSize: 18),
                             ),
+                            const SizedBox(height: 14),
+                            _buildAmenitiesGrid(context, villa.amenities),
+                            _buildSectionDivider(),
+                          ],
 
-                            const SizedBox(height: 8),
-
-                            // Address & Rating Summary
-                            Wrap(
-                              spacing: 16,
-                              runSpacing: 6,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(LucideIcons.star,
-                                        size: 16, color: AppColors.iconStrong),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      villa.rating.toStringAsFixed(1),
+                          if (isOwnListing || isAdminUser) ...[
+                            Container(
+                              margin: const EdgeInsets.only(bottom: 16),
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: AppColors.surfaceMuted,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: AppColors.borderSoft),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    LucideIcons.info,
+                                    size: 18,
+                                    color: AppColors.iconStrong,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      isAdminUser
+                                          ? 'Bạn đang xem bằng tài khoản Quản trị viên. Chức năng đặt phòng và báo cáo bị tắt.'
+                                          : (context.activeLanguageCode == 'en'
+                                              ? 'You are viewing your own property. Self-booking is disabled.'
+                                              : (context.activeLanguageCode ==
+                                                      'ko'
+                                                  ? '본인 소유의 숙소를 보고 있습니다. 본인 숙소 예약은 비활성화되어 있습니다.'
+                                                  : 'Bạn đang xem chỗ nghỉ do chính mình quản lý. Tính năng tự đặt chỗ được vô hiệu hóa.')),
                                       style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
                                         fontSize: 13,
+                                        fontWeight: FontWeight.w600,
                                         color: AppColors.textPrimary,
                                       ),
                                     ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      '(${context.l10n.reviewsCount(villa.reviewCount)})',
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w500,
-                                        fontSize: 13,
-                                        color: AppColors.textSecondary,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(LucideIcons.mapPin,
-                                        size: 16, color: AppColors.iconMuted),
-                                    const SizedBox(width: 6),
-                                    Flexible(
-                                      child: Text(
-                                        villa.address,
-                                        style: AppTypography.bodyMuted,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-
-                            const SizedBox(height: 16),
-
-                            // 2-Tier Specification Summary (Rule 8.1)
-                            MobileSpecSummary(specs: villa.specs),
-
-                            _buildSectionDivider(),
-
-                            // Host Card + Contact Host button (`HostMessagePage.tsx`)
-                            _buildHostCard(context, villa),
-
-                            _buildSectionDivider(),
-
-                            // Description (with dynamic multi-language translation & original toggle)
-                            VillaDescriptionSection(villa: villa),
-
-                            _buildSectionDivider(),
-
-                            // Amenities List
-                            if (villa.amenities.isNotEmpty) ...[
-                              Text(
-                                context.l10n.villaDetailAmenitiesTitle,
-                                style: AppTypography.sectionHeading
-                                    .copyWith(fontSize: 18),
-                              ),
-                              const SizedBox(height: 14),
-                              _buildAmenitiesGrid(context, villa.amenities),
-                              _buildSectionDivider(),
-                            ],
-
-                            if (isOwnListing) ...[
-                              Container(
-                                margin: const EdgeInsets.only(bottom: 16),
-                                padding: const EdgeInsets.all(14),
-                                decoration: BoxDecoration(
-                                  color: AppColors.surfaceMuted,
-                                  borderRadius: BorderRadius.circular(12),
-                                  border:
-                                      Border.all(color: AppColors.borderSoft),
-                                ),
-                                child: Row(
-                                  children: [
-                                    const Icon(
-                                      LucideIcons.info,
-                                      size: 18,
-                                      color: AppColors.iconStrong,
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Text(
-                                        context.activeLanguageCode == 'en'
-                                            ? 'You are viewing your own property. Self-booking is disabled.'
-                                            : (context.activeLanguageCode ==
-                                                    'ko'
-                                                ? '본인 소유의 숙소를 보고 있습니다. 본인 숙소 예약은 비활성화되어 있습니다.'
-                                                : 'Bạn đang xem chỗ nghỉ do chính mình quản lý. Tính năng tự đặt chỗ được vô hiệu hóa.'),
-                                        style: const TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
-                                          color: AppColors.textPrimary,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-
-                            // Interactive Availability Calendar & Booking Configurator (`ListingDetailPage.tsx`)
-                            _buildBookingConfiguratorCard(context, villa, calc),
-
-                            // Nightly Price Breakdown loaded from Real API (Constrained Box Height <= 220, Rule 10)
-                            pricingAsync.when(
-                              data: (prices) {
-                                if (prices.isEmpty) {
-                                  return const SizedBox.shrink();
-                                }
-                                return Padding(
-                                  padding: const EdgeInsets.only(top: 16),
-                                  child: DailyPriceBreakdown(
-                                    nightlyPrices: prices,
                                   ),
-                                );
-                              },
-                              loading: () => const Padding(
-                                padding: EdgeInsets.symmetric(vertical: 12.0),
-                                child: Center(
-                                  child: SizedBox(
-                                    width: 20,
-                                    height: 20,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+
+                          // Interactive Availability Calendar & Booking Configurator (`ListingDetailPage.tsx`)
+                          _buildBookingConfiguratorCard(context, villa, calc),
+
+                          // Nightly Price Breakdown loaded from Real API (Constrained Box Height <= 220, Rule 10)
+                          pricingAsync.when(
+                            data: (prices) {
+                              if (prices.isEmpty) {
+                                return const SizedBox.shrink();
+                              }
+                              return Padding(
+                                padding: const EdgeInsets.only(top: 16),
+                                child: DailyPriceBreakdown(
+                                  nightlyPrices: prices,
+                                ),
+                              );
+                            },
+                            loading: () => const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 12.0),
+                              child: Center(
+                                child: SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
                                   ),
                                 ),
                               ),
-                              error: (_, __) => const SizedBox.shrink(),
                             ),
+                            error: (_, __) => const SizedBox.shrink(),
+                          ),
 
-                            _buildSectionDivider(),
+                          _buildSectionDivider(),
 
-                            // House Rules & Cancellation Policy (`PoliciesCard`)
-                            _buildPoliciesCard(villa),
+                          // House Rules & Cancellation Policy (`PoliciesCard`)
+                          _buildPoliciesCard(villa),
 
+                          if (!isOwnListing && !isAdminUser) ...[
                             const SizedBox(height: 10),
                             Align(
                               alignment: Alignment.centerLeft,
@@ -855,7 +991,13 @@ class _VillaDetailScreenState extends ConsumerState<VillaDetailScreen> {
                                       .read(authNotifierProvider)
                                       .valueOrNull;
                                   if (user == null) {
-                                    context.push('/dang-nhap');
+                                    final loginUri = Uri(
+                                      path: '/dang-nhap',
+                                      queryParameters: {
+                                        'redirectTo': '/villa/${villa.id}',
+                                      },
+                                    );
+                                    context.push(loginUri.toString());
                                     return;
                                   }
                                   showReportViolationDialog(
@@ -884,124 +1026,157 @@ class _VillaDetailScreenState extends ConsumerState<VillaDetailScreen> {
                                 ),
                               ),
                             ),
-
-                            _buildSectionDivider(),
-
-                            // Reviews Section (Rule 7 & 8)
-                            ReviewListWidget(
-                              listingId: villa.id,
-                              averageRating: villa.rating,
-                              totalReviews: villa.reviewCount,
-                            ),
-
-                            _buildSectionDivider(),
-
-                            // Nearby / Similar Recommendations (`GET /api/listings/:id/recommendations`)
-                            recommendationsAsync.when(
-                              data: (recs) {
-                                if (recs.isEmpty) {
-                                  return const SizedBox.shrink();
-                                }
-                                final carouselHeight =
-                                    computeSimilarVillasCarouselHeight(
-                                  context,
-                                  recs,
-                                );
-                                return Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      context.l10n.villaDetailSimilarTitle,
-                                      style: AppTypography.sectionHeading
-                                          .copyWith(fontSize: 18),
-                                    ),
-                                    const SizedBox(height: 12),
-                                    SizedBox(
-                                      height: carouselHeight,
-                                      child: ListView.separated(
-                                        scrollDirection: Axis.horizontal,
-                                        itemCount: recs.length,
-                                        separatorBuilder: (_, __) =>
-                                            const SizedBox(width: 16),
-                                        itemBuilder: (context, idx) {
-                                          final rec = recs[idx];
-                                          return SizedBox(
-                                            width: 300,
-                                            child: PropertyCard(
-                                              villa: rec,
-                                              isFavorite:
-                                                  favorites.contains(rec.id),
-                                              onFavoriteToggle: () async {
-                                                final err = await ref
-                                                    .read(favoritesProvider
-                                                        .notifier)
-                                                    .toggleFavorite(rec.id);
-                                                if (err != null &&
-                                                    context.mounted) {
-                                                  ScaffoldMessenger.of(
-                                                    context,
-                                                  ).showSnackBar(
-                                                    SnackBar(
-                                                      content: Text(err),
-                                                    ),
-                                                  );
-                                                }
-                                              },
-                                              onTap: () => context
-                                                  .push('/villa/${rec.id}'),
-                                            ),
-                                          );
-                                        },
-                                      ),
-                                    ),
-                                    _buildSectionDivider(),
-                                  ],
-                                );
-                              },
-                              loading: () => const SizedBox.shrink(),
-                              error: (_, __) => const SizedBox.shrink(),
-                            ),
-
-                            // FAQ Section (Rule 8.2)
-                            const PropertyFaqSection(),
-
-                            const SizedBox(height: 40),
                           ],
-                        ),
+
+                          _buildSectionDivider(),
+
+                          // Reviews Section (Rule 7 & 8)
+                          ReviewListWidget(
+                            listingId: villa.id,
+                            averageRating: villa.rating,
+                            totalReviews: villa.reviewCount,
+                          ),
+
+                          _buildSectionDivider(),
+
+                          // Nearby / Similar Recommendations (`GET /api/listings/:id/recommendations`)
+                          recommendationsAsync.when(
+                            data: (recs) {
+                              if (recs.isEmpty) {
+                                return const SizedBox.shrink();
+                              }
+                              final carouselHeight =
+                                  computeSimilarVillasCarouselHeight(
+                                context,
+                                recs,
+                              );
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    context.l10n.villaDetailSimilarTitle,
+                                    style: AppTypography.sectionHeading
+                                        .copyWith(fontSize: 18),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  SizedBox(
+                                    height: carouselHeight,
+                                    child: ListView.separated(
+                                      scrollDirection: Axis.horizontal,
+                                      itemCount: recs.length,
+                                      separatorBuilder: (_, __) =>
+                                          const SizedBox(width: 16),
+                                      itemBuilder: (context, idx) {
+                                        final rec = recs[idx];
+                                        return SizedBox(
+                                          width: 300,
+                                          child: PropertyCard(
+                                            villa: rec,
+                                            onFavoriteToggle: () async {
+                                              final err = await ref
+                                                  .read(favoritesProvider
+                                                      .notifier)
+                                                  .toggleFavorite(rec.id);
+                                              if (err != null &&
+                                                  context.mounted) {
+                                                ScaffoldMessenger.of(
+                                                  context,
+                                                ).showSnackBar(
+                                                  SnackBar(
+                                                    content: Text(err),
+                                                  ),
+                                                );
+                                              }
+                                            },
+                                            onTap: () => context.push(
+                                              '/villa/${rec.id}',
+                                              extra: rec,
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                  _buildSectionDivider(),
+                                ],
+                              );
+                            },
+                            loading: () => const SizedBox.shrink(),
+                            error: (_, __) => const SizedBox.shrink(),
+                          ),
+
+                          // FAQ Section (Rule 8.2)
+                          const PropertyFaqSection(),
+
+                          const SizedBox(height: 40),
+                        ],
                       ),
                     ),
                   ),
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
+        ),
 
-          // Sticky Bottom Action Bar with SafeArea (Rule 10 & 12)
-          bottomNavigationBar: BookingActionBar(
-            villa: villa,
-            totalCalculatedVnd: calc.finalTotal,
-            selectedNights: calc.nights,
-            isDisabled: _isSubmittingBooking || isOwnListing,
-            disabledLabel: isOwnListing
-                ? (context.activeLanguageCode == 'en'
-                    ? 'Your property'
-                    : (context.activeLanguageCode == 'ko'
-                        ? '본인 소유 숙소'
-                        : 'Chỗ nghỉ của bạn'))
-                : null,
-            onMessageHost: isOwnListing
-                ? null
-                : () => context.push('/villa/${villa.id}/nhan-tin-host'),
-            onBookNow: (_isSubmittingBooking || isOwnListing)
-                ? null
-                : () => _handleBookNow(villa),
-          ),
+        // Sticky Bottom Action Bar with SafeArea (Rule 10 & 12)
+        bottomNavigationBar: BookingActionBar(
+          villa: villa,
+          totalCalculatedVnd:
+              (villa.basePriceVnd != null && villa.basePriceVnd! > 0)
+                  ? calc.finalTotal
+                  : null,
+          selectedNights: calc.nights,
+          showMessageHost: !isOwnListing && !isAdminUser,
+          isDisabled: _isSubmittingBooking ||
+              isOwnListing ||
+              isAdminUser ||
+              !isFullDetailReady,
+          disabledLabel: isAdminUser
+              ? 'Chế độ quản trị'
+              : (isOwnListing
+                  ? (context.activeLanguageCode == 'en'
+                      ? 'Your property'
+                      : (context.activeLanguageCode == 'ko'
+                          ? '본인 소유 숙소'
+                          : 'Chỗ nghỉ của bạn'))
+                  : (!isFullDetailReady ? 'Đang tải...' : null)),
+          onMessageHost: (isOwnListing || isAdminUser)
+              ? null
+              : () => context.push('/villa/${villa.id}/nhan-tin-host'),
+          onBookNow: (_isSubmittingBooking ||
+                  isOwnListing ||
+                  isAdminUser ||
+                  !isFullDetailReady)
+              ? null
+              : () => _handleBookNow(villa),
+        ),
+      );
+    }
+
+    return villaAsync.when(
+      data: (villa) {
+        if (villa == null) {
+          return Scaffold(
+            appBar: AppBar(),
+            body: const AppErrorView(
+              title: 'Không tìm thấy biệt thự',
+              message:
+                  'Biệt thự bạn tìm kiếm không tồn tại hoặc đã ngừng phục vụ.',
+            ),
+          );
+        }
+        return buildVillaScaffold(villa);
+      },
+      loading: () {
+        if (previewVilla != null) {
+          return buildVillaScaffold(previewVilla);
+        }
+        return Scaffold(
+          appBar: AppBar(),
+          body: AppLoading(message: context.l10n.loadingVillaDetail),
         );
       },
-      loading: () => Scaffold(
-        appBar: AppBar(),
-        body: AppLoading(message: context.l10n.loadingVillaDetail),
-      ),
       error: (err, stack) => Scaffold(
         appBar: AppBar(),
         body: AppErrorView(
@@ -1207,7 +1382,15 @@ class _VillaDetailScreenState extends ConsumerState<VillaDetailScreen> {
                 child: TextField(
                   controller: _couponCtrl,
                   textCapitalization: TextCapitalization.characters,
-                  onChanged: (_) => setState(() {}),
+                  onChanged: (val) {
+                    final normalized = val.trim().toUpperCase();
+                    if (_appliedCouponCode != null &&
+                        normalized != _appliedCouponCode) {
+                      _clearCouponState();
+                    } else {
+                      setState(() {});
+                    }
+                  },
                   style: const TextStyle(fontSize: 14),
                   decoration: _compactFieldDecoration(
                     hintText: context.l10n.villaDetailPromoCodeHint,
@@ -1229,8 +1412,12 @@ class _VillaDetailScreenState extends ConsumerState<VillaDetailScreen> {
               ),
               const SizedBox(width: 10),
               OutlinedButton(
-                onPressed:
-                    _isValidatingCoupon ? null : () => _applyCoupon(villa),
+                onPressed: _isValidatingCoupon
+                    ? null
+                    : () => _applyCoupon(
+                          villa,
+                          nightlyPrices: _latestNightlyPrices,
+                        ),
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size(92, 46),
                   foregroundColor: AppColors.textStrong,

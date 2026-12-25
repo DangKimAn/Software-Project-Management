@@ -5,6 +5,8 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../app/di/providers.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_spacing.dart';
+import '../../../../app/theme/app_typography.dart';
 import '../../../../core/date/booking_date.dart';
 import '../../../../l10n/l10n.dart';
 
@@ -1386,6 +1388,7 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
                     (s) => s.copyWith(
                       searchQuery: val,
                       clearLocationGroup: val.trim().isNotEmpty,
+                      clearGeo: val.trim().isNotEmpty,
                       page: 1,
                     ),
                   );
@@ -1460,8 +1463,10 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
                       );
                   setState(() => _showMapPicker = false);
                 } else {
+                  _queryCtrl.clear();
                   ref.read(villaFilterProvider.notifier).update(
                         (s) => s.copyWith(
+                          searchQuery: '',
                           lat: VungTauMapConstants.defaultLat,
                           lng: VungTauMapConstants.defaultLng,
                           radius: VungTauMapConstants.defaultRadiusMeters,
@@ -1509,8 +1514,10 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
                 filter.radius ?? VungTauMapConstants.defaultRadiusMeters,
             height: 250,
             onLocationChanged: (lat, lng, label) {
+              _queryCtrl.clear();
               ref.read(villaFilterProvider.notifier).update(
                     (s) => s.copyWith(
+                      searchQuery: '',
                       lat: lat,
                       lng: lng,
                       radius:
@@ -1521,8 +1528,10 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
                   );
             },
             onRadiusChanged: (radius) {
+              _queryCtrl.clear();
               ref.read(villaFilterProvider.notifier).update(
                     (s) => s.copyWith(
+                      searchQuery: '',
                       lat: s.lat ?? VungTauMapConstants.defaultLat,
                       lng: s.lng ?? VungTauMapConstants.defaultLng,
                       radius: radius,
@@ -1539,13 +1548,12 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
           const SizedBox(height: 18),
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Tìm kiếm gần đây',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13.5,
+                  style: AppTypography.titleSmall.copyWith(
                     fontWeight: FontWeight.w700,
                     color: AppColors.textPrimary,
                   ),
@@ -1555,22 +1563,24 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
                 onPressed: () =>
                     ref.read(searchHistoryProvider.notifier).clear(),
                 style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  minimumSize: const Size(48, 40),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.s12,
+                  ),
+                  minimumSize: const Size(
+                    AppSpacing.touchTarget,
+                    AppSpacing.touchMin,
+                  ),
                 ),
-                child: const Text(
+                child: Text(
                   'Xóa',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
+                  style: AppTypography.labelMedium.copyWith(
                     color: AppColors.textSecondary,
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: AppSpacing.s8),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -1588,11 +1598,15 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
                   children: [
                     InkWell(
                       onTap: () {
-                        setState(() => _queryCtrl.text = term);
+                        setState(() {
+                          _queryCtrl.text = term;
+                          _showMapPicker = false;
+                        });
                         ref.read(villaFilterProvider.notifier).update(
                               (s) => s.copyWith(
                                 searchQuery: term,
                                 clearLocationGroup: true,
+                                clearGeo: true,
                                 page: 1,
                               ),
                             );
@@ -1909,6 +1923,7 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
               checkIn: computed.checkIn,
               checkOut: computed.checkOut,
               exactnessDays: 0,
+              page: 1,
             ),
           );
     } else if (nextMode == 'flexible') {
@@ -1921,6 +1936,7 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
               checkIn: computed.checkIn,
               checkOut: computed.checkOut,
               exactnessDays: 0,
+              page: 1,
             ),
           );
     } else {
@@ -1939,6 +1955,7 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
               selectedMonths: const [],
               checkIn: nextIn,
               checkOut: nextOut,
+              page: 1,
             ),
           );
     }
@@ -1946,10 +1963,11 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
 
   Widget _buildDateTab(VillaFilterState filter) {
     final mode = filter.dateMode == 'months' ? 'months' : 'dates';
-    // Giải thuật xác định danh sách tháng khả dụng theo múi giờ Việt Nam (Asia/Ho_Chi_Minh, UTC+7):
+    // Giải thuật liệt kê 12 tháng luân phiên tính từ tháng hiện tại theo múi giờ Việt Nam (hỗ trợ chọn Tháng 12 -> Tháng 1 năm sau):
     final currentMonth = BookingDate.todayVn().month;
     final availableMonths = [
-      for (int m = currentMonth; m <= 12; m++) m,
+      for (int offset = 0; offset < 12; offset++)
+        ((currentMonth - 1 + offset) % 12) + 1,
     ];
     final today = BookingDate.todayVn();
     final wd = today.toDateTime().weekday;
@@ -2396,12 +2414,21 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
               final selected = filter.selectedMonths.contains(m);
               return InkWell(
                 onTap: () {
-                  final next = [...filter.selectedMonths]
-                    ..removeWhere((item) => item < currentMonth);
+                  final next = [...filter.selectedMonths];
                   if (selected) {
                     next.remove(m);
                   } else {
                     next.add(m);
+                  }
+                  if (next.isEmpty) {
+                    ref.read(villaFilterProvider.notifier).update(
+                          (s) => s.copyWith(
+                            selectedMonths: const [],
+                            clearDates: true,
+                            page: 1,
+                          ),
+                        );
+                    return;
                   }
                   final computed = SearchDateModeHelper.computeForMonths(next);
                   ref.read(villaFilterProvider.notifier).update(
@@ -2409,6 +2436,7 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
                           selectedMonths: computed.months,
                           checkIn: computed.checkIn,
                           checkOut: computed.checkOut,
+                          page: 1,
                         ),
                       );
                 },
@@ -2519,6 +2547,7 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
               children: nextChildren,
               infants: nextInfants,
               pets: nextPets,
+              page: 1,
             ),
           );
     }
@@ -3366,8 +3395,8 @@ class _StayFilterModalSheetState extends ConsumerState<_StayFilterModalSheet> {
                                     propertyType: _propertyType,
                                     priceMin: minP > 500000 ? minP : null,
                                     priceMax: maxP < 20000000 ? maxP : null,
-                                    clearPrice:
-                                        minP <= 500000 && maxP >= 20000000,
+                                    clearPriceMin: minP <= 500000,
+                                    clearPriceMax: maxP >= 20000000,
                                     bedrooms: _bedrooms,
                                     beds: _beds,
                                     bathrooms: _bathrooms,

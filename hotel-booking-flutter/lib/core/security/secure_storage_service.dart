@@ -3,8 +3,40 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:intl/intl.dart';
 import '../constants/app_constants.dart';
 
+/// Lớp bộ nhớ đệm ghi xuyên thấu trên RAM (Write-Through In-Memory Token Cache) gắn theo vòng đời phiên `ProviderScope`.
+///
+/// Giải thuật loại bỏ độ trễ IPC Keystore/Keychain ở mọi yêu cầu HTTP:
+/// - Phân biệt rõ trạng thái "chưa đọc lần nào" (`*Loaded == false`) với trạng thái "đã đọc và rỗng" (`null`),
+///   nhờ đó cả khách vãng lai lẫn người dùng đã đăng nhập chỉ gọi MethodChannel giải mã đúng 1 lần duy nhất mỗi phiên.
+/// - Mọi thao tác ghi (`save*`) cập nhật đồng bộ cả RAM và lưu trữ phần cứng; mọi thao tác xóa/đăng xuất (`delete*`, `clear*`)
+///   xóa ngay lập tức trên RAM trước khi hoàn tất xóa phần cứng nhằm ngăn rò rỉ phiên trên các request song song.
+class _SecureStorageMemoryCache {
+  bool authTokenLoaded = false;
+  String? authToken;
+
+  bool refreshCookieLoaded = false;
+  String? refreshCookie;
+
+  bool refreshTokenLoaded = false;
+  String? refreshToken;
+
+  /// Khi `true` (người dùng bỏ chọn "Ghi nhớ đăng nhập"), token chỉ lưu trên RAM phiên hiện hành
+  /// và không ghi xuống ổ đĩa để tắt ứng dụng tự động kết thúc phiên.
+  bool ephemeralOnly = false;
+
+  void clearAll() {
+    authTokenLoaded = true;
+    authToken = null;
+    refreshCookieLoaded = true;
+    refreshCookie = null;
+    refreshTokenLoaded = true;
+    refreshToken = null;
+  }
+}
+
 class SecureStorageService {
   final FlutterSecureStorage _storage;
+  final _SecureStorageMemoryCache? _cache;
 
   const SecureStorageService({FlutterSecureStorage? storage})
       : _storage = storage ??
@@ -15,17 +47,71 @@ class SecureStorageService {
               iOptions: IOSOptions(
                 accessibility: KeychainAccessibility.first_unlock,
               ),
-            );
+            ),
+        _cache = null;
+
+  /// Khởi tạo `SecureStorageService` tích hợp bộ nhớ đệm ghi xuyên thấu trên RAM dành cho `secureStorageProvider`.
+  SecureStorageService.withMemoryCache({FlutterSecureStorage? storage})
+      : _storage = storage ??
+            const FlutterSecureStorage(
+              aOptions: AndroidOptions(
+                encryptedSharedPreferences: true,
+              ),
+              iOptions: IOSOptions(
+                accessibility: KeychainAccessibility.first_unlock,
+              ),
+            ),
+        _cache = _SecureStorageMemoryCache();
+
+  /// Cấu hình chế độ phiên tạm thời trên RAM (phục vụ tùy chọn "Ghi nhớ đăng nhập" trên `LoginScreen`):
+  /// Khi `ephemeralOnly == true`, xóa token lưu đĩa hiện hữu và chỉ giữ token trong bộ nhớ phiên.
+  Future<void> setEphemeralOnly(bool ephemeralOnly) async {
+    final cache = _cache;
+    if (cache != null) {
+      cache.ephemeralOnly = ephemeralOnly;
+    }
+    if (ephemeralOnly) {
+      await Future.wait([
+        _storage.delete(key: AppConstants.storageAuthTokenKey),
+        _storage.delete(key: AppConstants.storageRefreshCookieKey),
+        _storage.delete(key: AppConstants.storageRefreshTokenKey),
+      ]);
+    }
+  }
+
+  bool get isEphemeralOnly => _cache?.ephemeralOnly ?? false;
 
   Future<void> saveAuthToken(String token) async {
+    final cache = _cache;
+    if (cache != null) {
+      cache.authToken = token;
+      cache.authTokenLoaded = true;
+      if (cache.ephemeralOnly) {
+        return;
+      }
+    }
     await _storage.write(key: AppConstants.storageAuthTokenKey, value: token);
   }
 
   Future<String?> getAuthToken() async {
-    return _storage.read(key: AppConstants.storageAuthTokenKey);
+    final cache = _cache;
+    if (cache != null && cache.authTokenLoaded) {
+      return cache.authToken;
+    }
+    final value = await _storage.read(key: AppConstants.storageAuthTokenKey);
+    if (cache != null) {
+      cache.authToken = value;
+      cache.authTokenLoaded = true;
+    }
+    return value;
   }
 
   Future<void> deleteAuthToken() async {
+    final cache = _cache;
+    if (cache != null) {
+      cache.authToken = null;
+      cache.authTokenLoaded = true;
+    }
     await _storage.delete(key: AppConstants.storageAuthTokenKey);
   }
 
@@ -41,6 +127,14 @@ class SecureStorageService {
       await deleteRefreshCookie();
       return;
     }
+    final cache = _cache;
+    if (cache != null) {
+      cache.refreshCookie = trimmed;
+      cache.refreshCookieLoaded = true;
+      if (cache.ephemeralOnly) {
+        return;
+      }
+    }
     await _storage.write(
       key: AppConstants.storageRefreshCookieKey,
       value: trimmed,
@@ -48,10 +142,25 @@ class SecureStorageService {
   }
 
   Future<String?> getRefreshCookie() async {
-    return _storage.read(key: AppConstants.storageRefreshCookieKey);
+    final cache = _cache;
+    if (cache != null && cache.refreshCookieLoaded) {
+      return cache.refreshCookie;
+    }
+    final value =
+        await _storage.read(key: AppConstants.storageRefreshCookieKey);
+    if (cache != null) {
+      cache.refreshCookie = value;
+      cache.refreshCookieLoaded = true;
+    }
+    return value;
   }
 
   Future<void> deleteRefreshCookie() async {
+    final cache = _cache;
+    if (cache != null) {
+      cache.refreshCookie = null;
+      cache.refreshCookieLoaded = true;
+    }
     await _storage.delete(key: AppConstants.storageRefreshCookieKey);
   }
 
@@ -67,6 +176,14 @@ class SecureStorageService {
       await deleteRefreshToken();
       return;
     }
+    final cache = _cache;
+    if (cache != null) {
+      cache.refreshToken = trimmed;
+      cache.refreshTokenLoaded = true;
+      if (cache.ephemeralOnly) {
+        return;
+      }
+    }
     await _storage.write(
       key: AppConstants.storageRefreshTokenKey,
       value: trimmed,
@@ -74,10 +191,24 @@ class SecureStorageService {
   }
 
   Future<String?> getRefreshToken() async {
-    return _storage.read(key: AppConstants.storageRefreshTokenKey);
+    final cache = _cache;
+    if (cache != null && cache.refreshTokenLoaded) {
+      return cache.refreshToken;
+    }
+    final value = await _storage.read(key: AppConstants.storageRefreshTokenKey);
+    if (cache != null) {
+      cache.refreshToken = value;
+      cache.refreshTokenLoaded = true;
+    }
+    return value;
   }
 
   Future<void> deleteRefreshToken() async {
+    final cache = _cache;
+    if (cache != null) {
+      cache.refreshToken = null;
+      cache.refreshTokenLoaded = true;
+    }
     await _storage.delete(key: AppConstants.storageRefreshTokenKey);
   }
 
@@ -88,6 +219,10 @@ class SecureStorageService {
 
   /// Clears all authentication & refresh tokens/cookies on logout or session expiration.
   Future<void> clearAuthSession() async {
+    if (_cache != null) {
+      _cache.ephemeralOnly = false;
+      _cache.clearAll();
+    }
     await Future.wait([
       deleteAuthToken(),
       deleteRefreshCookie(),
@@ -96,6 +231,7 @@ class SecureStorageService {
   }
 
   Future<void> clearAll() async {
+    _cache?.clearAll();
     await _storage.deleteAll();
   }
 

@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../app/di/providers.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_motion.dart';
+import '../../../../app/theme/app_spacing.dart';
 import '../../../../app/theme/app_typography.dart';
 import '../../../../l10n/l10n.dart';
-import '../../../../shared/animations/fade_slide_in.dart';
 import '../../../../shared/animations/shimmer_loading.dart';
 import '../../../../shared/animations/source_animations.dart';
 import '../../../../shared/widgets/app_empty_view.dart';
@@ -36,7 +38,9 @@ class VillaListScreen extends ConsumerStatefulWidget {
 class _VillaListScreenState extends ConsumerState<VillaListScreen> {
   final ScrollController _scrollController = ScrollController();
   late final ScrollVisibilityTracker _scrollTracker;
-  bool _isHeaderVisible = true;
+  // Giải thuật cô lập ẩn/hiện Header bằng `ValueNotifier` để không rebuild cả trang khi cuộn:
+  final ValueNotifier<bool> _isHeaderVisibleNotifier =
+      ValueNotifier<bool>(true);
   bool _showInlineMap = false;
   bool _hydratedFromUrl = false;
 
@@ -45,26 +49,29 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
     super.initState();
     _scrollTracker = ScrollVisibilityTracker(
       onChanged: (isVisible, _) {
-        if (mounted && _isHeaderVisible != isVisible) {
-          setState(() => _isHeaderVisible = isVisible);
+        if (mounted && _isHeaderVisibleNotifier.value != isVisible) {
+          _isHeaderVisibleNotifier.value = isVisible;
         }
       },
     );
     _scrollController.addListener(_onScroll);
-    if (widget.initialQueryParameters.isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || _hydratedFromUrl) return;
-        _hydratedFromUrl = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _hydratedFromUrl) return;
+      _hydratedFromUrl = true;
+      if (widget.initialQueryParameters.isNotEmpty) {
+        // Hydrate từ trạng thái bộ lọc sạch `const VillaFilterState()` để deep link không dính bộ lọc cũ của phiên trước.
         final next = VillaFilterState.fromQueryParameters(
           widget.initialQueryParameters,
-          base: ref.read(villaFilterProvider),
+          base: const VillaFilterState(),
         );
         ref.read(villaFilterProvider.notifier).state = next;
         if (next.lat != null && next.lng != null) {
           setState(() => _showInlineMap = true);
         }
-      });
-    }
+      } else {
+        _syncFilterToUrl(ref.read(villaFilterProvider));
+      }
+    });
   }
 
   /// Giải thuật đồng bộ hai chiều trạng thái bộ lọc với thanh địa chỉ trình duyệt (`URL Query Sync`):
@@ -100,6 +107,7 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
   @override
   void dispose() {
     _scrollController.removeListener(_onScroll);
+    _isHeaderVisibleNotifier.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -113,7 +121,6 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
     });
     final paginatedAsync = ref.watch(villaPaginatedProvider);
     final filter = ref.watch(villaFilterProvider);
-    final favorites = ref.watch(favoritesProvider);
     final activeL10n =
         lookupAppLocalizations(Locale(ref.watch(localeProvider)));
 
@@ -121,12 +128,23 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
       backgroundColor: AppColors.surfaceBase,
       body: Column(
         children: [
-          AnimatedSize(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            child: _isHeaderVisible
-                ? const AppTopHeader(currentPath: '/search')
-                : const SizedBox.shrink(),
+          ValueListenableBuilder<bool>(
+            valueListenable: _isHeaderVisibleNotifier,
+            builder: (context, isVisible, headerChild) {
+              return ClipRect(
+                child: AnimatedAlign(
+                  alignment: Alignment.bottomCenter,
+                  heightFactor: isVisible ? 1.0 : 0.0,
+                  duration: AppMotion.resolveDuration(
+                    context,
+                    AppMotion.fast,
+                  ),
+                  curve: AppMotion.appleEaseOut,
+                  child: headerChild,
+                ),
+              );
+            },
+            child: const AppTopHeader(currentPath: '/search'),
           ),
           Expanded(
             child: RefreshIndicator(
@@ -134,6 +152,9 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
               onRefresh: () async => ref.invalidate(villaPaginatedProvider),
               child: CustomScrollView(
                 controller: _scrollController,
+                scrollCacheExtent: const ScrollCacheExtent.pixels(
+                  AppMotion.defaultListCacheExtent,
+                ),
                 slivers: [
                   // Search Bar & Filter Controls Header
                   SliverToBoxAdapter(
@@ -191,7 +212,11 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
                                       filter.locationGroup != null ||
                                       filter.lat != null ||
                                       filter.activeFilterCount > 0 ||
-                                      filter.effectiveGuests > 0)
+                                      filter.effectiveGuests > 0 ||
+                                      filter.checkIn != null ||
+                                      filter.checkOut != null ||
+                                      filter.pets > 0 ||
+                                      filter.infants > 0)
                                     TextButton(
                                       onPressed: () {
                                         ref
@@ -223,6 +248,7 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
                                         .read(villaFilterProvider.notifier)
                                         .update(
                                           (s) => s.copyWith(
+                                            searchQuery: '',
                                             lat: lat,
                                             lng: lng,
                                             radius: s.radius ??
@@ -238,6 +264,7 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
                                         .read(villaFilterProvider.notifier)
                                         .update(
                                           (s) => s.copyWith(
+                                            searchQuery: '',
                                             lat: s.lat ??
                                                 VungTauMapConstants.defaultLat,
                                             lng: s.lng ??
@@ -323,41 +350,13 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
                                           villas.length,
                                           (index) {
                                             final villa = villas[index];
-                                            final isFav =
-                                                favorites.contains(villa.id);
                                             return SizedBox(
                                               width: cardW,
-                                              child: FadeSlideIn(
-                                                delay: Duration(
-                                                  milliseconds:
-                                                      (index % 8) * 50,
-                                                ),
-                                                child: PropertyCard(
-                                                  villa: villa,
-                                                  isFavorite: isFav,
-                                                  onFavoriteToggle: () async {
-                                                    final err = await ref
-                                                        .read(
-                                                          favoritesProvider
-                                                              .notifier,
-                                                        )
-                                                        .toggleFavorite(
-                                                          villa.id,
-                                                        );
-                                                    if (err != null &&
-                                                        context.mounted) {
-                                                      ScaffoldMessenger.of(
-                                                        context,
-                                                      ).showSnackBar(
-                                                        SnackBar(
-                                                          content: Text(err),
-                                                        ),
-                                                      );
-                                                    }
-                                                  },
-                                                  onTap: () => context.push(
-                                                    '/villa/${villa.id}',
-                                                  ),
+                                              child: PropertyCard(
+                                                villa: villa,
+                                                onTap: () => context.push(
+                                                  '/villa/${villa.id}',
+                                                  extra: villa,
                                                 ),
                                               ),
                                             );
@@ -367,18 +366,21 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
                                     },
                                   ),
                                   if (pagination.totalPages > 1) ...[
-                                    const SizedBox(height: 28),
+                                    const SizedBox(height: AppSpacing.s24),
                                     Center(
                                       child: Wrap(
-                                        spacing: 14,
-                                        runSpacing: 8,
+                                        spacing: AppSpacing.s12,
+                                        runSpacing: AppSpacing.s8,
                                         alignment: WrapAlignment.center,
                                         crossAxisAlignment:
                                             WrapCrossAlignment.center,
                                         children: [
                                           OutlinedButton(
                                             style: OutlinedButton.styleFrom(
-                                              minimumSize: const Size(40, 40),
+                                              minimumSize: const Size(
+                                                AppSpacing.touchTarget,
+                                                AppSpacing.touchTarget,
+                                              ),
                                               padding: EdgeInsets.zero,
                                               shape: const CircleBorder(),
                                               side: const BorderSide(
@@ -406,13 +408,17 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
                                               pagination.page,
                                               pagination.totalPages,
                                             ),
-                                            style: const TextStyle(
+                                            style: AppTypography.bodyMedium
+                                                .copyWith(
                                               fontWeight: FontWeight.w700,
                                             ),
                                           ),
                                           OutlinedButton(
                                             style: OutlinedButton.styleFrom(
-                                              minimumSize: const Size(40, 40),
+                                              minimumSize: const Size(
+                                                AppSpacing.touchTarget,
+                                                AppSpacing.touchTarget,
+                                              ),
                                               padding: EdgeInsets.zero,
                                               shape: const CircleBorder(),
                                               side: const BorderSide(

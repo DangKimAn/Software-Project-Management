@@ -10,7 +10,11 @@ import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../app/di/providers.dart';
+import '../../../../app/router/route_access_policy.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../core/haptics/app_haptics.dart';
+import '../../../../app/theme/app_radii.dart';
+import '../../../../app/theme/app_spacing.dart';
 import '../../../../l10n/l10n.dart';
 import '../../../../shared/widgets/app_dialog.dart';
 import '../../../../shared/widgets/app_header.dart';
@@ -26,6 +30,7 @@ import '../../../messages/services/chat_voice_recorder_service.dart';
 import '../../../../core/constants/vietnam_banks.dart';
 import '../../domain/host_models.dart';
 import '../utils/excel_export_helper.dart';
+import '../utils/host_report_analytics_helper.dart';
 import '../view_models/host_portal_view_model.dart';
 import '../widgets/host_chat_composer_bar.dart';
 import '../widgets/host_sheet_sync_card.dart';
@@ -137,16 +142,18 @@ enum HostPortalSection {
   }
 }
 
+// Bộ định dạng VND tĩnh dùng chung giúp loại bỏ chi phí khởi tạo lại `NumberFormat.currency` hàng trăm lần mỗi khung hình.
+final NumberFormat _hostVndFormatter = NumberFormat.currency(
+  locale: 'vi_VN',
+  symbol: '₫',
+  decimalDigits: 0,
+);
+
 /// Định dạng giá trị số bất kỳ sang chuỗi tiền tệ `VND` nguyên chuẩn dành cho bảng biểu Chủ nhà.
 String formatHostVnd(dynamic value) {
   final numVal =
       value is num ? value.toDouble() : (double.tryParse('${value ?? 0}') ?? 0);
-  final formatter = NumberFormat.currency(
-    locale: 'vi_VN',
-    symbol: '₫',
-    decimalDigits: 0,
-  );
-  return formatter.format(numVal);
+  return _hostVndFormatter.format(numVal);
 }
 
 /// Giải thuật rút gọn số tiền `VND` theo đơn vị triệu (`Tr`) và nghìn (`k`) dùng dấu phẩy thập phân chuẩn tiếng Việt cho ô lịch hẹp.
@@ -174,11 +181,13 @@ String formatCompactHostVnd(dynamic value) {
 class HostPortalScreen extends ConsumerStatefulWidget {
   final String section;
   final HostPortalSection? initialSection;
+  final String? initialConversationId;
 
   const HostPortalScreen({
     super.key,
     this.section = 'tong-quan',
     this.initialSection,
+    this.initialConversationId,
   });
 
   @override
@@ -273,61 +282,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
   Timer? _voiceTimer;
   final ChatVoiceRecorderService _voiceRecorder = ChatVoiceRecorderService();
 
-  // Desktop bento fallback demo conversations (used when backend list is empty)
-  String _bentoDemoSelectedConvId = 'demo_long';
-  final List<Map<String, dynamic>> _bentoDemoConversations = [
-    {
-      'id': 'demo_long',
-      'name': 'Lê Hoàng Long',
-      'initials': 'HL',
-      'time': '14:32',
-      'snippet': 'Tôi muốn nhận phòng sớm lúc 12h...',
-      'unread': 1,
-      'bookingCode': '#PLM-089',
-      'listingTitle': 'Palm Riverside Villa cao cấp',
-      'checkInDate': '2026-11-27',
-      'checkOutDate': '2026-11-29',
-      'guestCount': 8,
-      'totalPrice': 12500000,
-      'status': 'confirmed',
-    },
-    {
-      'id': 'demo_ha',
-      'name': 'Nguyễn Thu Hà',
-      'initials': 'TH',
-      'time': '11:15',
-      'snippet': 'Cho mình xin vị trí đỗ xe 16 chỗ nhé',
-      'unread': 2,
-      'bookingCode': '#PLM-092',
-      'listingTitle': 'The Palm Villa Vũng Tàu',
-      'checkInDate': '2026-11-28',
-      'checkOutDate': '2026-11-30',
-      'guestCount': 14,
-      'totalPrice': 18900000,
-      'status': 'paid',
-    },
-  ];
-  final Map<String, List<Map<String, dynamic>>> _bentoDemoMessages = {
-    'demo_long': [
-      {
-        'isMe': false,
-        'text':
-            'Chào chị Lan, đoàn mình gồm 8 người đang trên đường từ Sài Gòn xuống. Dự kiến đến sớm hơn giờ check-in khoảng 1 tiếng (12h trưa) thì có vào nhận phòng trước được không ạ?',
-      },
-      {
-        'isMe': true,
-        'text':
-            'Dạ chào anh Long! Biệt thự đã được dọn dẹp và bật sẵn máy lạnh đón đoàn rồi ạ. Anh và gia đình cứ đến thẳng cổng số 1, quản gia bên em sẽ đón hỗ trợ gia đình nhé!',
-      },
-    ],
-    'demo_ha': [
-      {
-        'isMe': false,
-        'text':
-            'Chào bạn, đoàn mình đi xe 16 chỗ từ TP.HCM xuống, cho mình xin vị trí đỗ xe 16 chỗ gần cổng biệt thự nhé.',
-      },
-    ],
-  };
+  // Bộ đếm tuần tự ngăn phản hồi lịch chậm ghi đè dữ liệu tháng/căn mới hơn.
+  int _calendarRequestSeq = 0;
 
   // Payouts state
   bool _loadingPayouts = false;
@@ -406,12 +362,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       vsync: this,
       duration: const Duration(milliseconds: 220),
     );
-    _messageInputCtrl.addListener(() {
-      if (mounted) setState(() {});
-    });
-    _desktopSearchCtrl.addListener(() {
-      if (mounted) setState(() {});
-    });
+    // Đã tách lắng nghe `_messageInputCtrl` sang `HostChatComposerBar` và `_desktopSearchCtrl` sang `ValueListenableBuilder`
+    // để triệt tiêu hoàn toàn bão `setState(() {})` trên toàn màn hình 24.000 dòng sau mỗi phím bấm.
 
     final vnNow = DateTime.now().toUtc().add(const Duration(hours: 7));
     _calendarMonth = vnNow.month;
@@ -544,6 +496,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       _fetchBookings(),
       _fetchRevenueReport(),
       _fetchPayoutData(),
+      _fetchConversations(),
     ]);
   }
 
@@ -567,6 +520,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
         break;
       case HostPortalSection.messages:
         _fetchConversations();
+        if (_bookings.isEmpty) {
+          _fetchBookings();
+        }
         break;
       case HostPortalSection.payouts:
         _fetchPayoutData();
@@ -589,6 +545,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
   }
 
   void _switchSection(HostPortalSection section, {String? editListingId}) {
+    AppHaptics.selection();
     setState(() {
       _activeSection = section;
       _inChatDetailView = false;
@@ -597,8 +554,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       }
     });
     _triggerSectionLoad(section);
+    final userId = ref.read(authNotifierProvider).valueOrNull?.id;
+    final scopedKey = RouteAccessPolicy.scopedHostSectionPrefsKey(userId);
     SharedPreferences.getInstance().then((prefs) {
-      prefs.setString(kHostLastActiveSectionKey, section.routeSlug);
+      prefs.setString(scopedKey, section.routeSlug);
     }).catchError((_) {});
   }
 
@@ -608,8 +567,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       return;
     }
     try {
+      final userId = ref.read(authNotifierProvider).valueOrNull?.id;
+      final scopedKey = RouteAccessPolicy.scopedHostSectionPrefsKey(userId);
       final prefs = await SharedPreferences.getInstance();
-      final cachedSlug = prefs.getString(kHostLastActiveSectionKey);
+      final cachedSlug = prefs.getString(scopedKey);
       if (cachedSlug != null && cachedSlug.isNotEmpty && mounted) {
         final restored = HostPortalSection.fromSlug(cachedSlug);
         if (restored != _activeSection) {
@@ -729,7 +690,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(32)),
+        shape:
+            const RoundedRectangleBorder(borderRadius: AppRadii.roundedModal),
         title: const Text('Xác nhận xóa chỗ nghỉ'),
         content: Text(
           'Bạn chắc chắn muốn xóa chỗ nghỉ "$title"? Thao tác này không thể hoàn tác.',
@@ -788,6 +750,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     }
   }
 
+  // Giải thuật điều phối thao tác vận hành booking của Host:
+  // Ánh xạ `reject` sang luồng `cancel` có nhập lý do bắt buộc và ném lỗi tường minh cho action lạ (không báo thành công giả).
   Future<void> _handleBookingAction(
     Map<String, dynamic> booking,
     String actionType,
@@ -795,11 +759,12 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     final bookingId = (booking['bookingId'] ?? booking['id'] ?? '').toString();
     if (bookingId.isEmpty) return;
 
+    final normalizedAction = actionType == 'reject' ? 'cancel' : actionType;
     final repo = ref.read(hostPortalViewModelProvider);
     final userRole = ref.read(hostPortalUserRoleProvider);
 
     String? cancelReason;
-    if (actionType == 'cancel') {
+    if (normalizedAction == 'cancel') {
       final reasonCtrl = TextEditingController(
         text: 'Chủ nhà không thể phục vụ lịch lưu trú này',
       );
@@ -807,7 +772,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
         context: context,
         builder: (ctx) => AlertDialog(
           shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(32)),
+              const RoundedRectangleBorder(borderRadius: AppRadii.roundedModal),
           title: Text('Hủy booking #$bookingId'),
           content: TextField(
             key: const Key('booking_cancel_reason_input'),
@@ -860,31 +825,33 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     });
 
     try {
-      if (actionType == 'confirm') {
+      if (normalizedAction == 'confirm') {
         await repo.confirmHostBooking(
           bookingId,
           currentBooking: booking,
           userRole: userRole,
         );
-      } else if (actionType == 'check_in') {
+      } else if (normalizedAction == 'check_in') {
         await repo.checkInHostBooking(
           bookingId,
           currentBooking: booking,
           userRole: userRole,
         );
-      } else if (actionType == 'check_out') {
+      } else if (normalizedAction == 'check_out') {
         await repo.checkOutHostBooking(
           bookingId,
           currentBooking: booking,
           userRole: userRole,
         );
-      } else if (actionType == 'cancel') {
+      } else if (normalizedAction == 'cancel') {
         await repo.cancelHostBooking(
           bookingId,
           reason: cancelReason,
           currentBooking: booking,
           userRole: userRole,
         );
+      } else {
+        throw StateError('Hành động booking không được hỗ trợ: $actionType');
       }
       await _fetchBookings();
       if (_activeSection == HostPortalSection.overview) {
@@ -927,10 +894,12 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     }
   }
 
+  // Giải thuật tải lịch lưu trú chống đua mạng bằng số thứ tự yêu cầu `_calendarRequestSeq`.
   Future<void> _fetchCalendarDays() async {
     final listingId = _calendarListingId;
     if (listingId == null || listingId.isEmpty) return;
 
+    final requestSeq = ++_calendarRequestSeq;
     setState(() {
       _loadingCalendar = true;
       _calendarError = null;
@@ -943,14 +912,14 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
         month: _calendarMonth,
         year: _calendarYear,
       );
-      if (!mounted) return;
+      if (!mounted || requestSeq != _calendarRequestSeq) return;
       setState(() {
         _calendarDays = days;
         _selectedCalendarDates.clear();
         _loadingCalendar = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || requestSeq != _calendarRequestSeq) return;
       setState(() {
         _loadingCalendar = false;
         _calendarError = repo.extractErrorMessage(
@@ -961,9 +930,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     }
   }
 
+  // Giải thuật cập nhật lịch hàng loạt hỗ trợ tách biệt cập nhật khóa/mở ngày và cập nhật riêng `priceOverride` (giữ nguyên trạng thái khóa ngày khi `isAvailable == null && isBlockedByHost == null`).
   Future<void> _applyBulkCalendarUpdate({
-    required bool isAvailable,
-    required bool isBlockedByHost,
+    bool? isAvailable,
+    bool? isBlockedByHost,
     bool resetPriceOverride = false,
     bool requireConfirm = true,
   }) async {
@@ -1009,9 +979,18 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       }
     }
 
+    final isPriceOnlyUpdate = isAvailable == null && isBlockedByHost == null;
+    if (isPriceOnlyUpdate && !resetPriceOverride && priceOverride == null) {
+      setState(() => _calendarError = 'Vui lòng nhập giá tùy chỉnh hợp lệ.');
+      return;
+    }
+
     if (requireConfirm) {
-      final statusDesc =
-          isBlockedByHost || !isAvailable ? 'Khóa ngày' : 'Mở bán';
+      final statusDesc = isPriceOnlyUpdate
+          ? 'Giữ nguyên trạng thái đóng/mở từng ngày'
+          : ((isBlockedByHost == true || isAvailable == false)
+              ? 'Khóa ngày'
+              : 'Mở bán');
       final priceDesc = resetPriceOverride
           ? 'Xóa giá ghi đè (về giá gốc)'
           : (priceOverride != null
@@ -1022,7 +1001,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
         builder: (ctx) => AlertDialog(
           key: const Key('calendar_bulk_confirm_dialog'),
           shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(32)),
+              const RoundedRectangleBorder(borderRadius: AppRadii.roundedModal),
           title: const Text('Xác nhận cập nhật lịch lưu trú'),
           content: Text(
             'Bạn sắp cập nhật ${validation.editableDates.length} ngày đã chọn:\n'
@@ -1416,8 +1395,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       case 'month':
       default:
         final mStart = DateTime(_reportSelectedYear, _reportSelectedMonth, 1);
-        final mEnd =
-            DateTime(_reportSelectedYear, _reportSelectedMonth + 1, 0);
+        final mEnd = DateTime(_reportSelectedYear, _reportSelectedMonth + 1, 0);
         return (
           from: fmt(mStart),
           to: fmt(mEnd),
@@ -1650,17 +1628,20 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       await repo.saveBankAccount(accDto.toJson());
       if (!mounted) return;
 
-      // Xóa hết thông tin đã nhập trên form khi lưu thành công
-      _selectedBankCode = null;
+      // Đồng bộ lại danh sách `_payoutAccounts` và số tài khoản đã che sau khi lưu thành công.
+      _savedMaskedBankAccountNumber =
+          maskBankAccountNumber(accDto.accountNumber);
+      _selectedBankCode = accDto.bankCode;
       _bankSearchCtrl.clear();
       _bankAccountNumberCtrl.clear();
-      _bankAccountHolderCtrl.clear();
-      _bankBranchCtrl.clear();
+      _bankAccountHolderCtrl.text = accDto.accountHolderName;
+      _bankBranchCtrl.text = accDto.branchName ?? '';
 
       setState(() {
         _savingBank = false;
         _bankSuccess = 'Đã lưu thông tin tài khoản ngân hàng thành công!';
       });
+      unawaited(_fetchPayoutData());
 
       // Hiện thông báo SnackBar nổi
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1733,9 +1714,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                         width: 38,
                         height: 4,
                         margin: const EdgeInsets.only(bottom: 14),
-                        decoration: BoxDecoration(
+                        decoration: const BoxDecoration(
                           color: HostStudioTokens.hairline,
-                          borderRadius: BorderRadius.circular(99),
+                          borderRadius: AppRadii.roundedPill,
                         ),
                       ),
                     ),
@@ -2130,7 +2111,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                         shape: const StadiumBorder(),
                         elevation: 0,
                       ),
-                      onPressed: () => context.go('/host/dang-ky'),
+                      onPressed: () => context.go('/tro-thanh-host/dang-ky'),
                       child: const Text('Đăng ký làm Chủ nhà'),
                     ),
                   ],
@@ -2197,9 +2178,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                   '')
               .toString()
               .trim();
-          final profileEmail = (authUser?.email ??
-                  _hostProfile?['email'] ??
-                  '')
+          final profileEmail = (authUser?.email ?? _hostProfile?['email'] ?? '')
               .toString()
               .trim();
           final headerEyebrow = isOverview
@@ -2762,17 +2741,17 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     var todayCheckOuts = 0;
     var currentStaying = 0;
 
+    // Giải thuật đếm nhận phòng, trả phòng và đang lưu trú hôm nay theo khoảng nửa mở `[checkIn, checkOut)` và chuẩn `isSuccessfulHostBooking`.
     for (final b in _bookings) {
+      if (!isSuccessfulHostBooking(b)) continue;
       final inDate = (b['checkInDate'] ?? '').toString().split('T').first;
       final outDate = (b['checkOutDate'] ?? '').toString().split('T').first;
-      final status = (b['status'] ?? '').toString().toLowerCase();
-      if (status == 'cancelled' || status == 'rejected') continue;
       if (inDate == todayStr) todayCheckIns++;
       if (outDate == todayStr) todayCheckOuts++;
       if (inDate.isNotEmpty &&
           outDate.isNotEmpty &&
           inDate.compareTo(todayStr) <= 0 &&
-          outDate.compareTo(todayStr) >= 0) {
+          outDate.compareTo(todayStr) > 0) {
         currentStaying++;
       }
     }
@@ -3275,9 +3254,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
               final dayNum = dayDate.day;
               final dateStr = DateFormat('yyyy-MM-dd').format(dayDate);
               final isToday = dateStr == DateFormat('yyyy-MM-dd').format(now);
+              // Giải thuật tô ngày có khách đặt trên lịch 7 ngày: dùng chuẩn `isCalendarBlockingHostBooking` và khoảng nửa mở `[checkIn, checkOut)`.
               final isBooked = _bookings.any((b) {
-                    final status = (b['status'] ?? '').toString().toLowerCase();
-                    if (status == 'cancelled' || status == 'rejected') {
+                    if (!isCalendarBlockingHostBooking(b)) {
                       return false;
                     }
                     final bListingId =
@@ -3296,7 +3275,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     return inDate.isNotEmpty &&
                         outDate.isNotEmpty &&
                         dateStr.compareTo(inDate) >= 0 &&
-                        dateStr.compareTo(outDate) <= 0;
+                        dateStr.compareTo(outDate) < 0;
                   }) ||
                   _calendarDays.any((d) =>
                       d.date == dateStr &&
@@ -3823,14 +3802,14 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
   }
 
   DateTime _resolveHostSinceDate() {
-    final rawProfileDate = (_hostProfile?['hostApprovedAt'] ??
-            _hostProfile?['createdAt'] ??
-            '')
-        .toString()
-        .trim();
+    final rawProfileDate =
+        (_hostProfile?['hostApprovedAt'] ?? _hostProfile?['createdAt'] ?? '')
+            .toString()
+            .trim();
     final parsedProfile = DateTime.tryParse(rawProfileDate)?.toLocal();
     if (parsedProfile != null) {
-      return DateTime(parsedProfile.year, parsedProfile.month, parsedProfile.day);
+      return DateTime(
+          parsedProfile.year, parsedProfile.month, parsedProfile.day);
     }
 
     DateTime? earliest;
@@ -3887,10 +3866,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
   bool _canShiftBentoReportPeriod(int delta) {
     switch (_reportMode) {
       case 'week':
-        final shifted =
-            _reportSelectedWeekDate.add(Duration(days: 7 * delta));
-        final weekStart =
-            shifted.subtract(Duration(days: shifted.weekday - 1));
+        final shifted = _reportSelectedWeekDate.add(Duration(days: 7 * delta));
+        final weekStart = shifted.subtract(Duration(days: shifted.weekday - 1));
         return !_isReportWeekDisabled(
           DateTime(weekStart.year, weekStart.month, weekStart.day),
         );
@@ -3928,9 +3905,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     final isDesktop = MediaQuery.sizeOf(context).width >= 720;
     String pickerMode = _reportMode;
     String? drillReturnMode;
-    int yearGridStart = (_reportSelectedYear >= 2021 && _reportSelectedYear <= 2032)
-        ? 2021
-        : (_reportSelectedYear - 5);
+    int yearGridStart =
+        (_reportSelectedYear >= 2021 && _reportSelectedYear <= 2032)
+            ? 2021
+            : (_reportSelectedYear - 5);
 
     Widget buildContent(BuildContext ctx, StateSetter setSheetState) {
       return _buildReportPeriodPickerBody(
@@ -4021,7 +3999,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     final canPrevYear = _reportSelectedYear > minYear;
     final canNextYear = _reportSelectedYear < maxYear;
 
-    final selectedMonthDate = DateTime(_reportSelectedYear, _reportSelectedMonth, 1);
+    final selectedMonthDate =
+        DateTime(_reportSelectedYear, _reportSelectedMonth, 1);
     final canPrevMonth = selectedMonthDate.isAfter(minMonth);
     final canNextMonth = selectedMonthDate.isBefore(maxMonth);
 
@@ -4033,7 +4012,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     ];
 
     // Real Monday–Sunday weeks intersecting the selected month
-    final monthFirstDay = DateTime(_reportSelectedYear, _reportSelectedMonth, 1);
+    final monthFirstDay =
+        DateTime(_reportSelectedYear, _reportSelectedMonth, 1);
     final monthLastDay =
         DateTime(_reportSelectedYear, _reportSelectedMonth + 1, 0);
     final firstWeekStart =
@@ -4084,7 +4064,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
           padding: const EdgeInsets.all(4),
           decoration: BoxDecoration(
             color: HostStudioTokens.groupSurface,
-            borderRadius: BorderRadius.circular(99),
+            borderRadius: AppRadii.roundedPill,
             border: Border.all(color: HostStudioTokens.hairline),
           ),
           child: Row(
@@ -4095,10 +4075,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     color: pickerMode == t.key
                         ? HostStudioTokens.obsidian
                         : Colors.transparent,
-                    borderRadius: BorderRadius.circular(99),
+                    borderRadius: AppRadii.roundedPill,
                     child: InkWell(
                       key: Key('picker_tab_${t.key}'),
-                      borderRadius: BorderRadius.circular(99),
+                      borderRadius: AppRadii.roundedPill,
                       onTap: () => onChangeMode(t.key, returnTo: null),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 8),
@@ -4231,7 +4211,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
               final rangeText =
                   '${DateFormat('dd/MM').format(wStart)} – ${DateFormat('dd/MM/yyyy').format(wEnd)}';
               return Padding(
-                padding: EdgeInsets.only(bottom: wIdx == weeks.length - 1 ? 0 : 8),
+                padding:
+                    EdgeInsets.only(bottom: wIdx == weeks.length - 1 ? 0 : 8),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(12),
                   onTap: isDisabled
@@ -4531,7 +4512,12 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
               final cellWidth = ((constraints.maxWidth - 10) / 2)
                   .floorToDouble()
                   .clamp(120.0, 240.0);
-              const quarterMonths = ['T1 – T3', 'T4 – T6', 'T7 – T9', 'T10 – T12'];
+              const quarterMonths = [
+                'T1 – T3',
+                'T4 – T6',
+                'T7 – T9',
+                'T10 – T12'
+              ];
               return Wrap(
                 spacing: 10,
                 runSpacing: 10,
@@ -4773,23 +4759,26 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
 
   void _showBookingGuestDetailPopup(Map<String, dynamic> booking) {
     final guestName =
-        (booking['guestName'] ?? booking['userName'] ?? 'Nguyễn Văn An')
+        (booking['guestName'] ?? booking['userName'] ?? 'Khách lưu trú')
             .toString();
     final guestPhone =
-        (booking['guestPhone'] ?? booking['userPhone'] ?? '0912 345 678')
+        (booking['guestPhone'] ?? booking['userPhone'] ?? 'Chưa cập nhật')
             .toString();
-    final bookingCode =
-        (booking['code'] ?? booking['bookingCode'] ?? '#BK-8821').toString();
-    final villaTitle = (booking['listingTitle'] ??
-            booking['title'] ??
-            'White Lotus Pool Villa')
+    final bookingCode = (booking['code'] ??
+            booking['bookingCode'] ??
+            '#${booking['bookingId'] ?? booking['id'] ?? '—'}')
         .toString();
-    final checkIn =
-        (booking['checkInDate'] ?? '14/11/2026').toString().split('T').first;
+    final villaTitle =
+        (booking['listingTitle'] ?? booking['title'] ?? 'Chỗ nghỉ').toString();
+    final checkIn = (booking['checkInDate'] ?? '—').toString().split('T').first;
     final checkOut =
-        (booking['checkOutDate'] ?? '16/11/2026').toString().split('T').first;
-    final totalAmount =
-        (booking['totalPrice'] ?? booking['totalAmount'] ?? 4440000) as num;
+        (booking['checkOutDate'] ?? '—').toString().split('T').first;
+    final totalAmount = parseHostAmount(
+      booking['hostPayout'] ??
+          booking['hostRevenue'] ??
+          booking['totalPrice'] ??
+          booking['totalAmount'],
+    );
     final initial =
         guestName.trim().isNotEmpty ? guestName.trim()[0].toUpperCase() : 'A';
 
@@ -4989,147 +4978,68 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     return '$formatted VND';
   }
 
+  // Giải thuật hợp nhất phân tích KPI báo cáo Desktop qua hàm chuẩn `computeHostReportPeriodMetrics`:
+  // Loại bỏ lỗi trừ hoàn tiền 2 lần, lọc đúng `_reportListingId` và tính tỷ trọng trên tổng doanh thu mọi căn.
   ({
     List<({String label, String value, String note})> kpis,
-    List<({String name, String revenueText, int sharePercent, double progress})>
-        topVillas,
+    List<
+        ({
+          String name,
+          String revenueText,
+          int sharePercent,
+          double progress
+        })> topVillas,
     List<({String label, double value, double amount, bool isPeak})> chartBars,
     String peakBadgeText,
   }) _computeBentoReportAnalytics() {
-    double toNum(dynamic v) =>
-        v is num ? v.toDouble() : (double.tryParse('${v ?? 0}') ?? 0);
-
     final bounds = _resolveReportQueryBounds();
     final fromDate = DateTime.tryParse(bounds.from) ?? DateTime(2026, 1, 1);
     final toDate = DateTime.tryParse(bounds.to) ?? DateTime(2026, 12, 31);
     final fromDay = DateTime(fromDate.year, fromDate.month, fromDate.day);
     final toDay = DateTime(toDate.year, toDate.month, toDate.day);
 
-    final validBookings = _bookings.where((b) {
-      final status = (b['status'] ?? '').toString().toLowerCase();
-      final statusOk = status != 'cancelled' &&
-          status != 'rejected' &&
-          status != 'expired' &&
-          status != 'refunded' &&
-          status != 'failed';
-      if (!statusOk) return false;
-
-      final rawDate =
-          (b['checkInDate'] ?? b['checkIn'] ?? b['createdAt'] ?? '').toString();
-      final parsed = DateTime.tryParse(rawDate)?.toLocal();
-      if (parsed == null) return false;
-      final day = DateTime(parsed.year, parsed.month, parsed.day);
-      return !day.isBefore(fromDay) && !day.isAfter(toDay);
-    }).toList();
-
-    var totalNights = 0;
-    var bookingsTotalAmount = 0.0;
-    final revenueByListing = <String, ({String title, double amount})>{};
-
-    for (final l in _unfilteredListings) {
-      final id = '${l['listingId'] ?? l['id'] ?? ''}'.trim();
-      final title = (l['title'] ?? 'Biệt thự #$id').toString().trim();
-      if (id.isNotEmpty) {
-        revenueByListing[id] = (title: title, amount: 0.0);
-      }
-    }
-
-    for (final b in validBookings) {
-      var nights = toNum(b['nights'] ?? b['totalNights']).round();
-      if (nights <= 0) {
-        final ci = DateTime.tryParse('${b['checkInDate'] ?? b['checkIn'] ?? ''}');
-        final co = DateTime.tryParse('${b['checkOutDate'] ?? b['checkOut'] ?? ''}');
-        if (ci != null && co != null && co.isAfter(ci)) {
-          nights = co.difference(ci).inDays;
-        }
-      }
-      if (nights <= 0) nights = 1;
-      totalNights += nights;
-
-      final amount = toNum(
-        b['hostPayout'] ??
-            b['hostRevenue'] ??
-            b['totalAmount'] ??
-            b['totalPrice'],
-      );
-      bookingsTotalAmount += amount;
-
-      final lId = '${b['listingId'] ?? b['propertyId'] ?? ''}'.trim();
-      final lTitle =
-          (b['listingTitle'] ?? b['propertyTitle'] ?? 'Biệt thự #$lId')
-              .toString()
-              .trim();
-      final key = lId.isNotEmpty ? lId : lTitle;
-      if (key.isNotEmpty) {
-        final prev = revenueByListing[key];
-        revenueByListing[key] = (
-          title: prev?.title.isNotEmpty == true ? prev!.title : lTitle,
-          amount: (prev?.amount ?? 0.0) + amount,
-        );
-      }
-    }
-
-    final hostRev = _revenueReport.hostRevenue > 0
-        ? _revenueReport.hostRevenue
-        : bookingsTotalAmount;
-    final grossRev = _revenueReport.grossRevenue > 0
-        ? _revenueReport.grossRevenue
-        : bookingsTotalAmount;
-    final netProfit =
-        (hostRev - _revenueReport.refundedAmount).clamp(0.0, double.infinity);
-    final marginPct = grossRev > 0 ? ((netProfit / grossRev) * 100).round() : 0;
-
-    final listingCount = _unfilteredListings.isNotEmpty
-        ? _unfilteredListings.length
-        : (revenueByListing.isNotEmpty ? revenueByListing.length : 1);
-    final periodDays = (toDay.difference(fromDay).inDays + 1).clamp(1, 366);
-    final occupancyPct =
-        ((totalNights / (listingCount * periodDays)) * 100).clamp(0.0, 100.0);
-    final adr = totalNights > 0 ? (grossRev / totalNights) : 0.0;
+    final metrics = computeHostReportPeriodMetrics(
+      revenueReport: _revenueReport,
+      bookings: _bookings,
+      listings: _unfilteredListings,
+      fromDay: fromDay,
+      toDay: toDay,
+      listingId: _reportListingId,
+    );
 
     final kpis = <({String label, String value, String note})>[
       (
         label: 'Doanh thu thực nhận',
-        value: formatHostVnd(hostRev),
+        value: formatHostVnd(metrics.hostRevenue),
         note: _revenueReport.pendingStayHostRevenue > 0
             ? 'Chờ lưu trú: ${_formatCompactMillionVnd(_revenueReport.pendingStayHostRevenue)}'
-            : '${_revenueReport.bookingCount > 0 ? _revenueReport.bookingCount : validBookings.length} đơn hợp lệ',
+            : '${metrics.validBookingsCount} đơn hợp lệ',
       ),
       (
         label: 'Tỷ lệ lấp đầy bình quân',
-        value: '${occupancyPct.toStringAsFixed(1)}%',
-        note: '$totalNights đêm / $listingCount căn',
+        value: '${metrics.occupancyPercent.toStringAsFixed(1)}%',
+        note: '${metrics.totalNights} đêm / ${metrics.listingCount} căn',
       ),
       (
         label: 'Giá phòng bình quân (ADR)',
-        value: formatHostVnd(adr),
-        note: totalNights > 0
-            ? 'Tính trên $totalNights đêm lưu trú'
+        value: formatHostVnd(metrics.adr),
+        note: metrics.totalNights > 0
+            ? 'Tính trên ${metrics.totalNights} đêm lưu trú'
             : 'Chưa có đêm lưu trú',
       ),
       (
         label: 'Lợi nhuận ròng',
-        value: formatHostVnd(netProfit),
-        note: 'Biên lợi nhuận $marginPct%',
+        value: formatHostVnd(metrics.netProfit),
+        note: 'Biên lợi nhuận ${metrics.marginPercent}%',
       ),
     ];
 
-    final sortedVillas = revenueByListing.values.toList()
-      ..sort((a, b) => b.amount.compareTo(a.amount));
-    final topSlice = sortedVillas.take(4).toList();
-    final totalTopRev =
-        topSlice.fold<double>(0.0, (sum, item) => sum + item.amount);
-    final topVillas = topSlice.map((item) {
-      final share = totalTopRev > 0
-          ? ((item.amount / totalTopRev) * 100).round()
-          : 0;
-      final progress =
-          totalTopRev > 0 ? (item.amount / totalTopRev).clamp(0.0, 1.0) : 0.0;
+    final topVillas = metrics.topVillas.map((item) {
       return (
         name: item.title,
         revenueText: _formatCompactMillionVnd(item.amount),
-        sharePercent: share,
-        progress: progress,
+        sharePercent: item.sharePercent,
+        progress: item.progress,
       );
     }).toList();
 
@@ -5237,8 +5147,13 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     String exportedAt,
     List<({String label, String value, String note})> kpis,
     List<({String name, String revenueText, int sharePercent})> topVillas,
-    List<({String label, String grossText, String hostText, String bookingsText})>
-        seriesRows,
+    List<
+        ({
+          String label,
+          String grossText,
+          String hostText,
+          String bookingsText
+        })> seriesRows,
   }) _buildReportExportSnapshot() {
     final authUser = ref.read(authNotifierProvider).valueOrNull;
     final rawHostName = (_hostProfile?['fullName'] ??
@@ -5952,7 +5867,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        shape:
+            const RoundedRectangleBorder(borderRadius: AppRadii.roundedModal),
         title: Row(
           children: [
             Container(
@@ -6499,12 +6415,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     final sortedListings = List<Map<String, dynamic>>.from(_listings);
     sortedListings.sort((a, b) {
       if (_listingSortBy == 'price_asc' || _listingSortBy == 'price_desc') {
-        final pa = (a['basePrice'] ?? a['pricePerNight'] ?? 0) is num
-            ? ((a['basePrice'] ?? a['pricePerNight'] ?? 0) as num).toDouble()
-            : (double.tryParse('${a['basePrice'] ?? 0}') ?? 0);
-        final pb = (b['basePrice'] ?? b['pricePerNight'] ?? 0) is num
-            ? ((b['basePrice'] ?? b['pricePerNight'] ?? 0) as num).toDouble()
-            : (double.tryParse('${b['basePrice'] ?? 0}') ?? 0);
+        final pa = parseHostAmount(a['basePrice'] ?? a['pricePerNight']);
+        final pb = parseHostAmount(b['basePrice'] ?? b['pricePerNight']);
         return _listingSortBy == 'price_asc'
             ? pa.compareTo(pb)
             : pb.compareTo(pa);
@@ -7297,9 +7209,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                         width: 38,
                         height: 4,
                         margin: const EdgeInsets.only(bottom: 14),
-                        decoration: BoxDecoration(
+                        decoration: const BoxDecoration(
                           color: HostStudioTokens.hairline,
-                          borderRadius: BorderRadius.circular(99),
+                          borderRadius: AppRadii.roundedPill,
                         ),
                       ),
                     ),
@@ -7498,9 +7410,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                       width: 38,
                       height: 4,
                       margin: const EdgeInsets.only(bottom: 14),
-                      decoration: BoxDecoration(
+                      decoration: const BoxDecoration(
                         color: HostStudioTokens.hairline,
-                        borderRadius: BorderRadius.circular(99),
+                        borderRadius: AppRadii.roundedPill,
                       ),
                     ),
                   ),
@@ -7680,12 +7592,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
         return ca.compareTo(cb);
       }
       if (_bookingSortBy == 'total_desc') {
-        final ta = (a['totalPrice'] ?? a['totalAmount'] ?? 0) is num
-            ? ((a['totalPrice'] ?? a['totalAmount'] ?? 0) as num).toDouble()
-            : (double.tryParse('${a['totalPrice'] ?? 0}') ?? 0);
-        final tb = (b['totalPrice'] ?? b['totalAmount'] ?? 0) is num
-            ? ((b['totalPrice'] ?? b['totalAmount'] ?? 0) as num).toDouble()
-            : (double.tryParse('${b['totalPrice'] ?? 0}') ?? 0);
+        final ta = parseHostAmount(a['totalPrice'] ?? a['totalAmount']);
+        final tb = parseHostAmount(b['totalPrice'] ?? b['totalAmount']);
         return tb.compareTo(ta);
       }
       final ida = int.tryParse('${a['bookingId'] ?? a['id'] ?? 0}') ?? 0;
@@ -8250,25 +8158,27 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                           child: OutlinedButton.icon(
                             key: const Key('guest_contact_call_phone_btn'),
                             style: OutlinedButton.styleFrom(
-                              minimumSize: const Size(0, 36),
+                              minimumSize: const Size(0, AppSpacing.touchMin),
                               backgroundColor: HostStudioTokens.cardSurface,
                               foregroundColor: HostStudioTokens.inkPrimary,
                               side: const BorderSide(
                                 color: HostStudioTokens.hairline,
                               ),
                               shape: const StadiumBorder(),
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 10),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppSpacing.s12,
+                              ),
                             ),
                             icon: const Icon(
                               LucideIcons.phoneCall,
-                              size: 13.5,
+                              size: 14,
                               color: HostStudioTokens.iconInk,
                             ),
                             label: const Text(
                               'Gọi điện',
                               style: TextStyle(
                                 fontSize: 12,
+                                height: 1.25,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
@@ -8276,22 +8186,23 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                 _launchPhoneCall(context, cleanPhone),
                           ),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: AppSpacing.s8),
                         Expanded(
                           child: ElevatedButton.icon(
                             key: const Key('guest_contact_zalo_btn'),
                             style: ElevatedButton.styleFrom(
-                              minimumSize: const Size(0, 36),
+                              minimumSize: const Size(0, AppSpacing.touchMin),
                               backgroundColor: const Color(0xFF0068FF),
                               foregroundColor: Colors.white,
                               elevation: 0,
                               shape: const StadiumBorder(),
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 10),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppSpacing.s12,
+                              ),
                             ),
                             icon: const Icon(
                               LucideIcons.messageCircle,
-                              size: 13.5,
+                              size: 14,
                               color: Colors.white,
                             ),
                             label: const Text(
@@ -8408,18 +8319,20 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     OutlinedButton.icon(
                       key: const Key('guest_contact_send_email_btn'),
                       style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 36),
+                        minimumSize: const Size(0, AppSpacing.touchMin),
                         backgroundColor: HostStudioTokens.cardSurface,
                         foregroundColor: HostStudioTokens.inkPrimary,
                         side: const BorderSide(
                           color: HostStudioTokens.hairline,
                         ),
                         shape: const StadiumBorder(),
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.s12,
+                        ),
                       ),
                       icon: const Icon(
                         LucideIcons.send,
-                        size: 13.5,
+                        size: 14,
                         color: HostStudioTokens.iconInk,
                       ),
                       label: const Text(
@@ -9764,19 +9677,22 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                   ),
                                 ),
                                 const SizedBox(height: 1),
-                                Text(
-                                  formatCompactHostVnd(day.effectivePrice),
-                                  maxLines: 1,
-                                  style: TextStyle(
-                                    fontSize: 9,
-                                    height: 1.1,
-                                    fontWeight: FontWeight.w600,
-                                    color: priceColor,
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    formatCompactHostVnd(day.effectivePrice),
+                                    maxLines: 1,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      height: 1.2,
+                                      fontWeight: FontWeight.w600,
+                                      color: priceColor,
+                                    ),
                                   ),
                                 ),
                                 if (isBooked)
                                   Container(
-                                    margin: const EdgeInsets.only(top: 1.5),
+                                    margin: const EdgeInsets.only(top: 2),
                                     width: 4,
                                     height: 4,
                                     decoration: const BoxDecoration(
@@ -9786,14 +9702,17 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                   )
                                 else if (isBlocked && !isSelected)
                                   const Padding(
-                                    padding: EdgeInsets.only(top: 0.5),
-                                    child: Text(
-                                      'Khóa',
-                                      style: TextStyle(
-                                        fontSize: 7.5,
-                                        height: 1.05,
-                                        fontWeight: FontWeight.w700,
-                                        color: Color(0xFFBE123C),
+                                    padding: EdgeInsets.only(top: 1),
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(
+                                        'Khóa',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          height: 1.2,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFFBE123C),
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -10515,29 +10434,55 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     );
   }
 
+  // Giải thuật mở hội thoại đúng khách từ đơn đặt phòng:
+  // Ưu tiên khớp theo `bookingId` hoặc `guestId`, sau đó mới so tên; chuyển sang mục Tin nhắn trước rồi mới bật `_inChatDetailView`.
   void _handleMessageGuest(Map<String, dynamic> booking) {
+    final targetBookingId =
+        '${booking['bookingId'] ?? booking['id'] ?? ''}'.trim();
+    final targetGuestId =
+        '${booking['guestId'] ?? booking['guestUserId'] ?? booking['userId'] ?? ''}'
+            .trim();
     final guestName = (booking['guestName'] ?? booking['customerName'] ?? '')
         .toString()
         .trim()
         .toLowerCase();
+
+    Map<String, dynamic>? matchedConv;
     for (final conv in _conversations) {
-      final name = _resolveHostConversationParticipantName(conv).toLowerCase();
-      if (name.isNotEmpty &&
-          (name == guestName ||
-              name.contains(guestName) ||
-              guestName.contains(name))) {
-        final convId = '${conv['conversationId'] ?? conv['id']}';
-        setState(() {
-          _selectedConversationId = convId;
-          _inChatDetailView = true;
-        });
-        _markHostConversationRead(convId);
-        _fetchMessagesForConversation(convId);
+      final convBookingId =
+          '${conv['bookingId'] ?? conv['booking_id'] ?? ''}'.trim();
+      final convGuestId =
+          '${conv['guestId'] ?? conv['guestUserId'] ?? conv['participantId'] ?? ''}'
+              .trim();
+      if (targetBookingId.isNotEmpty && convBookingId == targetBookingId) {
+        matchedConv = conv;
         break;
       }
+      if (targetGuestId.isNotEmpty && convGuestId == targetGuestId) {
+        matchedConv ??= conv;
+      }
+      if (matchedConv == null && guestName.isNotEmpty) {
+        final name =
+            _resolveHostConversationParticipantName(conv).toLowerCase();
+        if (name.isNotEmpty &&
+            (name == guestName ||
+                name.contains(guestName) ||
+                guestName.contains(name))) {
+          matchedConv = conv;
+        }
+      }
     }
-    setState(() => _inChatDetailView = true);
+
     _switchSection(HostPortalSection.messages);
+    if (matchedConv != null) {
+      final convId = '${matchedConv['conversationId'] ?? matchedConv['id']}';
+      setState(() {
+        _selectedConversationId = convId;
+        _inChatDetailView = true;
+      });
+      _markHostConversationRead(convId);
+      _fetchMessagesForConversation(convId);
+    }
   }
 
   static const List<(String, String, IconData)> _guestStatusOptions = [
@@ -10594,9 +10539,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                         width: 38,
                         height: 4,
                         margin: const EdgeInsets.only(bottom: 14),
-                        decoration: BoxDecoration(
+                        decoration: const BoxDecoration(
                           color: HostStudioTokens.hairline,
-                          borderRadius: BorderRadius.circular(99),
+                          borderRadius: AppRadii.roundedPill,
                         ),
                       ),
                     ),
@@ -11034,9 +10979,12 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
         onTap: onTap,
         borderRadius: pillRadius,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 40),
+          constraints: const BoxConstraints(minHeight: AppSpacing.touchMin),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.s12,
+              vertical: AppSpacing.s8,
+            ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
@@ -11371,12 +11319,14 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                   'guest_card_${display.actions.canCheckIn ? 'checkin' : 'checkout'}_btn_$bookingId',
                 ),
                 style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(0, 42),
+                  minimumSize: const Size(0, AppSpacing.touchMin),
                   backgroundColor: HostStudioTokens.softCircle,
                   foregroundColor: HostStudioTokens.inkPrimary,
                   side: const BorderSide(color: HostStudioTokens.hairline),
                   shape: const StadiumBorder(),
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.s16,
+                  ),
                 ),
                 onPressed: _busyBookingActionId == bookingId
                     ? null
@@ -12200,7 +12150,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                           (m['content'] ?? m['body'] ?? '').toString();
                       var rawAttachments =
                           m['attachments'] ?? m['attachments_json'];
-                      var attachments = rawAttachments is List
+                      final attachments = rawAttachments is List
                           ? rawAttachments
                               .map((a) {
                                 if (a is Map) {
@@ -12212,19 +12162,6 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                               .where((s) => s.isNotEmpty)
                               .toList()
                           : <String>[];
-
-                      // Auto-recovery: phục hồi các tin nhắn cũ từng gửi dạng text mock thành ảnh/audio thật
-                      if (attachments.isEmpty) {
-                        if (content.contains('📷 [Ảnh chụp trực tiếp') ||
-                            content.contains('🖼️ [Đã gửi 1 hình ảnh') ||
-                            content.contains('[Ảnh chụp trực tiếp từ villa]')) {
-                          attachments = ['assets/images/343vothisau.jpg'];
-                        } else if (content.contains('🎤 Tin nhắn thoại')) {
-                          attachments = [
-                            'https://pub-67a3f362466e495d9c2f371ca84b6d03.r2.dev/chat/sample_voice.wav'
-                          ];
-                        }
-                      }
                       final senderId =
                           (m['senderId'] ?? m['senderUserId'])?.toString();
                       final senderRole =
@@ -12270,12 +12207,13 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                       final reaction = _messageReactions[msgKey];
                       final isReactionOpen = _reactionActiveMsgKey == msgKey;
 
-                      // Format time nếu có & tính toán Time Divider tự động
+                      // Quy đổi mốc thời gian tin nhắn về múi giờ cục bộ (`.toLocal()`) để không hiển thị giờ UTC.
                       String? msgTime;
                       DateTime? msgDt;
                       final rawCreatedAt = m['createdAt'];
                       if (rawCreatedAt != null) {
-                        msgDt = DateTime.tryParse(rawCreatedAt.toString());
+                        msgDt = DateTime.tryParse(rawCreatedAt.toString())
+                            ?.toLocal();
                         if (msgDt != null) {
                           msgTime = DateFormat('HH:mm').format(msgDt);
                         }
@@ -12286,8 +12224,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                         final prevRawCreatedAt =
                             _conversationMessages[i - 1]['createdAt'];
                         if (prevRawCreatedAt != null) {
-                          prevDt =
-                              DateTime.tryParse(prevRawCreatedAt.toString());
+                          prevDt = DateTime.tryParse(
+                            prevRawCreatedAt.toString(),
+                          )?.toLocal();
                         }
                       }
 
@@ -13311,7 +13250,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     final totalPending = payoutSummary.totalPending;
     final availableBalance = _revenueReport.hostRevenue > 0
         ? _revenueReport.hostRevenue
-        : (totalPending > 0 ? totalPending : 12500000.0);
+        : (totalPending > 0 ? totalPending : 0.0);
     const payoutStatusLabels = kHostPayoutStatusLabels;
     const payoutFilterTabs = kHostPayoutFilterTabs;
 
@@ -13377,7 +13316,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                           shape: const StadiumBorder(),
                         ),
                         onPressed: () {
-                          setState(() => _settingsTab = 'bank');
+                          setState(() {
+                            _settingsTab = 'bank';
+                            _bentoSettingsTabIndex = 1;
+                          });
                           _switchSection(HostPortalSection.settings);
                         },
                         child: Text(
@@ -13470,12 +13412,12 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     foregroundColor: AppColors.textInverse,
                     elevation: 0,
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 8,
+                      horizontal: AppSpacing.s16,
+                      vertical: AppSpacing.s8,
                     ),
-                    minimumSize: const Size(0, 36),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
+                    minimumSize: const Size(0, AppSpacing.touchMin),
+                    shape: const RoundedRectangleBorder(
+                      borderRadius: AppRadii.roundedSm,
                     ),
                   ),
                 ),
@@ -13623,7 +13565,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
           action: SnackBarAction(
             label: 'Cài đặt',
             onPressed: () {
-              setState(() => _settingsTab = 'bank');
+              setState(() {
+                _settingsTab = 'bank';
+                _bentoSettingsTabIndex = 1;
+              });
               _switchSection(HostPortalSection.settings);
             },
           ),
@@ -14073,12 +14018,16 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
               );
             }
             return Center(
-              child: Text(
-                bank.code.length > 4 ? bank.code.substring(0, 4) : bank.code,
-                style: const TextStyle(
-                  fontSize: 8,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.textPrimary,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  bank.code.length > 4 ? bank.code.substring(0, 4) : bank.code,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    height: 1.2,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                  ),
                 ),
               ),
             );
@@ -14108,9 +14057,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       builder: (ctx) {
         return AlertDialog(
           backgroundColor: AppColors.surfaceBase,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: const BorderSide(color: AppColors.border),
+          shape: const RoundedRectangleBorder(
+            borderRadius: AppRadii.roundedModal,
+            side: BorderSide(color: AppColors.border),
           ),
           contentPadding: const EdgeInsets.all(20),
           content: Column(
@@ -14714,9 +14663,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                             style: ElevatedButton.styleFrom(
                               backgroundColor: AppColors.primary,
                               foregroundColor: Colors.white,
-                              minimumSize: const Size(130, 42),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
+                              minimumSize: const Size(130, AppSpacing.touchMin),
+                              shape: const RoundedRectangleBorder(
+                                borderRadius: AppRadii.roundedControl,
                               ),
                               elevation: 0,
                             ),
@@ -14832,10 +14781,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       ('month', 'Theo tháng'),
     ];
 
-    final completedBookings = _bookings.where((b) {
-      final status = (b['status'] ?? '').toString().toLowerCase();
-      return status != 'cancelled' && status != 'rejected';
-    }).toList();
+    final completedBookings = _bookings.where(isSuccessfulHostBooking).toList();
 
     final maxRevenue = _revenueReport.series.isEmpty
         ? 1.0
@@ -14850,6 +14796,14 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
           orElse: () => ranges.first,
         )
         .$2;
+
+    final avgReviewRating = _reviews.isEmpty
+        ? null
+        : _reviews.fold<double>(
+              0.0,
+              (sum, r) => sum + parseHostAmount(r['rating']),
+            ) /
+            _reviews.length;
 
     final kpiCards = [
       (
@@ -14867,22 +14821,26 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
         highlightNet: false,
       ),
       (
-        title: 'Giá TB/đêm',
+        title: 'Giá TB/đơn',
         sub: 'Bình quân chỗ nghỉ',
         value: _loadingReport
             ? '—'
             : formatHostVnd(
                 _revenueReport.bookingCount > 0
                     ? (_revenueReport.hostRevenue / _revenueReport.bookingCount)
-                    : 3500000,
+                    : 0,
               ),
         icon: LucideIcons.receiptText,
         highlightNet: false,
       ),
       (
         title: 'Đánh giá TB',
-        sub: 'Từ khách trải nghiệm',
-        value: '4.9 ★',
+        sub: _reviews.isEmpty
+            ? 'Chưa có đánh giá'
+            : 'Từ ${_reviews.length} đánh giá',
+        value: avgReviewRating == null
+            ? '—'
+            : '${avgReviewRating.toStringAsFixed(1)} ★',
         icon: LucideIcons.star,
         highlightNet: false,
       ),
@@ -15100,17 +15058,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       InkWell(
-                        onTap: () {
-                          setState(() {
-                            if (_reportSelectedMonth > 1) {
-                              _reportSelectedMonth--;
-                            } else {
-                              _reportSelectedMonth = 12;
-                              _reportSelectedYear--;
-                            }
-                          });
-                          _fetchRevenueReport();
-                        },
+                        onTap: () => _shiftBentoReportPeriod(-1),
                         child: const Padding(
                           padding: EdgeInsets.all(4),
                           child: Icon(LucideIcons.chevronLeft, size: 16),
@@ -15126,7 +15074,19 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                             children: [
                               Text(
                                 _reportMode == 'week'
-                                    ? 'Tuần hiện tại'
+                                    ? () {
+                                        final ws =
+                                            _reportSelectedWeekDate.subtract(
+                                          Duration(
+                                            days: _reportSelectedWeekDate
+                                                    .weekday -
+                                                1,
+                                          ),
+                                        );
+                                        final we =
+                                            ws.add(const Duration(days: 6));
+                                        return 'Tuần ${DateFormat('dd/MM').format(ws)} - ${DateFormat('dd/MM/yyyy').format(we)}';
+                                      }()
                                     : _reportMode == 'quarter'
                                         ? 'Quý $_reportSelectedQuarter, $_reportSelectedYear'
                                         : _reportMode == 'year'
@@ -15149,17 +15109,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                         ),
                       ),
                       InkWell(
-                        onTap: () {
-                          setState(() {
-                            if (_reportSelectedMonth < 12) {
-                              _reportSelectedMonth++;
-                            } else {
-                              _reportSelectedMonth = 1;
-                              _reportSelectedYear++;
-                            }
-                          });
-                          _fetchRevenueReport();
-                        },
+                        onTap: () => _shiftBentoReportPeriod(1),
                         child: const Padding(
                           padding: EdgeInsets.all(4),
                           child: Icon(LucideIcons.chevronRight, size: 16),
@@ -15716,13 +15666,12 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                       : outDate;
                                   final villa = (b['listingTitle'] ??
                                           b['title'] ??
-                                          'White Lotus')
+                                          'Chỗ nghỉ')
                                       .toString();
-                                  final bId =
-                                      b['bookingId'] ?? b['id'] ?? '8821';
-                                  final amount = (b['totalPrice'] ??
-                                      b['totalAmount'] ??
-                                      4440000) as num;
+                                  final bId = b['bookingId'] ?? b['id'] ?? '—';
+                                  final amount = parseHostAmount(
+                                    b['totalPrice'] ?? b['totalAmount'],
+                                  );
                                   final initial = guestName.trim().isNotEmpty
                                       ? guestName.trim()[0].toUpperCase()
                                       : 'A';
@@ -16692,11 +16641,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     String profileEmail = '',
   }) {
     final isCalendar = _activeSection == HostPortalSection.calendar;
-    final pinBookingsLayout =
-        _activeSection == HostPortalSection.bookings &&
+    final pinBookingsLayout = _activeSection == HostPortalSection.bookings &&
         constraints.maxHeight >= 520;
-    final pinMessagesLayout =
-        _activeSection == HostPortalSection.messages &&
+    final pinMessagesLayout = _activeSection == HostPortalSection.messages &&
         constraints.maxHeight >= 520;
     final topHeader = <Widget>[
       // 1. Top Bar: Logo, Nav pills, notifications, user profile
@@ -16792,9 +16739,25 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
   Widget _buildBentoDesktopOverviewContent() {
     final successfulHostBookingsCount =
         _bookings.where(isSuccessfulHostBooking).length;
-    final revStr = _revenueReport.hostRevenue > 0
-        ? formatHostVnd(_revenueReport.hostRevenue)
-        : '68.880.000 đ';
+    final completedCount = countHostBookingsMatchingFilter(
+      _bookings,
+      'completed',
+      role: BookingActionRole.host,
+    );
+    final revStr = formatHostVnd(_revenueReport.hostRevenue);
+    final bounds = _resolveReportQueryBounds();
+    final fromDate = DateTime.tryParse(bounds.from) ?? DateTime(2026, 1, 1);
+    final toDate = DateTime.tryParse(bounds.to) ?? DateTime(2026, 12, 31);
+    final periodMetrics = computeHostReportPeriodMetrics(
+      revenueReport: _revenueReport,
+      bookings: _bookings,
+      listings: _unfilteredListings,
+      fromDay: DateTime(fromDate.year, fromDate.month, fromDate.day),
+      toDay: DateTime(toDate.year, toDate.month, toDate.day),
+    );
+    final completionRatePct = _bookings.isNotEmpty
+        ? ((completedCount / _bookings.length) * 100).round().clamp(0, 100)
+        : 0;
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -16810,11 +16773,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                 children: [
                   _buildBentoKpiLeftColumn(
                     bookingsCount: successfulHostBookingsCount,
-                    completedCount: countHostBookingsMatchingFilter(
-                      _bookings,
-                      'completed',
-                      role: BookingActionRole.host,
-                    ),
+                    completedCount: completedCount,
+                    completionRatePct: completionRatePct,
+                    occupancyPercent: periodMetrics.occupancyPercent,
+                    marginPercent: periodMetrics.marginPercent,
                     totalRevenueStr: revStr,
                   ),
                   const SizedBox(width: 24),
@@ -16843,7 +16805,17 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     ),
                     const SizedBox(width: 20),
                     Expanded(
-                      child: _buildBentoBusinessEfficiencyCard(),
+                      child: _buildBentoBusinessEfficiencyCard(
+                        netProfit: periodMetrics.netProfit,
+                        totalNights: periodMetrics.totalNights,
+                        marginPercent: periodMetrics.marginPercent,
+                        conversionRatePct: _bookings.isNotEmpty
+                            ? ((successfulHostBookingsCount /
+                                        _bookings.length) *
+                                    100)
+                                .clamp(0.0, 100.0)
+                            : 0.0,
+                      ),
                     ),
                     const SizedBox(width: 20),
                     Expanded(
@@ -16963,7 +16935,28 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       ('pending_approval', 'Chờ duyệt (${counts['pending_approval'] ?? 0})'),
       ('draft', 'Bản nháp (${counts['draft'] ?? 0})'),
       ('hidden', 'Đang ẩn (${counts['hidden'] ?? 0})'),
+      ('rejected', 'Bị từ chối (${counts['rejected'] ?? 0})'),
     ];
+    // Giải thuật lọc thực trên `_unfilteredListings` theo `_listingStatusFilter` và từ khóa `_desktopSearchCtrl` cho lưới Desktop Properties.
+    final desktopQuery = _desktopSearchCtrl.text.trim().toLowerCase();
+    final filteredDesktopListings = summarySource.where((item) {
+      if (_listingStatusFilter != 'all' &&
+          HostListingStatus.fromListingMap(item).value !=
+              _listingStatusFilter) {
+        return false;
+      }
+      if (desktopQuery.isNotEmpty) {
+        final title = (item['title'] ?? '').toString().toLowerCase();
+        final ward = (item['ward'] ?? '').toString().toLowerCase();
+        final address = (item['addressLine'] ?? '').toString().toLowerCase();
+        if (!title.contains(desktopQuery) &&
+            !ward.contains(desktopQuery) &&
+            !address.contains(desktopQuery)) {
+          return false;
+        }
+      }
+      return true;
+    }).toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -17013,54 +17006,59 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
           ],
         ),
         const SizedBox(height: 20),
-        // Filter pills row
+        // Filter pills row (cuộn ngang an toàn để không tràn RenderFlex khi có 6 bộ lọc trạng thái)
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Row(
-              children: filterItems.map((f) {
-                final isSelected = _listingStatusFilter == f.$1;
-                return Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(99),
-                      onTap: () {
-                        setState(() {
-                          _listingStatusFilter = f.$1;
-                        });
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 7),
-                        decoration: BoxDecoration(
-                          color: isSelected
-                              ? const Color(0xFF111827)
-                              : Colors.white,
-                          borderRadius: BorderRadius.circular(99),
-                          border: Border.all(
-                            color: isSelected
-                                ? const Color(0xFF111827)
-                                : const Color(0xFFE5E7EB),
-                          ),
-                        ),
-                        child: Text(
-                          f.$2,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: isSelected
-                                ? Colors.white
-                                : const Color(0xFF374151),
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: filterItems.map((f) {
+                    final isSelected = _listingStatusFilter == f.$1;
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          borderRadius: AppRadii.roundedPill,
+                          onTap: () {
+                            setState(() {
+                              _listingStatusFilter = f.$1;
+                            });
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 7),
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? const Color(0xFF111827)
+                                  : Colors.white,
+                              borderRadius: AppRadii.roundedPill,
+                              border: Border.all(
+                                color: isSelected
+                                    ? const Color(0xFF111827)
+                                    : const Color(0xFFE5E7EB),
+                              ),
+                            ),
+                            child: Text(
+                              f.$2,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: isSelected
+                                    ? Colors.white
+                                    : const Color(0xFF374151),
+                              ),
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  ),
-                );
-                }).toList(),
+                    );
+                  }).toList(),
+                ),
               ),
+            ),
+            const SizedBox(width: 12),
             const Text(
               'Sắp xếp: Mới nhất ∨',
               style: TextStyle(
@@ -17073,7 +17071,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
         ),
         const SizedBox(height: 20),
         // Listings Grid
-        if (_listings.isEmpty)
+        if (filteredDesktopListings.isEmpty)
           Container(
             padding: const EdgeInsets.all(40),
             decoration: BoxDecoration(
@@ -17109,31 +17107,30 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
         else
           LayoutBuilder(
             builder: (context, constraints) {
-              final count = _listings.length;
+              final count = filteredDesktopListings.length;
               return Wrap(
                 spacing: 20,
                 runSpacing: 20,
                 children: List.generate(count, (index) {
-                  final item = _listings[index];
-                  final title =
-                      (item['title'] ?? 'Palm Villa').toString();
-                  final city = (item['city'] ?? 'Hồ Tràm').toString();
+                  final item = filteredDesktopListings[index];
+                  final title = (item['title'] ?? 'Chỗ nghỉ').toString();
+                  final city = (item['city'] ?? 'Vũng Tàu').toString();
                   final ward = (item['ward'] ?? '').toString();
                   final locStr = ward.isNotEmpty ? '$ward, $city' : city;
                   final bedrooms = item['bedroomCount'] ??
                       item['bedrooms'] ??
                       item['rooms'] ??
-                      3;
-                  final bathrooms = item['bathroomCount'] ??
-                      item['bathrooms'] ??
-                      2;
-                  final area = item['area'] ?? 200;
-                  final guests = item['maxGuests'] ?? 6;
-                  final price = item['basePrice'] ??
-                      item['pricePerNight'] ??
-                      3500000;
+                      0;
+                  final bathrooms =
+                      item['bathroomCount'] ?? item['bathrooms'] ?? 0;
+                  final area = item['area'];
+                  final guests = item['maxGuests'] ?? 0;
+                  final price = parseHostAmount(
+                    item['basePrice'] ?? item['pricePerNight'],
+                  );
                   final status = HostListingStatus.fromListingMap(item);
-                  final rawId = '${item['listingId'] ?? item['id'] ?? index + 1}';
+                  final rawId =
+                      '${item['listingId'] ?? item['id'] ?? index + 1}';
                   final idStr = '#PLM-$rawId';
 
                   final effectiveImage = _resolveListingRealImage(item, index);
@@ -17180,21 +17177,27 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                     padding: const EdgeInsets.symmetric(
                                         horizontal: 8, vertical: 3),
                                     decoration: BoxDecoration(
-                                      color: status == HostListingStatus.published
-                                          ? const Color(0xFFECFDF5)
-                                          : (status == HostListingStatus.pendingApproval
-                                              ? const Color(0xFFFFFBEB)
-                                              : const Color(0xFFF3F4F6)),
-                                      borderRadius: BorderRadius.circular(99),
+                                      color:
+                                          status == HostListingStatus.published
+                                              ? const Color(0xFFECFDF5)
+                                              : (status ==
+                                                      HostListingStatus
+                                                          .pendingApproval
+                                                  ? const Color(0xFFFFFBEB)
+                                                  : const Color(0xFFF3F4F6)),
+                                      borderRadius: AppRadii.roundedPill,
                                     ),
                                     child: Text(
                                       status.labelVi,
                                       style: TextStyle(
                                         fontSize: 11,
                                         fontWeight: FontWeight.w700,
-                                        color: status == HostListingStatus.published
+                                        color: status ==
+                                                HostListingStatus.published
                                             ? const Color(0xFF059669)
-                                            : (status == HostListingStatus.pendingApproval
+                                            : (status ==
+                                                    HostListingStatus
+                                                        .pendingApproval
                                                 ? const Color(0xFFD97706)
                                                 : const Color(0xFF4B5563)),
                                       ),
@@ -17208,7 +17211,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                     padding: const EdgeInsets.symmetric(
                                         horizontal: 8, vertical: 3),
                                     decoration: BoxDecoration(
-                                      color: Colors.white.withValues(alpha: 0.9),
+                                      color:
+                                          Colors.white.withValues(alpha: 0.9),
                                       borderRadius: BorderRadius.circular(6),
                                     ),
                                     child: Text(
@@ -17248,7 +17252,13 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                         ),
                         const SizedBox(height: 10),
                         Text(
-                          '🛏 $bedrooms PN • 🚿 $bathrooms WC • 📐 $area m² • 👥 $guests khách',
+                          [
+                            '$bedrooms PN',
+                            '$bathrooms WC',
+                            if (area != null && '$area'.trim().isNotEmpty)
+                              '$area m²',
+                            '$guests khách',
+                          ].join(' · '),
                           style: const TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
@@ -17268,8 +17278,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                             children: [
                               RichText(
                                 text: TextSpan(
-                                  style: const TextStyle(
-                                      color: Color(0xFF111827)),
+                                  style:
+                                      const TextStyle(color: Color(0xFF111827)),
                                   children: [
                                     TextSpan(
                                       text: formatHostVnd(price),
@@ -17292,10 +17302,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                 children: [
                                   Material(
                                     color: const Color(0xFF111827),
-                                    borderRadius: BorderRadius.circular(99),
+                                    borderRadius: AppRadii.roundedPill,
                                     child: InkWell(
                                       key: Key('bento_listing_edit_btn_$rawId'),
-                                      borderRadius: BorderRadius.circular(99),
+                                      borderRadius: AppRadii.roundedPill,
                                       onTap: () {
                                         _switchSection(
                                           HostPortalSection.newProperty,
@@ -17371,11 +17381,11 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       role: BookingActionRole.host,
     );
 
-    final successfulBookings = _bookings.where(isSuccessfulHostBooking).toList();
-    final totalRevenueSum = successfulBookings.fold<num>(
-      0,
-      (sum, b) =>
-          sum + ((b['totalPrice'] ?? b['totalAmount'] ?? 0) as num),
+    final successfulBookings =
+        _bookings.where(isSuccessfulHostBooking).toList();
+    final totalRevenueSum = successfulBookings.fold<double>(
+      0.0,
+      (sum, b) => sum + parseHostAmount(b['totalPrice'] ?? b['totalAmount']),
     );
     final completionPct = _bookings.isNotEmpty
         ? ((successfulBookings.length / _bookings.length) * 100).round()
@@ -17391,10 +17401,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       ('cancelled', 'Đã hủy ($cancelledCount)'),
       ('payment_expired', 'Quá hạn thanh toán ($expiredCount)'),
     ];
-    final effectiveFilter =
-        filterItems.any((f) => f.$1 == _bookingStatusFilter)
-            ? _bookingStatusFilter
-            : 'all';
+    final effectiveFilter = filterItems.any((f) => f.$1 == _bookingStatusFilter)
+        ? _bookingStatusFilter
+        : 'all';
     final filteredBookings = _bookings
         .where(
           (b) => bookingMatchesDisplayStatus(
@@ -17462,8 +17471,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     'Lưu trú: $checkedInCount · Hoàn tất: $completedCount',
                 subtitleColor: const Color(0xFF059669),
                 isSelected: effectiveFilter == 'confirmed',
-                onTap: () =>
-                    setState(() => _bookingStatusFilter = 'confirmed'),
+                onTap: () => setState(() => _bookingStatusFilter = 'confirmed'),
               ),
             ),
             const SizedBox(width: 14),
@@ -17474,8 +17482,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                 subtitle: 'Hoàn tất: $completedCount · Tỷ lệ $completionPct%',
                 subtitleColor: const Color(0xFF059669),
                 isSelected: effectiveFilter == 'completed',
-                onTap: () =>
-                    setState(() => _bookingStatusFilter = 'completed'),
+                onTap: () => setState(() => _bookingStatusFilter = 'completed'),
               ),
             ),
           ],
@@ -17496,7 +17503,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                       child: Material(
                         color: Colors.transparent,
                         child: InkWell(
-                          borderRadius: BorderRadius.circular(99),
+                          borderRadius: AppRadii.roundedPill,
                           onTap: () {
                             setState(() {
                               _bookingStatusFilter = f.$1;
@@ -17509,7 +17516,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                               color: isSelected
                                   ? const Color(0xFF111827)
                                   : Colors.white,
-                              borderRadius: BorderRadius.circular(99),
+                              borderRadius: AppRadii.roundedPill,
                               border: Border.all(
                                 color: isSelected
                                     ? const Color(0xFF111827)
@@ -17632,22 +17639,22 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
           final checkOut = _formatExportDate(b['checkOutDate']);
           final nights =
               _computeExportNights(b['checkInDate'], b['checkOutDate']);
-          final guestCountRaw =
-              b['guestCount'] ?? b['guests'] ?? b['numGuests'];
+          final guestCountRaw = b['guestsCount'] ??
+              b['guestCount'] ??
+              b['guests'] ??
+              b['numGuests'];
           final guestCount = guestCountRaw is num
               ? guestCountRaw.toInt()
               : int.tryParse('${guestCountRaw ?? ''}');
           final rawPrice = b['totalPrice'] ?? b['totalAmount'] ?? 0;
-          final num totalAmount = rawPrice is num
-              ? rawPrice
-              : (num.tryParse('$rawPrice') ?? 0);
+          final num totalAmount =
+              rawPrice is num ? rawPrice : (num.tryParse('$rawPrice') ?? 0);
           final display = getBookingDisplayStatus(
             b,
             role: BookingActionRole.host,
           );
-          final note = (b['specialRequests'] ?? b['note'] ?? '')
-              .toString()
-              .trim();
+          final note =
+              (b['specialRequests'] ?? b['note'] ?? '').toString().trim();
           return BookingExcelRow(
             bookingCode: idStr,
             guestName: guest,
@@ -17714,22 +17721,16 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
         itemBuilder: (context, index) {
           final b = filteredBookings[index];
           final idStr = '#PLM-${b['bookingId'] ?? b['id'] ?? index + 1}';
-          final guest = (b['guestName'] ??
-                  b['guestFullName'] ??
-                  'Khách lưu trú')
-              .toString();
+          final guest =
+              (b['guestName'] ?? b['guestFullName'] ?? 'Khách lưu trú')
+                  .toString();
           final property = (b['listingTitle'] ??
                   b['propertyTitle'] ??
                   'Palm Riverside Villa')
               .toString();
-          final checkIn = (b['checkInDate'] ?? '—')
-              .toString()
-              .split('T')
-              .first;
-          final checkOut = (b['checkOutDate'] ?? '—')
-              .toString()
-              .split('T')
-              .first;
+          final checkIn = (b['checkInDate'] ?? '—').toString().split('T').first;
+          final checkOut =
+              (b['checkOutDate'] ?? '—').toString().split('T').first;
           final price = b['totalPrice'] ?? b['totalAmount'] ?? 0;
           final display = getBookingDisplayStatus(
             b,
@@ -17829,12 +17830,12 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     alignment: Alignment.centerRight,
                     child: Material(
                       color: const Color(0xFF111827),
-                      borderRadius: BorderRadius.circular(99),
+                      borderRadius: AppRadii.roundedPill,
                       child: InkWell(
                         key: Key(
                           'bento_booking_detail_btn_${b['bookingId'] ?? b['id'] ?? index}',
                         ),
-                        borderRadius: BorderRadius.circular(99),
+                        borderRadius: AppRadii.roundedPill,
                         onTap: () => _showBentoBookingDetailDialog(
                           b,
                           idStr: idStr,
@@ -18002,9 +18003,13 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
         (b['listingTitle'] ?? b['title'] ?? 'Palm Villa').toString();
     final checkIn = (b['checkInDate'] ?? '—').toString().split('T').first;
     final checkOut = (b['checkOutDate'] ?? '—').toString().split('T').first;
-    final guestsCount =
-        (b['guestCount'] ?? b['guests'] ?? b['numGuests'] ?? 2).toString();
-    final price = (b['totalPrice'] ?? b['totalAmount'] ?? 0) as num;
+    final guestsCount = (b['guestsCount'] ??
+            b['guestCount'] ??
+            b['guests'] ??
+            b['numGuests'] ??
+            1)
+        .toString();
+    final price = parseHostAmount(b['totalPrice'] ?? b['totalAmount']);
     final note = (b['specialRequests'] ?? b['note'] ?? '').toString().trim();
 
     final display = getBookingDisplayStatus(
@@ -18012,19 +18017,14 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       role: BookingActionRole.host,
     );
     final actions = display.actions;
-    final statusRaw = (b['status'] ?? '').toString().toLowerCase();
-    final isPending =
-        statusRaw == 'pending' || statusRaw == 'pending_payment';
-    final isCancelled =
-        statusRaw == 'cancelled' || statusRaw == 'rejected';
-    final statusColor = isCancelled
-        ? const Color(0xFFDC2626)
-        : (isPending ? const Color(0xFFD97706) : const Color(0xFF059669));
-    final statusText = isCancelled
-        ? '● Đã hủy'
-        : (isPending
-            ? '● Chờ duyệt'
-            : (statusRaw == 'completed' ? '● Hoàn tất' : '● Đã xác nhận'));
+    final statusColor = switch (display.tone) {
+      BookingStatusTone.danger => const Color(0xFFDC2626),
+      BookingStatusTone.warning => const Color(0xFFD97706),
+      BookingStatusTone.info => const Color(0xFF2563EB),
+      BookingStatusTone.muted => const Color(0xFF6B7280),
+      BookingStatusTone.success => const Color(0xFF059669),
+    };
+    final statusText = '● ${display.label}';
 
     showDialog<void>(
       context: context,
@@ -18149,7 +18149,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                         OutlinedButton(
                           onPressed: () {
                             Navigator.of(ctx).pop();
-                            _handleBookingAction(b, 'reject');
+                            _handleBookingAction(b, 'cancel');
                           },
                           style: OutlinedButton.styleFrom(
                             foregroundColor: const Color(0xFFDC2626),
@@ -18254,7 +18254,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     );
   }
 
-  String _resolveListingRealImage(Map<String, dynamic> item, int fallbackIndex) {
+  String _resolveListingRealImage(
+      Map<String, dynamic> item, int fallbackIndex) {
     final extracted = _extractListingCoverUrl(item);
     if (extracted.isNotEmpty) return extracted;
     final rawId = '${item['listingId'] ?? item['id'] ?? fallbackIndex + 1}';
@@ -18435,7 +18436,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                             !_bentoCalendarDropdownOpen),
                   ),
                   // Danh sách các villa còn lại nối liền bên dưới (tối đa 3 căn, >3 cuộn)
-                  if (_bentoCalendarDropdownOpen && otherListings.isNotEmpty) ...[
+                  if (_bentoCalendarDropdownOpen &&
+                      otherListings.isNotEmpty) ...[
                     const Divider(height: 1, color: Color(0xFFE5E7EB)),
                     ConstrainedBox(
                       constraints: const BoxConstraints(maxHeight: 264),
@@ -18447,8 +18449,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                           shrinkWrap: true,
                           padding: EdgeInsets.zero,
                           itemCount: otherListings.length,
-                          separatorBuilder: (_, __) =>
-                              const Divider(height: 1, color: Color(0xFFF3F4F6)),
+                          separatorBuilder: (_, __) => const Divider(
+                              height: 1, color: Color(0xFFF3F4F6)),
                           itemBuilder: (context, idx) {
                             final entry = otherListings[idx];
                             final id =
@@ -18596,15 +18598,17 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     )
                   else if (!isSelectedHeader)
                     _buildListingCalendarDotMatrix(listing),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: AppSpacing.s8),
                   OutlinedButton(
                     key: Key('bento_calendar_villa_detail_btn_$id'),
-                    onPressed: () => _switchSection(HostPortalSection.properties),
+                    onPressed: () =>
+                        _switchSection(HostPortalSection.properties),
                     style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(0, 26),
+                      minimumSize: const Size(0, AppSpacing.touchMin),
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 3),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        horizontal: AppSpacing.s12,
+                        vertical: AppSpacing.s8,
+                      ),
                       backgroundColor: Colors.white,
                       foregroundColor: const Color(0xFF111827),
                       side: const BorderSide(color: Color(0xFFD1D5DB)),
@@ -18613,7 +18617,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     child: const Text(
                       'Xem chi tiết',
                       style: TextStyle(
-                        fontSize: 11,
+                        fontSize: 12,
+                        height: 1.25,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -18659,7 +18664,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                 'Tháng $_calendarMonth $_calendarYear',
                 style: const TextStyle(
                   fontSize: 22,
-                  fontWeight: FontWeight.w800,
+                  height: 1.25,
+                  fontWeight: FontWeight.w700,
                   color: Color(0xFF111827),
                   letterSpacing: -0.3,
                 ),
@@ -18670,7 +18676,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                   OutlinedButton(
                     onPressed: _prevMonth,
                     style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(38, 36),
+                      minimumSize: const Size(
+                        AppSpacing.touchMin,
+                        AppSpacing.touchMin,
+                      ),
                       padding: EdgeInsets.zero,
                       side: const BorderSide(color: Color(0xFFE5E7EB)),
                       shape: const StadiumBorder(),
@@ -18678,11 +18687,14 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     child: const Icon(LucideIcons.chevronLeft,
                         size: 16, color: Color(0xFF111827)),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: AppSpacing.s8),
                   OutlinedButton(
                     onPressed: _nextMonth,
                     style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(38, 36),
+                      minimumSize: const Size(
+                        AppSpacing.touchMin,
+                        AppSpacing.touchMin,
+                      ),
                       padding: EdgeInsets.zero,
                       side: const BorderSide(color: Color(0xFFE5E7EB)),
                       shape: const StadiumBorder(),
@@ -18690,12 +18702,14 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     child: const Icon(LucideIcons.chevronRight,
                         size: 16, color: Color(0xFF111827)),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: AppSpacing.s8),
                   OutlinedButton(
                     onPressed: _goToCurrentMonth,
                     style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(76, 36),
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      minimumSize: const Size(76, AppSpacing.touchMin),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.s16,
+                      ),
                       side: const BorderSide(color: Color(0xFFE5E7EB)),
                       foregroundColor: const Color(0xFF111827),
                       shape: const StadiumBorder(),
@@ -18703,7 +18717,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     child: const Text(
                       'Hôm nay',
                       style: TextStyle(
-                          fontSize: 12.5, fontWeight: FontWeight.w700),
+                        fontSize: 12,
+                        height: 1.25,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ],
@@ -18855,9 +18872,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                   dayNumColor = Colors.white;
                   priceColor = Colors.white;
                 } else if (isBooked) {
-                  borderColor = isToday
-                      ? AppColors.primary
-                      : const Color(0xFFA7F3D0);
+                  borderColor =
+                      isToday ? AppColors.primary : const Color(0xFFA7F3D0);
                   bgColor = const Color(0xFFF8FAFC);
                   dayNumColor = const Color(0xFF64748B);
                   priceColor = const Color(0xFF94A3B8);
@@ -18941,14 +18957,17 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                 ),
                               ),
                               const SizedBox(height: 2),
-                              Text(
-                                formatCompactHostVnd(day.effectivePrice),
-                                maxLines: 1,
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  height: 1.1,
-                                  fontWeight: FontWeight.w600,
-                                  color: priceColor,
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  formatCompactHostVnd(day.effectivePrice),
+                                  maxLines: 1,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    height: 1.2,
+                                    fontWeight: FontWeight.w600,
+                                    color: priceColor,
+                                  ),
                                 ),
                               ),
                               if (isBooked)
@@ -18964,13 +18983,16 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                               else if (isBlocked && !isSelected)
                                 const Padding(
                                   padding: EdgeInsets.only(top: 1),
-                                  child: Text(
-                                    'Khóa',
-                                    style: TextStyle(
-                                      fontSize: 8.5,
-                                      height: 1.05,
-                                      fontWeight: FontWeight.w700,
-                                      color: Color(0xFFBE123C),
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      'Khóa',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        height: 1.2,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFFBE123C),
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -19207,8 +19229,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     onPressed: _savingCalendar
                         ? null
                         : () => _applyBulkCalendarUpdate(
-                              isAvailable: allAvailable,
-                              isBlockedByHost: !allAvailable,
+                              isAvailable: null,
+                              isBlockedByHost: null,
                             ),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFFE11D48),
@@ -19312,10 +19334,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
           children: [
             Container(
               padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
+              decoration: const BoxDecoration(
                 color: Colors.white,
-                borderRadius: BorderRadius.circular(99),
-                boxShadow: const [
+                borderRadius: AppRadii.roundedPill,
+                boxShadow: [
                   BoxShadow(
                     color: Color(0x06000000),
                     blurRadius: 12,
@@ -19333,10 +19355,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                         color: _reportMode == m.key
                             ? const Color(0xFF111827)
                             : Colors.transparent,
-                        borderRadius: BorderRadius.circular(99),
+                        borderRadius: AppRadii.roundedPill,
                         child: InkWell(
                           key: Key('bento_report_mode_${m.key}'),
-                          borderRadius: BorderRadius.circular(99),
+                          borderRadius: AppRadii.roundedPill,
                           onTap: () {
                             if (_reportMode == m.key) return;
                             setState(() {
@@ -19381,11 +19403,12 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                   const SizedBox(width: 12),
                 ],
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                  decoration: BoxDecoration(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                  decoration: const BoxDecoration(
                     color: Colors.white,
-                    borderRadius: BorderRadius.circular(99),
-                    boxShadow: const [
+                    borderRadius: AppRadii.roundedPill,
+                    boxShadow: [
                       BoxShadow(
                         color: Color(0x06000000),
                         blurRadius: 12,
@@ -19407,7 +19430,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                       ),
                       InkWell(
                         key: const Key('bento_report_pick_period_btn'),
-                        borderRadius: BorderRadius.circular(99),
+                        borderRadius: AppRadii.roundedPill,
                         onTap: _showReportPeriodPickerSheet,
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
@@ -19586,16 +19609,16 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(title,
-                style: const TextStyle(
-                    fontSize: 13, fontWeight: FontWeight.w700)),
+                style:
+                    const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
             Text(amount,
-                style: const TextStyle(
-                    fontSize: 13, fontWeight: FontWeight.w800)),
+                style:
+                    const TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
           ],
         ),
         const SizedBox(height: 6),
         ClipRRect(
-          borderRadius: BorderRadius.circular(99),
+          borderRadius: AppRadii.roundedPill,
           child: LinearProgressIndicator(
             value: progress,
             backgroundColor: const Color(0xFFF3F4F6),
@@ -19649,17 +19672,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       }
     }
 
-    if (normalized.contains('hoàng long')) {
-      return 'https://i.pravatar.cc/150?img=11';
-    }
-    if (normalized.contains('kim an') || normalized.contains('dangkiman')) {
-      return 'https://i.pravatar.cc/150?img=32';
-    }
-    if (normalized.contains('thu hà')) {
-      return 'https://i.pravatar.cc/150?img=47';
-    }
-    final imgId = (normalized.hashCode.abs() % 65) + 1;
-    return 'https://i.pravatar.cc/150?img=$imgId';
+    return '';
   }
 
   Widget _buildBentoCircleAvatar({
@@ -19696,6 +19709,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       name,
       explicitAvatarUrl: avatarUrl,
     );
+    if (resolvedUrl.isEmpty) return fallback;
     return ClipOval(
       child: SizedBox(
         width: size,
@@ -19711,10 +19725,55 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     );
   }
 
+  // Giải thuật hiển thị tab Đánh giá Desktop từ dữ liệu thật `_reviews` (loại bỏ toàn bộ đánh giá cứng giả lập).
   Widget _buildBentoDesktopReviewsContent() {
+    final totalReviews = _reviews.length;
+    final avgScore = totalReviews > 0
+        ? _reviews.fold<double>(
+              0.0,
+              (sum, r) => sum + parseHostAmount(r['rating']),
+            ) /
+            totalReviews
+        : 0.0;
+    final starCounts = <int, int>{5: 0, 4: 0, 3: 0, 2: 0, 1: 0};
+    for (final r in _reviews) {
+      final ratingInt = parseHostAmount(r['rating']).round().clamp(1, 5);
+      starCounts[ratingInt] = (starCounts[ratingInt] ?? 0) + 1;
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_unfilteredListings.isNotEmpty) ...[
+          Align(
+            alignment: Alignment.centerLeft,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 360),
+              child: _buildStudioReportDropdown<String>(
+                dropdownKey: const Key('bento_reviews_listing_dropdown'),
+                leadingIcon: LucideIcons.building2,
+                value: _unfilteredListings.any((l) =>
+                        '${l['listingId'] ?? l['id']}' == _reviewListingId)
+                    ? _reviewListingId!
+                    : '${_unfilteredListings.first['listingId'] ?? _unfilteredListings.first['id']}',
+                items: _unfilteredListings.map((l) {
+                  final id = '${l['listingId'] ?? l['id']}';
+                  final title = (l['title'] ?? 'Chỗ nghỉ #$id').toString();
+                  return DropdownMenuItem<String>(
+                    value: id,
+                    child: Text(title, overflow: TextOverflow.ellipsis),
+                  );
+                }).toList(),
+                onChanged: (val) {
+                  if (val == null || val == _reviewListingId) return;
+                  setState(() => _reviewListingId = val);
+                  _fetchReviewsForSelectedListing();
+                },
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
         // Rating hero card
         Container(
           padding: const EdgeInsets.all(24),
@@ -19731,28 +19790,35 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
           ),
           child: Row(
             children: [
-              const SizedBox(
+              SizedBox(
                 width: 220,
                 child: Column(
                   children: [
-                    Text('ĐÁNH GIÁ TỔNG THỂ',
+                    const Text('ĐÁNH GIÁ TỔNG THỂ',
                         style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w700,
-                            color: Color(0xFF6B7280))),
-                    SizedBox(height: 6),
-                    Text('4.95',
-                        style: TextStyle(
-                            fontSize: 48,
-                            fontWeight: FontWeight.w900,
-                            color: Color(0xFF111827))),
-                    Text('★★★★★',
-                        style: TextStyle(
-                            fontSize: 18, color: Color(0xFFF59E0B))),
-                    SizedBox(height: 4),
-                    Text('Dựa trên 48 lượt đánh giá',
-                        style: TextStyle(
-                            fontSize: 11.5, color: Color(0xFF6B7280))),
+                            color: Color(0xFF6B7684))),
+                    const SizedBox(height: 6),
+                    Text(
+                      totalReviews > 0 ? avgScore.toStringAsFixed(2) : '—',
+                      style: const TextStyle(
+                        fontSize: 48,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFF111827),
+                      ),
+                    ),
+                    const Text('★★★★★',
+                        style:
+                            TextStyle(fontSize: 18, color: Color(0xFFF59E0B))),
+                    const SizedBox(height: 4),
+                    Text(
+                      totalReviews > 0
+                          ? 'Dựa trên $totalReviews lượt đánh giá'
+                          : 'Chưa có lượt đánh giá nào',
+                      style: const TextStyle(
+                          fontSize: 11.5, color: Color(0xFF6B7280)),
+                    ),
                   ],
                 ),
               ),
@@ -19760,13 +19826,16 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
               Expanded(
                 child: Column(
                   children: [
-                    _buildRatingCriterionBar('Mức độ sạch sẽ', 0.99, '4.98 / 5.0'),
-                    const SizedBox(height: 10),
-                    _buildRatingCriterionBar('Dịch vụ & Giao tiếp', 0.98, '4.96 / 5.0'),
-                    const SizedBox(height: 10),
-                    _buildRatingCriterionBar('Độ chính xác mô tả', 0.99, '4.97 / 5.0'),
-                    const SizedBox(height: 10),
-                    _buildRatingCriterionBar('Vị trí cảnh quan', 0.96, '4.92 / 5.0'),
+                    for (var star = 5; star >= 1; star--) ...[
+                      if (star < 5) const SizedBox(height: 10),
+                      _buildRatingCriterionBar(
+                        '$star sao',
+                        totalReviews > 0
+                            ? ((starCounts[star] ?? 0) / totalReviews)
+                            : 0.0,
+                        '${starCounts[star] ?? 0} lượt',
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -19774,87 +19843,184 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
           ),
         ),
         const SizedBox(height: 20),
-        // Sample review card
-        Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(24),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x06000000),
-                blurRadius: 16,
-                offset: Offset(0, 4),
+        if (_loadingReviews)
+          const Center(
+            child: Padding(
+              padding: EdgeInsets.all(32),
+              child: CircularProgressIndicator(),
+            ),
+          )
+        else if (_reviews.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(32),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: const Center(
+              child: Text(
+                'Chưa có đánh giá nào cho chỗ nghỉ này.',
+                style: TextStyle(fontSize: 14, color: Color(0xFF6B7280)),
               ),
-            ],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            ),
+          )
+        else
+          ..._reviews.map((review) {
+            final revId = '${review['reviewId'] ?? review['id'] ?? ''}';
+            final guestName = (review['reviewerName'] ??
+                    review['guestName'] ??
+                    review['userName'] ??
+                    'Khách lưu trú')
+                .toString();
+            final ratingVal = parseHostAmount(review['rating']);
+            final comment = (review['comment'] ?? '').toString().trim();
+            final createdRaw =
+                (review['createdAt'] ?? '').toString().split('T').first;
+            final createdAt = _formatBookingDate(createdRaw);
+            final hostReply = (review['hostReply'] ?? review['reply'] ?? '')
+                .toString()
+                .trim();
+            final replyCtrl = _reviewReplyControllers.putIfAbsent(
+              revId,
+              () => TextEditingController(),
+            );
+
+            return Container(
+              margin: const EdgeInsets.only(bottom: 14),
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(24),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x06000000),
+                    blurRadius: 16,
+                    offset: Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      _buildBentoCircleAvatar(
-                        name: 'Lê Hoàng Long',
-                        size: 38,
-                        initials: 'HL',
-                      ),
-                      const SizedBox(width: 12),
-                      const Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      Row(
                         children: [
-                          Text('Lê Hoàng Long',
-                              style: TextStyle(
-                                  fontSize: 14, fontWeight: FontWeight.w700)),
-                          Text(
-                              'Lưu trú tại Palm Riverside Villa • Tháng 11, 2026',
-                              style: TextStyle(
-                                  fontSize: 11.5, color: Color(0xFF6B7280))),
+                          _buildBentoCircleAvatar(
+                            name: guestName,
+                            avatarUrl: review['reviewerAvatarUrl']?.toString(),
+                            size: 38,
+                          ),
+                          const SizedBox(width: 12),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                guestName,
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              if (createdAt.isNotEmpty)
+                                Text(
+                                  createdAt,
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    color: Color(0xFF6B7280),
+                                  ),
+                                ),
+                            ],
+                          ),
                         ],
+                      ),
+                      Text(
+                        '★ ${ratingVal.toStringAsFixed(1)}',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFFF59E0B),
+                        ),
                       ),
                     ],
                   ),
-                  const Text('★★★★★ 5.0',
-                      style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFFF59E0B))),
+                  if (comment.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      comment,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        color: Color(0xFF374151),
+                        height: 1.5,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  if (hostReply.isNotEmpty)
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF9FAFB),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Phản hồi của Chủ nhà:',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF111827),
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            hostReply,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFF6B7280),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: replyCtrl,
+                            decoration: const InputDecoration(
+                              hintText: 'Nhập phản hồi đánh giá...',
+                              isDense: true,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        ElevatedButton(
+                          onPressed: _savingReviewId == revId
+                              ? null
+                              : () => _submitReviewReply(revId),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF111827),
+                            foregroundColor: Colors.white,
+                            shape: const StadiumBorder(),
+                          ),
+                          child: Text(
+                            _savingReviewId == revId
+                                ? 'Đang gửi...'
+                                : 'Phản hồi',
+                          ),
+                        ),
+                      ],
+                    ),
                 ],
               ),
-              const SizedBox(height: 12),
-              const Text(
-                '"Biệt thự thực sự đẳng cấp! Hồ bơi nước ấm rất sạch, view sông Hồ Tràm hoàng hôn tuyệt đẹp. Gia đình mình 8 người ở rất thoải mái. Chị chủ nhà hỗ trợ check-in sớm rất nhiệt tình. Chắc chắn sẽ quay lại!"',
-                style: TextStyle(
-                    fontSize: 13.5, color: Color(0xFF374151), height: 1.5),
-              ),
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF9FAFB),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Phản hồi từ chủ nhà The Palm Villa:',
-                        style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF111827))),
-                    SizedBox(height: 2),
-                    Text(
-                        '"Cảm ơn anh Long và gia đình rất nhiều ạ! Rất hân hạnh được đón tiếp gia đình mình trong các kỳ nghỉ tiếp theo!"',
-                        style: TextStyle(
-                            fontSize: 12, color: Color(0xFF6B7280))),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
+            );
+          }),
       ],
     );
   }
@@ -19870,7 +20036,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
         ),
         Expanded(
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(99),
+            borderRadius: AppRadii.roundedPill,
             child: LinearProgressIndicator(
               value: value,
               minHeight: 6,
@@ -19882,12 +20048,57 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
         ),
         const SizedBox(width: 14),
         Text(score,
-            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+            style:
+                const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
       ],
     );
   }
 
+  // Giải thuật tổng hợp danh sách khách hàng thật từ `_bookings` cho tab Khách lưu trú Desktop (loại bỏ toàn bộ khách giả lập).
   Widget _buildBentoDesktopGuestsContent() {
+    final guestMap = <String,
+        ({
+      String name,
+      String phone,
+      int stayCount,
+      double totalSpent,
+      Map<String, dynamic> latestBooking,
+    })>{};
+
+    var activeStayingCount = 0;
+    for (final b in _bookings) {
+      if (!isSuccessfulHostBooking(b)) continue;
+      final lifecycle = getEffectiveBookingLifecycleStatus(b);
+      if (lifecycle == 'checked_in') {
+        activeStayingCount++;
+      }
+      final name = (b['guestName'] ??
+              b['customerName'] ??
+              b['userName'] ??
+              'Khách lưu trú')
+          .toString()
+          .trim();
+      final phone =
+          (b['guestPhone'] ?? b['userPhone'] ?? '—').toString().trim();
+      final guestKey =
+          '${b['guestId'] ?? b['guestUserId'] ?? b['userId'] ?? name.toLowerCase()}';
+      final amount = parseHostAmount(b['totalPrice'] ?? b['totalAmount']);
+      final existing = guestMap[guestKey];
+      guestMap[guestKey] = (
+        name:
+            existing != null && existing.name.isNotEmpty ? existing.name : name,
+        phone:
+            existing != null && existing.phone != '—' ? existing.phone : phone,
+        stayCount: (existing?.stayCount ?? 0) + 1,
+        totalSpent: (existing?.totalSpent ?? 0.0) + amount,
+        latestBooking: existing?.latestBooking ?? b,
+      );
+    }
+
+    final guests = guestMap.values.toList()
+      ..sort((a, b) => b.totalSpent.compareTo(a.totalSpent));
+    final repeatGuestsCount = guests.where((g) => g.stayCount >= 2).length;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -19897,8 +20108,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
             Expanded(
               child: _buildBentoStatCard(
                 title: 'Tổng khách hàng lưu trú',
-                value: '64 khách',
-                subtitle: 'Đã định danh hồ sơ',
+                value: '${guests.length} khách',
+                subtitle: 'Tổng hợp từ đơn đặt phòng thực tế',
                 subtitleColor: const Color(0xFF059669),
                 subtitleBg: const Color(0xFFECFDF5),
               ),
@@ -19906,9 +20117,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
             const SizedBox(width: 16),
             Expanded(
               child: _buildBentoStatCard(
-                title: 'Khách hàng thân thiết VIP',
-                value: '18 khách',
-                subtitle: 'Quay lại từ 2 lần trở lên',
+                title: 'Khách quay lại',
+                value: '$repeatGuestsCount khách',
+                subtitle: 'Đặt từ 2 lần trở lên',
                 subtitleColor: const Color(0xFF059669),
                 subtitleBg: const Color(0xFFECFDF5),
               ),
@@ -19916,9 +20127,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
             const SizedBox(width: 16),
             Expanded(
               child: _buildBentoStatCard(
-                title: 'Khách đang lưu trú',
-                value: '8 khách',
-                subtitle: 'Tại Palm Riverside Villa',
+                title: 'Đơn đang lưu trú',
+                value: '$activeStayingCount đơn',
+                subtitle: 'Trạng thái đã check-in',
                 subtitleColor: const Color(0xFF059669),
                 subtitleBg: const Color(0xFFECFDF5),
               ),
@@ -19946,8 +20157,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
                 decoration: const BoxDecoration(
                   color: Color(0xFFF9FAFB),
-                  borderRadius:
-                      BorderRadius.vertical(top: Radius.circular(24)),
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
                   border: Border(bottom: BorderSide(color: Color(0xFFE5E7EB))),
                 ),
                 child: const Row(
@@ -19997,14 +20207,29 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                   ],
                 ),
               ),
-              _buildGuestRow('Lê Hoàng Long', '0912 ••• 888', '3 lần',
-                  '22.800.000 ₫', '★ VIP Diamond', isVip: true),
-              const Divider(height: 1, color: Color(0xFFF3F4F6)),
-              _buildGuestRow('Đặng Kim An', '0988 ••• 321', '1 lần',
-                  '2.500.000 ₫', 'Khách mới', isVip: false),
-              const Divider(height: 1, color: Color(0xFFF3F4F6)),
-              _buildGuestRow('Nguyễn Thu Hà', '0903 ••• 999', '2 lần',
-                  '15.200.000 ₫', '★ VIP Gold', isVip: true),
+              if (guests.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.all(32),
+                  child: Center(
+                    child: Text(
+                      'Chưa có dữ liệu khách lưu trú.',
+                      style: TextStyle(fontSize: 14, color: Color(0xFF6B7280)),
+                    ),
+                  ),
+                )
+              else
+                for (var i = 0; i < guests.length; i++) ...[
+                  if (i > 0) const Divider(height: 1, color: Color(0xFFF3F4F6)),
+                  _buildGuestRow(
+                    guests[i].name,
+                    guests[i].phone.isNotEmpty ? guests[i].phone : '—',
+                    '${guests[i].stayCount} lần',
+                    formatHostVnd(guests[i].totalSpent),
+                    guests[i].stayCount >= 2 ? 'Khách quay lại' : 'Khách mới',
+                    isVip: guests[i].stayCount >= 2,
+                    booking: guests[i].latestBooking,
+                  ),
+                ],
             ],
           ),
         ),
@@ -20013,8 +20238,14 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
   }
 
   Widget _buildGuestRow(
-      String name, String phone, String count, String total, String tag,
-      {required bool isVip}) {
+    String name,
+    String phone,
+    String count,
+    String total,
+    String tag, {
+    required bool isVip,
+    Map<String, dynamic>? booking,
+  }) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
       child: Row(
@@ -20028,22 +20259,29 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                   size: 34,
                 ),
                 const SizedBox(width: 10),
-                Text(name,
+                Expanded(
+                  child: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                        fontSize: 13.5, fontWeight: FontWeight.w700)),
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
           Expanded(
             child: Text(phone,
-                style:
-                    const TextStyle(fontSize: 13, color: Color(0xFF6B7280))),
+                style: const TextStyle(fontSize: 13, color: Color(0xFF6B7280))),
           ),
           SizedBox(
             width: 100,
             child: Text(count,
-                style: const TextStyle(
-                    fontSize: 13, fontWeight: FontWeight.w700)),
+                style:
+                    const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
           ),
           SizedBox(
             width: 140,
@@ -20060,9 +20298,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w700,
-                color: isVip
-                    ? const Color(0xFF059669)
-                    : const Color(0xFF4B5563),
+                color:
+                    isVip ? const Color(0xFF059669) : const Color(0xFF4B5563),
               ),
             ),
           ),
@@ -20072,15 +20309,18 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
               alignment: Alignment.centerRight,
               child: Material(
                 color: const Color(0xFF111827),
-                borderRadius: BorderRadius.circular(99),
+                borderRadius: AppRadii.roundedPill,
                 child: InkWell(
-                  borderRadius: BorderRadius.circular(99),
+                  borderRadius: AppRadii.roundedPill,
                   onTap: () {
-                    _switchSection(HostPortalSection.messages);
+                    if (booking != null) {
+                      _handleMessageGuest(booking);
+                    } else {
+                      _switchSection(HostPortalSection.messages);
+                    }
                   },
                   child: const Padding(
-                    padding:
-                        EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                    padding: EdgeInsets.symmetric(horizontal: 14, vertical: 5),
                     child: Text('Nhắn tin',
                         style: TextStyle(
                             color: Colors.white,
@@ -20104,18 +20344,25 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     return '${parts[parts.length - 2][0]}${parts.last[0]}'.toUpperCase();
   }
 
-  void _openBentoChatBookingDetail({
-    required bool useReal,
+  // Giải thuật mở hộp thoại chi tiết đơn từ khung chat Desktop: tự nạp danh sách đơn nếu chưa có trong bộ nhớ
+  // rồi đối khớp theo bookingId hoặc tên khách trước khi chuyển tab dự phòng.
+  Future<void> _openBentoChatBookingDetail({
     required Map<String, dynamic> activeConv,
     required String activeName,
-  }) {
+  }) async {
+    if (_bookings.isEmpty) {
+      await _fetchBookings();
+      if (!mounted) return;
+    }
     final convBookingId =
         '${activeConv['bookingId'] ?? activeConv['booking_id'] ?? ''}'.trim();
     Map<String, dynamic>? matchedBooking;
     for (final b in _bookings) {
       final bId = '${b['bookingId'] ?? b['id'] ?? ''}'.trim();
-      final bGuest =
-          (b['guestName'] ?? b['userName'] ?? '').toString().trim().toLowerCase();
+      final bGuest = (b['guestName'] ?? b['userName'] ?? '')
+          .toString()
+          .trim()
+          .toLowerCase();
       if (convBookingId.isNotEmpty && bId == convBookingId) {
         matchedBooking = b;
         break;
@@ -20132,90 +20379,81 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       return;
     }
 
-    if (!useReal) {
-      final bookingCode = (activeConv['bookingCode'] ?? '#PLM-089').toString();
-      _showBentoBookingDetailDialog(
-        {
-          'guestName': activeName,
-          'listingTitle': activeConv['listingTitle'] ?? 'Palm Riverside Villa cao cấp',
-          'checkInDate': activeConv['checkInDate'] ?? '2026-11-27',
-          'checkOutDate': activeConv['checkOutDate'] ?? '2026-11-29',
-          'guestCount': activeConv['guestCount'] ?? 8,
-          'totalPrice': activeConv['totalPrice'] ?? 12500000,
-          'status': activeConv['status'] ?? 'confirmed',
-        },
-        idStr: bookingCode,
-      );
-      return;
-    }
-
     _switchSection(HostPortalSection.bookings);
   }
 
   Future<void> _submitBentoDesktopMessage({
-    required bool useReal,
     required String activeConvId,
   }) async {
     final text = _messageInputCtrl.text.trim();
-    if (text.isEmpty || _sendingMessage) return;
+    if (text.isEmpty || _sendingMessage || activeConvId.isEmpty) return;
 
-    if (useReal) {
-      if (_selectedConversationId != activeConvId) {
-        setState(() => _selectedConversationId = activeConvId);
-      }
-      await _sendHostMessage();
-      return;
+    if (_selectedConversationId != activeConvId) {
+      setState(() => _selectedConversationId = activeConvId);
     }
-
-    final now = DateTime.now();
-    final timeStr =
-        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
-    setState(() {
-      final list = _bentoDemoMessages.putIfAbsent(activeConvId, () => []);
-      list.add({'isMe': true, 'text': text});
-      for (final c in _bentoDemoConversations) {
-        if (c['id'] == activeConvId) {
-          c['snippet'] = text;
-          c['time'] = timeStr;
-          c['unread'] = 0;
-          break;
-        }
-      }
-      _messageInputCtrl.clear();
-    });
-    if (mounted) _messageInputFocusNode.requestFocus();
-    _scrollChatToBottom();
+    await _sendHostMessage();
   }
 
   Widget _buildBentoDesktopMessagesContent({bool expandToFill = false}) {
-    final useReal = _conversations.isNotEmpty;
-    final activeConvId = useReal
-        ? (_selectedConversationId != null &&
-                _conversations.any(
-                  (c) =>
-                      '${c['conversationId'] ?? c['id']}' ==
-                      _selectedConversationId,
-                )
-            ? _selectedConversationId!
-            : '${_conversations.first['conversationId'] ?? _conversations.first['id']}')
-        : _bentoDemoSelectedConvId;
+    if (_conversations.isEmpty) {
+      return Container(
+        key: const Key('bento_messages_card'),
+        height: expandToFill ? null : 600,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(24),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x06000000),
+              blurRadius: 16,
+              offset: Offset(0, 4),
+            ),
+          ],
+        ),
+        child: _loadingConversations
+            ? const CircularProgressIndicator()
+            : const Padding(
+                padding: EdgeInsets.all(32),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      LucideIcons.messageSquare,
+                      size: 36,
+                      color: Color(0xFF9CA3AF),
+                    ),
+                    SizedBox(height: 12),
+                    Text(
+                      'Chưa có hội thoại nào với khách hàng.',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF111827),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+      );
+    }
 
-    final activeConv = useReal
-        ? _conversations.firstWhere(
-            (c) => '${c['conversationId'] ?? c['id']}' == activeConvId,
-            orElse: () => _conversations.first,
-          )
-        : _bentoDemoConversations.firstWhere(
-            (c) => c['id'] == activeConvId,
-            orElse: () => _bentoDemoConversations.first,
-          );
+    final activeConvId = _selectedConversationId != null &&
+            _conversations.any(
+              (c) =>
+                  '${c['conversationId'] ?? c['id']}' ==
+                  _selectedConversationId,
+            )
+        ? _selectedConversationId!
+        : '${_conversations.first['conversationId'] ?? _conversations.first['id']}';
 
-    final activeName = useReal
-        ? _resolveHostConversationParticipantName(activeConv)
-        : (activeConv['name'] ?? 'Khách hàng').toString();
-    final activeInitials = useReal
-        ? _bentoChatInitials(activeName)
-        : (activeConv['initials'] ?? _bentoChatInitials(activeName)).toString();
+    final activeConv = _conversations.firstWhere(
+      (c) => '${c['conversationId'] ?? c['id']}' == activeConvId,
+      orElse: () => _conversations.first,
+    );
+
+    final activeName = _resolveHostConversationParticipantName(activeConv);
+    final activeInitials = _bentoChatInitials(activeName);
     final activeListingTitle = (activeConv['listingTitle'] ??
             (activeConv['listing'] is Map
                 ? (activeConv['listing'] as Map)['title']
@@ -20227,18 +20465,15 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
         (activeConv['bookingCode'] ?? activeConv['bookingId'] ?? '')
             .toString()
             .trim();
-    final activeSubtitle = useReal
-        ? [
-            if (activeBookingCode.isNotEmpty)
-              activeBookingCode.startsWith('#')
-                  ? 'Đơn $activeBookingCode'
-                  : 'Đơn #$activeBookingCode',
-            if (activeListingTitle.isNotEmpty) activeListingTitle,
-          ].join(' • ')
-        : 'Đơn ${activeConv['bookingCode']} • ${activeConv['listingTitle']}';
-    final activeAvatarUrl = useReal
-        ? _resolveHostConversationParticipantAvatar(activeConv)
-        : (activeConv['avatarUrl'] as String?);
+    final activeSubtitle = [
+      if (activeBookingCode.isNotEmpty)
+        activeBookingCode.startsWith('#')
+            ? 'Đơn $activeBookingCode'
+            : 'Đơn #$activeBookingCode',
+      if (activeListingTitle.isNotEmpty) activeListingTitle,
+    ].join(' • ');
+    final activeAvatarUrl =
+        _resolveHostConversationParticipantAvatar(activeConv);
 
     String? currentUserId;
     try {
@@ -20246,9 +20481,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
           ref.watch(authNotifierProvider).valueOrNull?.id.toString();
     } catch (_) {}
 
-    final messages = useReal
-        ? _conversationMessages
-        : (_bentoDemoMessages[activeConvId] ?? const <Map<String, dynamic>>[]);
+    final messages = _conversationMessages;
 
     return Container(
       key: const Key('bento_messages_card'),
@@ -20286,71 +20519,47 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                 Expanded(
                   child: ListView.builder(
                     padding: const EdgeInsets.symmetric(horizontal: 12),
-                    itemCount: useReal
-                        ? _conversations.length
-                        : _bentoDemoConversations.length,
+                    itemCount: _conversations.length,
                     itemBuilder: (context, index) {
-                      if (useReal) {
-                        final c = _conversations[index];
-                        final convId = '${c['conversationId'] ?? c['id']}';
-                        final name = _resolveHostConversationParticipantName(c);
-                        final rawLastMsg = (c['lastMessage'] is Map
-                                ? (c['lastMessage']['content'] ??
-                                    c['lastMessage']['body'] ??
-                                    c['lastMessage']['message'])
-                                : c['lastMessage']) ??
-                            c['lastMessageContent'];
-                        final snippet = localizeChatPreview(
-                          rawLastMsg?.toString(),
-                          localeCode: ref.watch(localeProvider),
-                        );
-                        final rawDate = c['lastMessageAt'] ??
-                            c['updatedAt'] ??
-                            (c['lastMessage'] is Map
-                                ? c['lastMessage']['createdAt']
-                                : null);
-                        final time = _formatHostConversationTimestamp(rawDate);
-                        final unread =
-                            (c['unreadCount'] as num?)?.toInt() ?? 0;
-                        final avatarUrl =
-                            _resolveHostConversationParticipantAvatar(c);
+                      final c = _conversations[index];
+                      final convId = '${c['conversationId'] ?? c['id']}';
+                      final name = _resolveHostConversationParticipantName(c);
+                      final rawLastMsg = (c['lastMessage'] is Map
+                              ? (c['lastMessage']['content'] ??
+                                  c['lastMessage']['body'] ??
+                                  c['lastMessage']['message'])
+                              : c['lastMessage']) ??
+                          c['lastMessageContent'];
+                      final snippet = localizeChatPreview(
+                        rawLastMsg?.toString(),
+                        localeCode: ref.watch(localeProvider),
+                      );
+                      final rawDate = c['lastMessageAt'] ??
+                          c['updatedAt'] ??
+                          (c['lastMessage'] is Map
+                              ? c['lastMessage']['createdAt']
+                              : null);
+                      final time = _formatHostConversationTimestamp(rawDate);
+                      final unread = parseHostAmount(c['unreadCount']).round();
+                      final avatarUrl =
+                          _resolveHostConversationParticipantAvatar(c);
 
-                        return _buildChatConversationItem(
-                          key: Key('bento_conv_item_$convId'),
-                          name: name,
-                          avatarUrl: avatarUrl,
-                          time: time,
-                          snippet: snippet,
-                          isActive: convId == activeConvId,
-                          unread: unread,
-                          onTap: () {
-                            setState(() {
-                              c['unreadCount'] = 0;
-                              _conversationsError = null;
-                              _selectedConversationId = convId;
-                            });
-                            _markHostConversationRead(convId);
-                            _fetchMessagesForConversation(convId);
-                          },
-                        );
-                      }
-
-                      final c = _bentoDemoConversations[index];
-                      final demoId = c['id'] as String;
                       return _buildChatConversationItem(
-                        key: Key('bento_conv_item_$demoId'),
-                        name: c['name'] as String,
-                        avatarUrl: c['avatarUrl'] as String?,
-                        time: c['time'] as String,
-                        snippet: c['snippet'] as String,
-                        isActive: demoId == activeConvId,
-                        unread: (c['unread'] as num?)?.toInt() ?? 0,
+                        key: Key('bento_conv_item_$convId'),
+                        name: name,
+                        avatarUrl: avatarUrl,
+                        time: time,
+                        snippet: snippet,
+                        isActive: convId == activeConvId,
+                        unread: unread,
                         onTap: () {
                           setState(() {
-                            _bentoDemoSelectedConvId = demoId;
-                            c['unread'] = 0;
+                            c['unreadCount'] = 0;
+                            _conversationsError = null;
+                            _selectedConversationId = convId;
                           });
-                          _scrollChatToBottom();
+                          _markHostConversationRead(convId);
+                          _fetchMessagesForConversation(convId);
                         },
                       );
                     },
@@ -20366,14 +20575,14 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
               children: [
                 // Chat header
                 Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 24, vertical: 14),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
                   decoration: const BoxDecoration(
                     color: Color(0xFFFAFAFA),
-                    borderRadius: BorderRadius.only(
-                        topRight: Radius.circular(24)),
-                    border: Border(
-                        bottom: BorderSide(color: Color(0xFFE5E7EB))),
+                    borderRadius:
+                        BorderRadius.only(topRight: Radius.circular(24)),
+                    border:
+                        Border(bottom: BorderSide(color: Color(0xFFE5E7EB))),
                   ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -20417,7 +20626,6 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                       ElevatedButton(
                         key: const Key('bento_chat_view_order_btn'),
                         onPressed: () => _openBentoChatBookingDetail(
-                          useReal: useReal,
                           activeConv: activeConv,
                           activeName: activeName,
                         ),
@@ -20453,19 +20661,14 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                 const SizedBox(height: 12),
                             itemBuilder: (context, index) {
                               final msg = messages[index];
-                              final bool isMe;
-                              if (useReal) {
-                                final senderId = msg['senderId']?.toString();
-                                final senderRole = (msg['senderRole'] ?? '')
-                                    .toString()
-                                    .toLowerCase();
-                                isMe = msg['isMe'] == true ||
-                                    (currentUserId != null &&
-                                        senderId == currentUserId) ||
-                                    senderRole == 'host';
-                              } else {
-                                isMe = msg['isMe'] == true;
-                              }
+                              final senderId = msg['senderId']?.toString();
+                              final senderRole = (msg['senderRole'] ?? '')
+                                  .toString()
+                                  .toLowerCase();
+                              final isMe = msg['isMe'] == true ||
+                                  (currentUserId != null &&
+                                      senderId == currentUserId) ||
+                                  senderRole == 'host';
                               final text = (msg['text'] ??
                                       msg['content'] ??
                                       msg['body'] ??
@@ -20475,7 +20678,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
 
                               final rawAttachments =
                                   msg['attachments'] ?? msg['attachmentUrls'];
-                              var attachments = rawAttachments is List
+                              final attachments = rawAttachments is List
                                   ? rawAttachments
                                       .map((a) {
                                         if (a is Map) {
@@ -20490,28 +20693,11 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                       .toList()
                                   : <String>[];
 
-                              if (attachments.isEmpty) {
-                                if (text.trim() == '[image]' ||
-                                    text.contains('📷 [Ảnh chụp trực tiếp') ||
-                                    text.contains('🖼️ [Đã gửi 1 hình ảnh') ||
-                                    text.contains(
-                                        '[Ảnh chụp trực tiếp từ villa]')) {
-                                  attachments = [
-                                    'assets/images/343vothisau.jpg'
-                                  ];
-                                } else if (text.contains('🎤 Tin nhắn thoại')) {
-                                  attachments = [
-                                    'https://pub-67a3f362466e495d9c2f371ca84b6d03.r2.dev/chat/sample_voice.wav'
-                                  ];
-                                }
-                              }
-
                               final displayCaption = _getDisplayCaption(text);
                               final hasAttachments = attachments.isNotEmpty;
                               final isImageOnly = hasAttachments &&
                                   displayCaption == null &&
-                                  attachments
-                                      .every((u) => !_isChatAudioUrl(u));
+                                  attachments.every((u) => !_isChatAudioUrl(u));
                               final isAudioOnly = hasAttachments &&
                                   displayCaption == null &&
                                   attachments.length == 1 &&
@@ -20542,9 +20728,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                             ? AppColors.primary
                                             : Colors.white),
                                     borderRadius: bubbleRadius,
-                                    border: (isMe ||
-                                            isImageOnly ||
-                                            isAudioOnly)
+                                    border: (isMe || isImageOnly || isAudioOnly)
                                         ? null
                                         : Border.all(
                                             color: const Color(0xFFE5E7EB)),
@@ -20615,31 +20799,20 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                   ),
                 // Message input
                 Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 20, vertical: 12),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                   decoration: const BoxDecoration(
                     color: Colors.white,
-                    borderRadius: BorderRadius.only(
-                        bottomRight: Radius.circular(24)),
-                    border: Border(
-                        top: BorderSide(color: Color(0xFFE5E7EB))),
+                    borderRadius:
+                        BorderRadius.only(bottomRight: Radius.circular(24)),
+                    border: Border(top: BorderSide(color: Color(0xFFE5E7EB))),
                   ),
                   child: Row(
                     children: [
                       IconButton(
                         key: const Key('bento_chat_attach_btn'),
                         tooltip: 'Đính kèm ảnh',
-                        onPressed: useReal
-                            ? _pickAndSendChatImage
-                            : () {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text(
-                                      'Vui lòng kết nối hội thoại trực tuyến để gửi tệp đính kèm.',
-                                    ),
-                                  ),
-                                );
-                              },
+                        onPressed: _pickAndSendChatImage,
                         icon: const Icon(LucideIcons.paperclip,
                             size: 20, color: Color(0xFF6B7280)),
                       ),
@@ -20647,17 +20820,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                         key: const Key('bento_chat_voice_btn'),
                         tooltip:
                             _isRecordingVoice ? 'Dừng & gửi ghi âm' : 'Ghi âm',
-                        onPressed: useReal
-                            ? _toggleVoiceRecording
-                            : () {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text(
-                                      'Vui lòng kết nối hội thoại trực tuyến để gửi tin nhắn thoại.',
-                                    ),
-                                  ),
-                                );
-                              },
+                        onPressed: _toggleVoiceRecording,
                         icon: Icon(
                           _isRecordingVoice
                               ? LucideIcons.square
@@ -20671,9 +20834,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                       const SizedBox(width: 4),
                       Expanded(
                         child: Container(
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFF3F4F6),
-                            borderRadius: BorderRadius.circular(99),
+                          decoration: const BoxDecoration(
+                            color: Color(0xFFF3F4F6),
+                            borderRadius: AppRadii.roundedPill,
                           ),
                           child: TextField(
                             key: const Key('bento_chat_input_field'),
@@ -20681,7 +20844,6 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                             focusNode: _messageInputFocusNode,
                             textInputAction: TextInputAction.send,
                             onSubmitted: (_) => _submitBentoDesktopMessage(
-                              useReal: useReal,
                               activeConvId: activeConvId,
                             ),
                             style: const TextStyle(
@@ -20703,24 +20865,23 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                       const SizedBox(width: 12),
                       Material(
                         color: Colors.transparent,
-                        borderRadius: BorderRadius.circular(99),
+                        borderRadius: AppRadii.roundedPill,
                         child: InkWell(
                           key: const Key('bento_chat_send_btn'),
-                          borderRadius: BorderRadius.circular(99),
+                          borderRadius: AppRadii.roundedPill,
                           onTap: _sendingMessage
                               ? null
                               : () => _submitBentoDesktopMessage(
-                                    useReal: useReal,
                                     activeConvId: activeConvId,
                                   ),
                           child: Ink(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 20, vertical: 10),
-                            decoration: BoxDecoration(
-                              gradient: const LinearGradient(
+                            decoration: const BoxDecoration(
+                              gradient: LinearGradient(
                                 colors: [Color(0xFFE11D48), Color(0xFFBE123C)],
                               ),
-                              borderRadius: BorderRadius.circular(99),
+                              borderRadius: AppRadii.roundedPill,
                             ),
                             child: _sendingMessage
                                 ? const SizedBox(
@@ -20822,9 +20983,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                             Container(
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 6, vertical: 1),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFE11D48),
-                                borderRadius: BorderRadius.circular(99),
+                              decoration: const BoxDecoration(
+                                color: Color(0xFFE11D48),
+                                borderRadius: AppRadii.roundedPill,
                               ),
                               child: Text(
                                 '$unread',
@@ -20849,7 +21010,33 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     );
   }
 
+  // Giải thuật hiển thị tab Chi trả Desktop từ dữ liệu thật (`_payouts`, `_payoutAccounts`, `_revenueReport`), loại bỏ toàn bộ số liệu và tài khoản ngân hàng giả lập.
   Widget _buildBentoDesktopPayoutsContent() {
+    final payoutSummary = computeHostPayoutSummary(_payouts);
+    final availableBalance = _revenueReport.hostRevenue > 0
+        ? _revenueReport.hostRevenue
+        : payoutSummary.totalPending;
+    final pendingStayBalance = _revenueReport.pendingStayHostRevenue;
+    final primaryAccount =
+        _payoutAccounts.isNotEmpty ? _payoutAccounts.first : null;
+    final bankName = (primaryAccount?['bankName'] ?? '').toString().trim();
+    final bankShort = (primaryAccount?['bankShortName'] ??
+            primaryAccount?['bankCode'] ??
+            bankName)
+        .toString()
+        .trim();
+    final holderName = (primaryAccount?['accountName'] ??
+            primaryAccount?['accountHolderName'] ??
+            '')
+        .toString()
+        .trim();
+    final maskedAcc = maskBankAccountNumber(
+      (primaryAccount?['accountNumberMasked'] ??
+              primaryAccount?['accountNumber'] ??
+              '')
+          .toString(),
+    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -20862,7 +21049,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                 padding: const EdgeInsets.all(22),
                 decoration: BoxDecoration(
                   color: const Color(0xFFF0FDFA),
-                  border: Border.all(color: const Color(0xFF0D9488), width: 1.5),
+                  border:
+                      Border.all(color: const Color(0xFF0D9488), width: 1.5),
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Column(
@@ -20874,14 +21062,17 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                             fontWeight: FontWeight.w700,
                             color: Color(0xFF0D9488))),
                     const SizedBox(height: 6),
-                    const Text('48.500.000 ₫',
-                        style: TextStyle(
-                            fontSize: 28,
-                            fontWeight: FontWeight.w900,
-                            color: Color(0xFF0F766E))),
+                    Text(
+                      _loadingPayouts ? '—' : formatHostVnd(availableBalance),
+                      style: const TextStyle(
+                        fontSize: 28,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFF0F766E),
+                      ),
+                    ),
                     const SizedBox(height: 12),
                     ElevatedButton(
-                      onPressed: () {},
+                      onPressed: () => _openWithdrawalModal(availableBalance),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFFE11D48),
                         foregroundColor: Colors.white,
@@ -20900,8 +21091,14 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
               flex: 2,
               child: _buildBentoStatCard(
                 title: 'Đang chờ đối soát',
-                value: '12.300.000 ₫',
-                subtitle: 'Quyết toán sau khi khách rời đi',
+                value: _loadingPayouts
+                    ? '—'
+                    : formatHostVnd(
+                        pendingStayBalance > 0
+                            ? pendingStayBalance
+                            : payoutSummary.totalPending,
+                      ),
+                subtitle: 'Quyết toán sau khi khách trả phòng',
                 subtitleColor: const Color(0xFFD97706),
                 subtitleBg: const Color(0xFFFFFBEB),
               ),
@@ -20925,43 +21122,89 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('TÀI KHOẢN NHẬN TIỀN LIÊN KẾT',
-                        style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF6B7280))),
-                    const SizedBox(height: 10),
                     Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF111827),
-                            borderRadius: BorderRadius.circular(10),
+                        const Text('TÀI KHOẢN NHẬN TIỀN LIÊN KẾT',
+                            style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF6B7280))),
+                        TextButton(
+                          onPressed: () {
+                            setState(() {
+                              _settingsTab = 'bank';
+                              _bentoSettingsTabIndex = 1;
+                            });
+                            _switchSection(HostPortalSection.settings);
+                          },
+                          child: Text(
+                            primaryAccount == null ? 'Liên kết' : 'Chỉnh sửa',
                           ),
-                          child: const Center(
-                            child: Text('VCB',
-                                style: TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 11)),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        const Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('Vietcombank •••• 6868',
-                                style: TextStyle(
-                                    fontSize: 14, fontWeight: FontWeight.w700)),
-                            Text('TRAN NGOC LAN (Đã xác minh KYC)',
-                                style: TextStyle(
-                                    fontSize: 11.5, color: Color(0xFF6B7280))),
-                          ],
                         ),
                       ],
                     ),
+                    const SizedBox(height: 6),
+                    if (primaryAccount == null)
+                      const Text(
+                        'Chưa liên kết tài khoản ngân hàng nhận chi trả.',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: Color(0xFF6B7280),
+                        ),
+                      )
+                    else
+                      Row(
+                        children: [
+                          Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF111827),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Center(
+                              child: Text(
+                                bankShort.length > 4
+                                    ? bankShort.substring(0, 4).toUpperCase()
+                                    : bankShort.toUpperCase(),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '$bankShort${maskedAcc.isNotEmpty ? ' • $maskedAcc' : ''}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                if (holderName.isNotEmpty)
+                                  Text(
+                                    holderName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      color: Color(0xFF6B7280),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
                   ],
                 ),
               ),
@@ -20989,8 +21232,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
                 decoration: const BoxDecoration(
                   color: Color(0xFFF9FAFB),
-                  borderRadius:
-                      BorderRadius.vertical(top: Radius.circular(24)),
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
                   border: Border(bottom: BorderSide(color: Color(0xFFE5E7EB))),
                 ),
                 child: const Row(
@@ -21028,37 +21270,112 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                   ],
                 ),
               ),
-              const Padding(
-                padding:
-                    EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-                child: Row(
-                  children: [
-                    Expanded(
-                        child: Text('#TXN-202611-098',
-                            style: TextStyle(
-                                fontSize: 13.5, fontWeight: FontWeight.w700))),
-                    Expanded(
-                        child: Text('20/11/2026 15:40',
-                            style: TextStyle(
-                                fontSize: 13, color: Color(0xFF6B7280)))),
-                    Expanded(
-                        child: Text('Vietcombank (6868)',
-                            style: TextStyle(fontSize: 13.5))),
-                    Expanded(
-                        child: Text('+ 35.000.000 ₫',
-                            style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w800,
-                                color: Color(0xFF059669)))),
-                    Expanded(
-                        child: Text('● Thành công',
-                            style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: Color(0xFF059669)))),
-                  ],
-                ),
-              ),
+              if (_loadingPayouts)
+                const Padding(
+                  padding: EdgeInsets.all(28),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (_payouts.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.all(28),
+                  child: Center(
+                    child: Text(
+                      'Chưa có giao dịch chi trả nào.',
+                      style:
+                          TextStyle(fontSize: 13.5, color: Color(0xFF6B7280)),
+                    ),
+                  ),
+                )
+              else
+                for (var i = 0; i < _payouts.length; i++) ...[
+                  if (i > 0) const Divider(height: 1, color: Color(0xFFF3F4F6)),
+                  Builder(
+                    builder: (_) {
+                      final p = _payouts[i];
+                      final pId = '${p['payoutId'] ?? p['id'] ?? ''}';
+                      final refCode =
+                          (p['transferReference'] ?? '#PAYOUT-$pId').toString();
+                      final created = _formatBookingDate(
+                        (p['createdAt'] ?? '').toString().split('T').first,
+                      );
+                      final pBank = (p['bankName'] ?? bankName).toString();
+                      final pAcc = maskBankAccountNumber(
+                        (p['accountNumberMasked'] ?? p['accountNumber'] ?? '')
+                            .toString(),
+                      );
+                      final pAmount = parseHostAmount(p['amount']);
+                      final statusRaw =
+                          (p['status'] ?? 'pending').toString().toLowerCase();
+                      final statusLabel =
+                          kHostPayoutStatusLabels[statusRaw] ?? statusRaw;
+                      final statusColor = statusRaw == 'paid'
+                          ? const Color(0xFF059669)
+                          : (statusRaw == 'rejected' ||
+                                  statusRaw == 'cancelled' ||
+                                  statusRaw == 'failed'
+                              ? const Color(0xFFDC2626)
+                              : const Color(0xFFD97706));
+
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 24,
+                          vertical: 16,
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                refCode,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: Text(
+                                created.isNotEmpty ? created : '—',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: Color(0xFF6B7280),
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: Text(
+                                [
+                                  if (pBank.isNotEmpty) pBank,
+                                  if (pAcc.isNotEmpty) pAcc,
+                                ].join(' • '),
+                                style: const TextStyle(fontSize: 13.5),
+                              ),
+                            ),
+                            Expanded(
+                              child: Text(
+                                formatHostVnd(pAmount),
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF059669),
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: Text(
+                                '● $statusLabel',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: statusColor,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ],
             ],
           ),
         ),
@@ -21138,26 +21455,12 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     final authUser = ref.watch(authNotifierProvider).valueOrNull;
     final displayName = _profileNameCtrl.text.trim().isNotEmpty
         ? _profileNameCtrl.text.trim()
-        : ((_hostProfile?['fullName'] ?? authUser?.fullName ?? 'Trần Ngọc Lan')
+        : ((_hostProfile?['fullName'] ?? authUser?.fullName ?? 'Chủ nhà')
             .toString()
             .trim());
     final avatarUrl = (_hostProfile?['avatarUrl'] ?? authUser?.avatarUrl ?? '')
         .toString()
         .trim();
-
-    if (_profileNameCtrl.text.trim().isEmpty && displayName.isNotEmpty) {
-      _profileNameCtrl.text = displayName;
-    }
-    if (_profilePhoneCtrl.text.trim().isEmpty) {
-      final phone = (_hostProfile?['phone'] ?? '').toString().trim();
-      _profilePhoneCtrl.text = phone.isNotEmpty ? phone : '0987 654 321';
-    }
-    if (_profileEmailCtrl.text.trim().isEmpty) {
-      final email =
-          (_hostProfile?['email'] ?? authUser?.email ?? '').toString().trim();
-      _profileEmailCtrl.text =
-          email.isNotEmpty ? email : 'host@thepalmvilla.vn';
-    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -21188,7 +21491,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                   bottom: -2,
                   child: InkWell(
                     onTap: _uploadingAvatar ? null : _handlePickAndUploadAvatar,
-                    borderRadius: BorderRadius.circular(99),
+                    borderRadius: AppRadii.roundedPill,
                     child: Container(
                       width: 24,
                       height: 24,
@@ -21306,33 +21609,21 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
   Widget _buildBentoSettingsBankPanel() {
     final bankItems =
         _vietnamBanks.isNotEmpty ? _vietnamBanks : kDefaultVietnamBanks;
-    final currentBankCode =
-        bankItems.any((b) => b.code == _selectedBankCode)
-            ? _selectedBankCode
-            : bankItems.first.code;
+    final currentBankCode = bankItems.any((b) => b.code == _selectedBankCode)
+        ? _selectedBankCode
+        : bankItems.first.code;
 
-    final linkedAccountNumber = (_payoutAccounts.isNotEmpty
-            ? (_payoutAccounts.first['accountNumber'] ??
-                _savedMaskedBankAccountNumber ??
-                '')
-            : (_savedMaskedBankAccountNumber ?? ''))
-        .toString()
-        .trim();
-    if (_bankAccountNumberCtrl.text.trim().isEmpty &&
-        linkedAccountNumber.isNotEmpty) {
-      _bankAccountNumberCtrl.text = linkedAccountNumber;
-    }
-    if (_bankAccountHolderCtrl.text.trim().isEmpty &&
-        _payoutAccounts.isNotEmpty) {
-      final holder = (_payoutAccounts.first['accountHolderName'] ??
-              _payoutAccounts.first['accountHolder'] ??
-              '')
+    // Không đổ số tài khoản đã che (`****1234`) vào ô nhập `_bankAccountNumberCtrl` trong `build()`; chỉ hiển thị ở thẻ thông tin đang liên kết.
+    final linkedAccountNumber = maskBankAccountNumber(
+      (_payoutAccounts.isNotEmpty
+              ? (_payoutAccounts.first['accountNumberMasked'] ??
+                  _payoutAccounts.first['accountNumber'] ??
+                  _savedMaskedBankAccountNumber ??
+                  '')
+              : (_savedMaskedBankAccountNumber ?? ''))
           .toString()
-          .trim();
-      if (holder.isNotEmpty) {
-        _bankAccountHolderCtrl.text = holder;
-      }
-    }
+          .trim(),
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -21446,17 +21737,20 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       (
         id: 'flexible',
         title: 'Linh hoạt (Flexible)',
-        desc: 'Khách được hoàn tiền 100% nếu hủy trước ngày nhận phòng ít nhất 24 giờ.',
+        desc:
+            'Khách được hoàn tiền 100% nếu hủy trước ngày nhận phòng ít nhất 24 giờ.',
       ),
       (
         id: 'moderate',
         title: 'Trung bình (Moderate)',
-        desc: 'Hoàn 100% nếu hủy trước 5 ngày; hoàn 50% nếu hủy trong vòng 2–5 ngày.',
+        desc:
+            'Hoàn 100% nếu hủy trước 5 ngày; hoàn 50% nếu hủy trong vòng 2–5 ngày.',
       ),
       (
         id: 'strict',
         title: 'Nghiêm ngặt (Strict)',
-        desc: 'Hoàn 50% nếu hủy trước ít nhất 7 ngày; không hoàn tiền nếu hủy sát ngày.',
+        desc:
+            'Hoàn 50% nếu hủy trước ít nhất 7 ngày; không hoàn tiền nếu hủy sát ngày.',
       ),
     ];
 
@@ -21488,9 +21782,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                 child: Row(
                   children: [
                     Icon(
-                      selected
-                          ? LucideIcons.circleCheck
-                          : LucideIcons.circle,
+                      selected ? LucideIcons.circleCheck : LucideIcons.circle,
                       size: 20,
                       color: selected
                           ? const Color(0xFF111827)
@@ -21570,7 +21862,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
           contentPadding: EdgeInsets.zero,
           title: const Text('Đánh giá & phản hồi mới',
               style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-          subtitle: const Text('Thông báo khi khách hoàn tất đánh giá sau kỳ nghỉ',
+          subtitle: const Text(
+              'Thông báo khi khách hoàn tất đánh giá sau kỳ nghỉ',
               style: TextStyle(fontSize: 12.5, color: Color(0xFF6B7280))),
           value: _notifyNewReview,
           onChanged: (v) => setState(() => _notifyNewReview = v),
@@ -21680,9 +21973,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       padding: const EdgeInsets.only(bottom: 6),
       child: Material(
         color: isActive ? const Color(0xFF111827) : Colors.transparent,
-        borderRadius: BorderRadius.circular(99),
+        borderRadius: AppRadii.roundedPill,
         child: InkWell(
-          borderRadius: BorderRadius.circular(99),
+          borderRadius: AppRadii.roundedPill,
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -21899,8 +22192,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                           .trim();
                   await repo.sendConversationMessage(convId, ticketMsg);
                 } else {
-                  final created =
-                      await repo.openSupportConversation(firstMessage: ticketMsg);
+                  final created = await repo.openSupportConversation(
+                      firstMessage: ticketMsg);
                   final realId =
                       '${created['conversationId'] ?? created['id'] ?? ''}'
                           .trim();
@@ -22041,7 +22334,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                               ? null
                               : (val) {
                                   if (val != null) {
-                                    setDialogState(() => selectedCategory = val);
+                                    setDialogState(
+                                        () => selectedCategory = val);
                                   }
                                 },
                         ),
@@ -22059,7 +22353,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                           controller: subjectCtrl,
                           enabled: !isSubmitting,
                           decoration: InputDecoration(
-                            hintText: 'Ví dụ: Chưa nhận được tiền quyết toán đơn #...',
+                            hintText:
+                                'Ví dụ: Chưa nhận được tiền quyết toán đơn #...',
                             hintStyle: const TextStyle(
                               fontSize: 13,
                               color: Color(0xFF9CA3AF),
@@ -22340,8 +22635,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
           ),
           const SizedBox(height: 12),
           Text(title,
-              style:
-                  const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
               textAlign: TextAlign.center),
           const SizedBox(height: 4),
           Text(subtitle,
@@ -22471,10 +22765,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
               fit: BoxFit.scaleDown,
               child: Container(
                 padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
+                decoration: const BoxDecoration(
                   color: Colors.white,
-                  borderRadius: BorderRadius.circular(99),
-                  boxShadow: const [
+                  borderRadius: AppRadii.roundedPill,
+                  boxShadow: [
                     BoxShadow(
                       color: Color(0x0F000000),
                       blurRadius: 6,
@@ -22555,12 +22849,13 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
               color: Colors.transparent,
               child: InkWell(
                 key: const Key('host_bento_messages_btn'),
-                borderRadius: BorderRadius.circular(99),
+                borderRadius: AppRadii.roundedPill,
                 onTap: () => _switchSection(HostPortalSection.messages),
                 child: Builder(
                   builder: (context) {
                     final unreadCount = _conversations.fold<int>(0, (sum, c) {
-                      final count = (c['unreadCount'] ?? c['unread_count'] ?? 0);
+                      final count =
+                          (c['unreadCount'] ?? c['unread_count'] ?? 0);
                       if (count is num) return sum + count.toInt();
                       return sum;
                     });
@@ -22730,9 +23025,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
               ],
               child: Container(
                 padding: const EdgeInsets.fromLTRB(6, 6, 12, 6),
-                decoration: BoxDecoration(
+                decoration: const BoxDecoration(
                   color: Colors.white,
-                  borderRadius: BorderRadius.circular(99),
+                  borderRadius: AppRadii.roundedPill,
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -22783,8 +23078,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                           size: 16, color: Color(0xFF6B7684)),
                       tooltip: 'Về trang chủ',
                       padding: EdgeInsets.zero,
-                      constraints:
-                          const BoxConstraints(minWidth: 28, minHeight: 28),
+                      constraints: const BoxConstraints(
+                        minWidth: AppSpacing.touchMin,
+                        minHeight: AppSpacing.touchMin,
+                      ),
                       onPressed: () => _navigatePortalRoute(context, '/'),
                     ),
                     IconButton(
@@ -22793,8 +23090,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                           size: 16, color: Color(0xFF6B7684)),
                       tooltip: 'Đăng xuất',
                       padding: EdgeInsets.zero,
-                      constraints:
-                          const BoxConstraints(minWidth: 28, minHeight: 28),
+                      constraints: const BoxConstraints(
+                        minWidth: AppSpacing.touchMin,
+                        minHeight: AppSpacing.touchMin,
+                      ),
                       onPressed: () => _handlePortalLogout(inDrawer: false),
                     ),
                   ],
@@ -22858,13 +23157,13 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       color: Colors.transparent,
       child: InkWell(
         key: key,
-        borderRadius: BorderRadius.circular(99),
+        borderRadius: AppRadii.roundedPill,
         onTap: onTap,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
           decoration: BoxDecoration(
             color: isActive ? const Color(0xFF111827) : Colors.transparent,
-            borderRadius: BorderRadius.circular(99),
+            borderRadius: AppRadii.roundedPill,
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -22920,10 +23219,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
         Expanded(
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            decoration: BoxDecoration(
+            decoration: const BoxDecoration(
               color: Colors.white,
-              borderRadius: BorderRadius.circular(99),
-              boxShadow: const [
+              borderRadius: AppRadii.roundedPill,
+              boxShadow: [
                 BoxShadow(
                   color: Color(0x0A000000),
                   blurRadius: 4,
@@ -22962,18 +23261,24 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     onSubmitted: (val) => _handleDesktopSearch(val),
                   ),
                 ),
-                if (_desktopSearchCtrl.text.isNotEmpty)
-                  GestureDetector(
-                    onTap: () {
-                      _desktopSearchCtrl.clear();
-                      setState(() {});
-                    },
-                    child: const Padding(
-                      padding: EdgeInsets.all(4),
-                      child: Icon(LucideIcons.x,
-                          size: 14, color: Color(0xFF6B7684)),
-                    ),
-                  ),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _desktopSearchCtrl,
+                  builder: (_, value, __) {
+                    if (value.text.isEmpty) {
+                      return const SizedBox.shrink();
+                    }
+                    return GestureDetector(
+                      onTap: () {
+                        _desktopSearchCtrl.clear();
+                      },
+                      child: const Padding(
+                        padding: EdgeInsets.all(4),
+                        child: Icon(LucideIcons.x,
+                            size: 14, color: Color(0xFF6B7684)),
+                      ),
+                    );
+                  },
+                ),
               ],
             ),
           ),
@@ -22983,14 +23288,14 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
           color: Colors.transparent,
           child: InkWell(
             key: const Key('host_bento_add_property_btn'),
-            borderRadius: BorderRadius.circular(99),
+            borderRadius: AppRadii.roundedPill,
             onTap: () => _switchSection(HostPortalSection.newProperty),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 14),
-              decoration: BoxDecoration(
-                color: const Color(0xFFE11D48),
-                borderRadius: BorderRadius.circular(99),
-                boxShadow: const [
+              decoration: const BoxDecoration(
+                color: Color(0xFFE11D48),
+                borderRadius: AppRadii.roundedPill,
+                boxShadow: [
                   BoxShadow(
                     color: Color(0x4DE11D48),
                     blurRadius: 20,
@@ -23016,8 +23321,13 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
   Widget _buildBentoKpiLeftColumn({
     required int bookingsCount,
     required int completedCount,
+    required int completionRatePct,
+    required double occupancyPercent,
+    required int marginPercent,
     required String totalRevenueStr,
   }) {
+    final completionFactor = (completionRatePct / 100.0).clamp(0.05, 1.0);
+    final marginFactor = (marginPercent / 100.0).clamp(0.05, 1.0);
     return SizedBox(
       width: 360,
       child: Column(
@@ -23070,13 +23380,13 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     child: InkWell(
                       borderRadius: BorderRadius.circular(16),
                       onTap: () => _switchSection(HostPortalSection.calendar),
-                      child: const Padding(
-                        padding:
-                            EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 6),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
+                            const Text(
                               'TỈ LỆ LẤP PHÒNG',
                               style: TextStyle(
                                 fontSize: 11,
@@ -23085,10 +23395,10 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                 color: Color(0xFF4B5563),
                               ),
                             ),
-                            SizedBox(height: 4),
+                            const SizedBox(height: 4),
                             Text(
-                              '78.5%',
-                              style: TextStyle(
+                              '${occupancyPercent.toStringAsFixed(1)}%',
+                              style: const TextStyle(
                                 fontSize: 28,
                                 fontWeight: FontWeight.w700,
                                 color: Color(0xFF111827),
@@ -23152,13 +23462,13 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                         Container(
                           padding: const EdgeInsets.symmetric(
                               horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFEEF1F3),
-                            borderRadius: BorderRadius.circular(99),
+                          decoration: const BoxDecoration(
+                            color: Color(0xFFEEF1F3),
+                            borderRadius: AppRadii.roundedPill,
                           ),
-                          child: const Text(
-                            '96%',
-                            style: TextStyle(
+                          child: Text(
+                            '$completionRatePct%',
+                            style: const TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w700,
                               color: Color(0xFF111827),
@@ -23175,7 +23485,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                         color: const Color(0xFFE5E7EB),
                         child: FractionallySizedBox(
                           alignment: Alignment.centerLeft,
-                          widthFactor: 0.96,
+                          widthFactor: completionFactor,
                           child: Container(color: const Color(0xFF111827)),
                         ),
                       ),
@@ -23234,13 +23544,13 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                         Container(
                           padding: const EdgeInsets.symmetric(
                               horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFEEF1F3),
-                            borderRadius: BorderRadius.circular(99),
+                          decoration: const BoxDecoration(
+                            color: Color(0xFFEEF1F3),
+                            borderRadius: AppRadii.roundedPill,
                           ),
-                          child: const Text(
-                            '+34%',
-                            style: TextStyle(
+                          child: Text(
+                            'Biên $marginPercent%',
+                            style: const TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w700,
                               color: Color(0xFF111827),
@@ -23257,7 +23567,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                         color: const Color(0xFFE5E7EB),
                         child: FractionallySizedBox(
                           alignment: Alignment.centerLeft,
-                          widthFactor: 0.34,
+                          widthFactor: marginFactor,
                           child: Container(color: const Color(0xFF111827)),
                         ),
                       ),
@@ -23307,9 +23617,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFEEF1F3),
-                        borderRadius: BorderRadius.circular(99),
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFEEF1F3),
+                        borderRadius: AppRadii.roundedPill,
                       ),
                       child: Text(
                         _computeBentoReportAnalytics().peakBadgeText,
@@ -23450,7 +23760,12 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     );
   }
 
-  Widget _buildBentoBusinessEfficiencyCard() {
+  Widget _buildBentoBusinessEfficiencyCard({
+    required double netProfit,
+    required int totalNights,
+    required int marginPercent,
+    required double conversionRatePct,
+  }) {
     return Material(
       color: Colors.white,
       borderRadius: BorderRadius.circular(24),
@@ -23462,14 +23777,14 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(24),
           ),
-          child: const Column(
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
+                  const Text(
                     'Hiệu quả kinh doanh',
                     style: TextStyle(
                       fontSize: 16,
@@ -23477,22 +23792,25 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                       color: Color(0xFF111827),
                     ),
                   ),
-                  SizedBox(height: 16),
+                  const SizedBox(height: 16),
                   Row(
                     children: [
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('Lợi nhuận ròng',
+                            const Text('Lợi nhuận ròng',
                                 style: TextStyle(
                                     fontSize: 12, color: Color(0xFF6B7684))),
-                            SizedBox(height: 4),
-                            Text('52.4Tr',
-                                style: TextStyle(
-                                    fontSize: 24,
-                                    fontWeight: FontWeight.w700,
-                                    color: Color(0xFF111827))),
+                            const SizedBox(height: 4),
+                            Text(
+                              _formatCompactMillionVnd(netProfit),
+                              style: const TextStyle(
+                                fontSize: 22,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF111827),
+                              ),
+                            ),
                           ],
                         ),
                       ),
@@ -23500,20 +23818,26 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('Lượt xem phòng',
+                            const Text('Tổng đêm lưu trú',
                                 style: TextStyle(
                                     fontSize: 12, color: Color(0xFF6B7684))),
-                            SizedBox(height: 4),
-                            Text('2.45K',
-                                style: TextStyle(
-                                    fontSize: 24,
-                                    fontWeight: FontWeight.w700,
-                                    color: Color(0xFF111827))),
-                            Text('+18% ↗',
-                                style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    color: Color(0xFF111827))),
+                            const SizedBox(height: 4),
+                            Text(
+                              '$totalNights đêm',
+                              style: const TextStyle(
+                                fontSize: 22,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF111827),
+                              ),
+                            ),
+                            Text(
+                              'Biên $marginPercent%',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF111827),
+                              ),
+                            ),
                           ],
                         ),
                       ),
@@ -23521,7 +23845,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                   ),
                 ],
               ),
-              SizedBox(height: 20),
+              const SizedBox(height: 20),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 crossAxisAlignment: CrossAxisAlignment.end,
@@ -23530,19 +23854,22 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Tỉ lệ chốt đơn',
+                        const Text('Tỉ lệ chốt đơn',
                             style: TextStyle(
                                 fontSize: 12, color: Color(0xFF6B7684))),
-                        SizedBox(height: 4),
-                        Text('32.43%',
-                            style: TextStyle(
-                                fontSize: 24,
-                                fontWeight: FontWeight.w700,
-                                color: Color(0xFF111827))),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${conversionRatePct.toStringAsFixed(1)}%',
+                          style: const TextStyle(
+                            fontSize: 24,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF111827),
+                          ),
+                        ),
                       ],
                     ),
                   ),
-                  SizedBox(
+                  const SizedBox(
                     width: 100,
                     height: 40,
                     child: CustomPaint(painter: BentoSparklinePainter()),
@@ -23557,6 +23884,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
   }
 
   Widget _buildBentoGuestMessagesCard() {
+    final previewConvs = _conversations.take(4).toList();
     return Material(
       color: Colors.white,
       borderRadius: BorderRadius.circular(24),
@@ -23603,21 +23931,46 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                 ],
               ),
               const SizedBox(height: 12),
-              _buildBentoMessageItem(
-                  'HL', 'Lê Hoàng Long', 'Tôi muốn nhận phòng sớm lúc 12h...',
-                  badgeCount: 1),
-              const SizedBox(height: 8),
-              _buildBentoMessageItem(
-                  'KA', 'Đặng Kim An', 'Biệt thự rất đẹp và sạch sẽ!',
-                  badgeCount: 0),
-              const SizedBox(height: 8),
-              _buildBentoMessageItem(
-                  'TH', 'Nguyễn Thu Hà', 'Cho mình xin vị trí xe 16 chỗ nhé',
-                  badgeCount: 2),
-              const SizedBox(height: 8),
-              _buildBentoMessageItem(
-                  'MQ', 'Trần Minh Quân', 'Đã chuyển cọc thành công.',
-                  badgeCount: 0),
+              if (previewConvs.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 28),
+                  child: Center(
+                    child: Text(
+                      'Chưa có tin nhắn từ khách.',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: Color(0xFF6B7684),
+                      ),
+                    ),
+                  ),
+                )
+              else
+                for (var i = 0; i < previewConvs.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 8),
+                  Builder(
+                    builder: (_) {
+                      final c = previewConvs[i];
+                      final name = _resolveHostConversationParticipantName(c);
+                      final rawLast = (c['lastMessage'] is Map
+                              ? (c['lastMessage']['content'] ??
+                                  c['lastMessage']['body'] ??
+                                  c['lastMessage']['message'])
+                              : c['lastMessage']) ??
+                          c['lastMessageContent'];
+                      final snippet = localizeChatPreview(
+                        rawLast?.toString(),
+                        localeCode: ref.watch(localeProvider),
+                      );
+                      final unread = parseHostAmount(c['unreadCount']).round();
+                      return _buildBentoMessageItem(
+                        _bentoChatInitials(name),
+                        name,
+                        snippet,
+                        badgeCount: unread,
+                      );
+                    },
+                  ),
+                ],
             ],
           ),
         ),
@@ -23693,12 +24046,16 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                   shape: BoxShape.circle,
                 ),
                 child: Center(
-                  child: Text(
-                    '$badgeCount',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 9,
-                      fontWeight: FontWeight.w700,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      '$badgeCount',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        height: 1.2,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ),
@@ -23711,6 +24068,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
   }
 
   Widget _buildBentoListingBoard() {
+    final previewListings = _unfilteredListings.take(3).toList();
     return Container(
       width: 390,
       padding: const EdgeInsets.all(24),
@@ -23748,25 +24106,45 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
             ],
           ),
           const SizedBox(height: 16),
-          _buildBentoListingItem(
-            imageAsset: 'assets/images/host_bento_listing_1.png',
-            price: '3.800.000 đ',
-            title: 'Palm Riverside Villa cao cấp',
-            location: 'Hồ Tràm, Xuyên Mộc, BR-VT',
-            beds: '4 PN',
-            baths: '4 WC',
-            area: '320 m²',
-          ),
-          const SizedBox(height: 14),
-          _buildBentoListingItem(
-            imageAsset: 'assets/images/host_bento_listing_2.png',
-            price: '1.250.000 đ',
-            title: 'Studio Biển Palm Oasis View đẹp',
-            location: 'Bãi Sau, TP. Vũng Tàu',
-            beds: '1 PN',
-            baths: '1 WC',
-            area: '65 m²',
-          ),
+          if (previewListings.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 28),
+              child: Center(
+                child: Text(
+                  'Chưa có chỗ nghỉ nào được tạo.',
+                  style: TextStyle(fontSize: 13, color: Color(0xFF6B7684)),
+                ),
+              ),
+            )
+          else
+            for (var i = 0; i < previewListings.length; i++) ...[
+              if (i > 0) const SizedBox(height: 14),
+              Builder(
+                builder: (_) {
+                  final item = previewListings[i];
+                  final priceVal = parseHostAmount(
+                    item['basePrice'] ?? item['pricePerNight'],
+                  );
+                  final title = (item['title'] ?? 'Chỗ nghỉ').toString();
+                  final ward = (item['ward'] ?? '').toString().trim();
+                  final city = (item['city'] ?? 'Vũng Tàu').toString().trim();
+                  final location = ward.isNotEmpty ? '$ward, $city' : city;
+                  final beds = '${item['bedrooms'] ?? 0} PN';
+                  final baths = '${item['bathrooms'] ?? 0} WC';
+                  final guests = '${item['maxGuests'] ?? 0} khách';
+                  final imageUrl = _resolveListingRealImage(item, i);
+                  return _buildBentoListingItem(
+                    imageAsset: imageUrl,
+                    price: formatHostVnd(priceVal),
+                    title: title,
+                    location: location,
+                    beds: beds,
+                    baths: baths,
+                    area: guests,
+                  );
+                },
+              ),
+            ],
         ],
       ),
     );
@@ -23797,19 +24175,11 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
             children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(14),
-                child: Image.asset(
-                  imageAsset,
+                child: AppImage(
+                  imageUrl: imageAsset,
                   height: 115,
                   width: double.infinity,
                   fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => Container(
-                    height: 115,
-                    color: const Color(0xFFDFE9EC),
-                    child: const Center(
-                      child: Icon(LucideIcons.home,
-                          size: 28, color: Color(0xFF9FB8BF)),
-                    ),
-                  ),
                 ),
               ),
               const SizedBox(height: 10),

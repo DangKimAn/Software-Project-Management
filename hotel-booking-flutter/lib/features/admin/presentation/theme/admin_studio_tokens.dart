@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:hotel_booking_flutter/app/theme/app_colors.dart';
-import 'package:hotel_booking_flutter/app/theme/app_typography.dart';
+import 'package:hotel_booking_flutter/app/theme/app_radii.dart';
+import 'package:hotel_booking_flutter/app/theme/app_spacing.dart';
+import 'package:hotel_booking_flutter/shared/theme/studio_tokens_base.dart';
 
 /// Bộ token thiết kế phong cách Studio Minimalist dành riêng cho cổng Quản trị (bố cục thẻ Bento nổi trên nền sứ mờ, tách biệt hoàn toàn với token của Khách và Chủ nhà).
 abstract final class AdminStudioTokens {
@@ -68,8 +70,9 @@ abstract final class AdminStudioTokens {
   static const Color bentoSolidAmber = Color(0xFFD97706);
   static const Color bentoSolidSlate = Color(0xFF4B5563);
   static const Color bentoSolidDark = Color(0xFF111827);
-  static const double bentoCardRadius = 24.0;
-  static const double bentoBoardRadius = 32.0;
+  static const double bentoCardRadius = StudioTokensBase.bentoCardRadius;
+  static const double bentoInnerRadius = StudioTokensBase.bentoInnerRadius;
+  static const double bentoBoardRadius = StudioTokensBase.bentoBoardRadius;
 
   static const List<BoxShadow> bentoCardShadow = [
     BoxShadow(
@@ -79,142 +82,35 @@ abstract final class AdminStudioTokens {
     ),
   ];
 
-  // ── Radii ──
-  static const double groupRadius = 28.0;
-  static const double cardRadius = 22.0;
-  static const double dockRadius = 30.0;
-  static const double modalRadius = 30.0;
-  static const double pillRadius = 999.0;
+  // ── Radii (Concentric: R2 = R1 - B - S6 = 28 - 1 - 12 = 15) ──
+  static const double groupRadius = StudioTokensBase.groupRadius;
+  static const double cardRadius = StudioTokensBase.cardRadius;
+  static const double dockRadius = StudioTokensBase.dockRadius;
+  static const double modalRadius = StudioTokensBase.modalRadius;
+  static const double pillRadius = StudioTokensBase.pillRadius;
 
   // ── Blur Sigmas ──
-  static const double dockBlurSigma = 24.0;
-  static const double headerBlurSigma = 18.0;
+  static const double dockBlurSigma = StudioTokensBase.dockBlurSigma;
+  static const double headerBlurSigma = StudioTokensBase.headerBlurSigma;
 
   // ── Soft Ambient Shadows (Whisper-light, never heavy) ──
-  static const List<BoxShadow> groupShadow = [
-    BoxShadow(
-      color: Color(0x060F172A),
-      blurRadius: 20,
-      offset: Offset(0, 6),
-    ),
-  ];
+  static const List<BoxShadow> groupShadow = StudioTokensBase.groupShadow;
+  static const List<BoxShadow> cardShadow = StudioTokensBase.cardShadow;
+  static const List<BoxShadow> dockShadow = StudioTokensBase.dockShadow;
 
-  static const List<BoxShadow> cardShadow = [
-    BoxShadow(
-      color: Color(0x050F172A),
-      blurRadius: 12,
-      offset: Offset(0, 3),
-    ),
-  ];
+  // ── Typography (Sleek SF Pro weights — zero chunky w800, explicit line-height >= 1.20) ──
+  static const TextStyle headerEyebrow = StudioTokensBase.headerEyebrow;
+  static const TextStyle headerGreeting = StudioTokensBase.headerTitle;
+  static const TextStyle sectionTitle = StudioTokensBase.sectionTitle;
+  static const TextStyle kpiValue = StudioTokensBase.kpiValue;
+  static const TextStyle kpiLabel = StudioTokensBase.kpiLabel;
+  static const TextStyle cardTitle = StudioTokensBase.cardTitle;
+  static const TextStyle cardSubtitle = StudioTokensBase.cardSubtitle;
+  static const TextStyle bodyRegular = StudioTokensBase.bodyRegular;
+  static const TextStyle metaCaption = StudioTokensBase.metaCaption;
+  static const TextStyle pillText = StudioTokensBase.pillText;
 
-  static const List<BoxShadow> dockShadow = [
-    BoxShadow(
-      color: Color(0x100F172A),
-      blurRadius: 28,
-      offset: Offset(0, -4),
-    ),
-  ];
-
-  // ── Typography (Sleek SF Pro weights — zero chunky w800) ──
-  static const TextStyle headerEyebrow = TextStyle(
-    fontFamily: AppTypography.textFontFamily,
-    fontFamilyFallback: AppTypography.fontFallbacks,
-    fontSize: 12.5,
-    fontWeight: FontWeight.w400,
-    letterSpacing: -0.05,
-    color: inkMuted,
-    height: 1.28,
-  );
-
-  static const TextStyle headerGreeting = TextStyle(
-    fontFamily: AppTypography.primaryFontFamily,
-    fontFamilyFallback: AppTypography.fontFallbacks,
-    fontSize: 19.5,
-    fontWeight: FontWeight.w600,
-    letterSpacing: -0.45,
-    color: inkPrimary,
-    height: 1.22,
-  );
-
-  static const TextStyle sectionTitle = TextStyle(
-    fontFamily: AppTypography.primaryFontFamily,
-    fontFamilyFallback: AppTypography.fontFallbacks,
-    fontSize: 16,
-    fontWeight: FontWeight.w500,
-    letterSpacing: -0.28,
-    color: inkPrimary,
-    height: 1.3,
-  );
-
-  static const TextStyle kpiValue = TextStyle(
-    fontFamily: AppTypography.primaryFontFamily,
-    fontFamilyFallback: AppTypography.fontFallbacks,
-    fontSize: 26,
-    fontWeight: FontWeight.w500,
-    letterSpacing: -0.65,
-    color: inkPrimary,
-    height: 1.15,
-  );
-
-  static const TextStyle kpiLabel = TextStyle(
-    fontFamily: AppTypography.textFontFamily,
-    fontFamilyFallback: AppTypography.fontFallbacks,
-    fontSize: 12.5,
-    fontWeight: FontWeight.w400,
-    letterSpacing: -0.05,
-    color: inkMuted,
-    height: 1.35,
-  );
-
-  static const TextStyle cardTitle = TextStyle(
-    fontFamily: AppTypography.primaryFontFamily,
-    fontFamilyFallback: AppTypography.fontFallbacks,
-    fontSize: 15,
-    fontWeight: FontWeight.w500,
-    letterSpacing: -0.22,
-    color: inkPrimary,
-    height: 1.32,
-  );
-
-  static const TextStyle cardSubtitle = TextStyle(
-    fontFamily: AppTypography.textFontFamily,
-    fontFamilyFallback: AppTypography.fontFallbacks,
-    fontSize: 12.5,
-    fontWeight: FontWeight.w400,
-    letterSpacing: -0.04,
-    color: inkMuted,
-    height: 1.35,
-  );
-
-  static const TextStyle bodyRegular = TextStyle(
-    fontFamily: AppTypography.textFontFamily,
-    fontFamilyFallback: AppTypography.fontFallbacks,
-    fontSize: 13.5,
-    fontWeight: FontWeight.w400,
-    letterSpacing: -0.05,
-    color: inkSecondary,
-    height: 1.44,
-  );
-
-  static const TextStyle metaCaption = TextStyle(
-    fontFamily: AppTypography.textFontFamily,
-    fontFamilyFallback: AppTypography.fontFallbacks,
-    fontSize: 12,
-    fontWeight: FontWeight.w400,
-    letterSpacing: -0.02,
-    color: inkMuted,
-    height: 1.35,
-  );
-
-  static const TextStyle pillText = TextStyle(
-    fontFamily: AppTypography.textFontFamily,
-    fontFamilyFallback: AppTypography.fontFallbacks,
-    fontSize: 12.5,
-    fontWeight: FontWeight.w500,
-    letterSpacing: -0.08,
-  );
-
-  // ── Studio Button Styles ──
+  // ── Studio Button Styles (Touch Target >= 44dp per dimensional-drawing T1) ──
   static final ButtonStyle primaryPillButton = ElevatedButton.styleFrom(
     backgroundColor: obsidian,
     foregroundColor: Colors.white,
@@ -222,8 +118,11 @@ abstract final class AdminStudioTokens {
     disabledForegroundColor: inkSubtle,
     elevation: 0,
     shadowColor: Colors.transparent,
-    minimumSize: const Size(48, 44),
-    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+    minimumSize: const Size(AppSpacing.touchTarget, AppSpacing.touchMin),
+    padding: const EdgeInsets.symmetric(
+      horizontal: AppSpacing.s20,
+      vertical: AppSpacing.s12,
+    ),
     textStyle: pillText.copyWith(fontSize: 13),
     shape: const StadiumBorder(),
   );
@@ -235,8 +134,11 @@ abstract final class AdminStudioTokens {
     disabledForegroundColor: inkSubtle,
     elevation: 0,
     shadowColor: Colors.transparent,
-    minimumSize: const Size(48, 38),
-    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+    minimumSize: const Size(AppSpacing.touchTarget, AppSpacing.touchMin),
+    padding: const EdgeInsets.symmetric(
+      horizontal: AppSpacing.s16,
+      vertical: AppSpacing.s8,
+    ),
     textStyle: pillText,
     shape: const StadiumBorder(),
   );
@@ -246,8 +148,11 @@ abstract final class AdminStudioTokens {
     foregroundColor: inkPrimary,
     disabledForegroundColor: inkSubtle,
     elevation: 0,
-    minimumSize: const Size(48, 44),
-    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+    minimumSize: const Size(AppSpacing.touchTarget, AppSpacing.touchMin),
+    padding: const EdgeInsets.symmetric(
+      horizontal: AppSpacing.s16,
+      vertical: AppSpacing.s12,
+    ),
     side: const BorderSide(color: hairline, width: 1),
     textStyle: pillText.copyWith(fontSize: 13),
     shape: const StadiumBorder(),
@@ -259,8 +164,11 @@ abstract final class AdminStudioTokens {
     foregroundColor: inkPrimary,
     disabledForegroundColor: inkSubtle,
     elevation: 0,
-    minimumSize: const Size(48, 38),
-    padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+    minimumSize: const Size(AppSpacing.touchTarget, AppSpacing.touchMin),
+    padding: const EdgeInsets.symmetric(
+      horizontal: AppSpacing.s16,
+      vertical: AppSpacing.s8,
+    ),
     side: BorderSide.none,
     textStyle: pillText,
     shape: const StadiumBorder(),
@@ -282,10 +190,13 @@ abstract final class AdminStudioTokens {
     elevation: const WidgetStatePropertyAll(0),
     shadowColor: const WidgetStatePropertyAll(Colors.transparent),
     surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
-    minimumSize: const WidgetStatePropertyAll(Size(38, 38)),
-    fixedSize: const WidgetStatePropertyAll(Size(38, 38)),
+    minimumSize: const WidgetStatePropertyAll(
+      Size(AppSpacing.touchMin, AppSpacing.touchMin),
+    ),
+    fixedSize: const WidgetStatePropertyAll(
+      Size(AppSpacing.touchMin, AppSpacing.touchMin),
+    ),
     padding: const WidgetStatePropertyAll(EdgeInsets.zero),
-    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
     side: const WidgetStatePropertyAll(BorderSide.none),
     shape: const WidgetStatePropertyAll(CircleBorder()),
   );
@@ -294,7 +205,7 @@ abstract final class AdminStudioTokens {
     backgroundColor: Colors.white,
     foregroundColor: inkPrimary,
     disabledForegroundColor: inkSubtle,
-    minimumSize: const Size(44, 44),
+    minimumSize: const Size(AppSpacing.touchMin, AppSpacing.touchMin),
     padding: EdgeInsets.zero,
     side: BorderSide.none,
     shape: const CircleBorder(),
@@ -317,23 +228,26 @@ abstract final class AdminStudioTokens {
         color: iconMuted,
       ),
       prefixIconConstraints: const BoxConstraints(
-        minWidth: 40,
-        minHeight: 40,
+        minWidth: AppSpacing.touchMin,
+        minHeight: AppSpacing.touchMin,
       ),
       suffixIcon: suffixIcon,
       isDense: true,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(pillRadius),
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.s16,
+        vertical: AppSpacing.s12,
+      ),
+      border: const OutlineInputBorder(
+        borderRadius: AppRadii.roundedPill,
         borderSide: BorderSide.none,
       ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(pillRadius),
+      enabledBorder: const OutlineInputBorder(
+        borderRadius: AppRadii.roundedPill,
         borderSide: BorderSide.none,
       ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(pillRadius),
-        borderSide: const BorderSide(color: obsidian, width: 1.1),
+      focusedBorder: const OutlineInputBorder(
+        borderRadius: AppRadii.roundedPill,
+        borderSide: BorderSide(color: obsidian, width: 1.1),
       ),
     );
   }
@@ -344,7 +258,7 @@ abstract final class AdminStudioTokens {
     String? labelText,
     String? errorText,
   }) {
-    final borderRadius = BorderRadius.circular(20);
+    final borderRadius = BorderRadius.circular(AppRadii.lg);
     return InputDecoration(
       hintText: hintText,
       labelText: labelText,
@@ -357,7 +271,10 @@ abstract final class AdminStudioTokens {
       ),
       filled: true,
       fillColor: softCircle,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.s16,
+        vertical: AppSpacing.s16,
+      ),
       border: OutlineInputBorder(
         borderRadius: borderRadius,
         borderSide: BorderSide.none,

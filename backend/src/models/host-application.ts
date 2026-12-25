@@ -23,7 +23,12 @@ import {
 export const hostEntityTypeValues = ["individual", "business"] as const;
 export type HostEntityType = (typeof hostEntityTypeValues)[number];
 
-export const hostApplicationStatusValues = ["pending", "approved", "rejected"] as const;
+export const hostApplicationStatusValues = [
+    "pending",
+    "approved",
+    "rejected",
+    "supplement_required",
+] as const;
 export type HostApplicationStatus = (typeof hostApplicationStatusValues)[number];
 
 export type HostApplicationRecord = {

@@ -106,24 +106,42 @@ typedef ListingReviewsQuery = ({
   int pageCount,
 });
 
-/// Giải thuật phân trang đánh giá an toàn theo từng trang (Safe Multi-Page Review Pagination):
-/// Tăng dần `page = 1..pageCount` với `limit = 20` (luôn `<= 50`) và khử trùng lặp theo `id`,
-/// tuyệt đối không bao giờ gửi `limit > 50` làm phát sinh lỗi HTTP 422 từ validator của backend.
-// CONFLICT-RESOLVED: Sửa lỗi cộng dồn `limit = _visibleLimit` vượt quá 50 gây HTTP 422 khi tải thêm đánh giá.
+/// Bộ tham số truy vấn một trang đơn lẻ đánh giá (tái sử dụng bộ nhớ đệm từng trang, không tải lại trang 1 khi xem trang 2).
+typedef ListingReviewsSinglePageQuery = ({
+  String listingId,
+  int? rating,
+  int page,
+});
+
+final listingReviewsSinglePageProvider = FutureProvider.autoDispose
+    .family<List<ReviewItem>, ListingReviewsSinglePageQuery>(
+        (ref, query) async {
+  final repo = ref.watch(reviewRepositoryProvider);
+  return repo.getListingReviews(
+    query.listingId,
+    page: query.page,
+    limit: 20,
+    rating: query.rating,
+  );
+});
+
+/// Giải thuật phân trang đánh giá tích lũy theo từng trang có bộ nhớ đệm độc lập (`listingReviewsSinglePageProvider`):
+/// Khi mở rộng từ trang 1 sang trang 2..N, chỉ tải trang mới thay vì gọi lại các trang trước đó,
+/// đồng thời khử trùng lặp theo `id` và giữ `limit = 20 <= 50`.
 final listingReviewsQueryProvider = FutureProvider.autoDispose
     .family<List<ReviewItem>, ListingReviewsQuery>((ref, query) async {
-  final repo = ref.watch(reviewRepositoryProvider);
   const safePageLimit = 20;
   final targetPages = query.pageCount < 1 ? 1 : query.pageCount;
   final merged = <ReviewItem>[];
   final seenIds = <String>{};
 
   for (int currentPage = 1; currentPage <= targetPages; currentPage++) {
-    final batch = await repo.getListingReviews(
-      query.listingId,
-      page: currentPage,
-      limit: safePageLimit,
-      rating: query.rating,
+    final batch = await ref.watch(
+      listingReviewsSinglePageProvider((
+        listingId: query.listingId,
+        rating: query.rating,
+        page: currentPage,
+      )).future,
     );
     for (final item in batch) {
       if (item.id.isEmpty || seenIds.add(item.id)) {

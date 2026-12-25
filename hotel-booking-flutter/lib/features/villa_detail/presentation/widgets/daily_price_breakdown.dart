@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../app/di/providers.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_spacing.dart';
 import '../../../../app/theme/app_typography.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../../l10n/l10n.dart';
@@ -97,7 +98,7 @@ class DailyPriceBreakdown extends StatelessWidget {
           child: ListView.builder(
             primary: false,
             shrinkWrap: true,
-            padding: const EdgeInsets.symmetric(vertical: 2),
+            padding: const EdgeInsets.symmetric(vertical: AppSpacing.s4),
             itemCount: nightlyPrices.length,
             itemBuilder: (context, index) {
               final item = nightlyPrices[index];
@@ -105,17 +106,19 @@ class DailyPriceBreakdown extends StatelessWidget {
                 item.date,
                 localeCode: formatter.localeCode,
               );
-              final priceText = item.isAvailable
-                  ? formatter
-                      .format(
-                        item.priceVnd,
-                        context: MoneyDisplayContext.priceDetail,
-                      )
-                      .formatted
-                  : l10n.statusBooked;
+              final priceText = !item.isAvailable
+                  ? l10n.statusBooked
+                  : (item.priceVnd > 0
+                      ? formatter
+                          .format(
+                            item.priceVnd,
+                            context: MoneyDisplayContext.priceDetail,
+                          )
+                          .formatted
+                      : l10n.contactForPrice);
 
               return Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6.0),
+                padding: const EdgeInsets.symmetric(vertical: AppSpacing.s8),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
@@ -128,7 +131,6 @@ class DailyPriceBreakdown extends StatelessWidget {
                               dateLabel,
                               overflow: TextOverflow.ellipsis,
                               style: AppTypography.bodyMedium.copyWith(
-                                fontSize: 14.5,
                                 fontWeight: item.isWeekend
                                     ? FontWeight.w600
                                     : FontWeight.w400,
@@ -139,18 +141,23 @@ class DailyPriceBreakdown extends StatelessWidget {
                         ],
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Text(
-                      priceText,
-                      style: AppTypography.bodyMedium.copyWith(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w500,
-                        color: item.isAvailable
-                            ? AppColors.textStrong
-                            : AppColors.errorRed,
-                        decoration: item.isAvailable
-                            ? null
-                            : TextDecoration.lineThrough,
+                    const SizedBox(width: AppSpacing.s12),
+                    Flexible(
+                      flex: 0,
+                      child: Text(
+                        priceText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.end,
+                        style: AppTypography.bodyMedium.copyWith(
+                          fontWeight: FontWeight.w500,
+                          color: item.isAvailable
+                              ? AppColors.textStrong
+                              : AppColors.errorRed,
+                          decoration: item.isAvailable
+                              ? null
+                              : TextDecoration.lineThrough,
+                        ),
                       ),
                     ),
                   ],

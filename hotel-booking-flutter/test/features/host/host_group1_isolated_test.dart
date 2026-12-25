@@ -436,7 +436,9 @@ void main() {
             'id': 3,
             'otherParticipant': {'fullName': 'dangkiman User'},
             'listingTitle': 'Seaside Sunset Homestay & Studio Hạ Long',
-            'lastMessage': {'content': 'Hồ bơi của biệt thự là nước ngọt hay nước mặn...'},
+            'lastMessage': {
+              'content': 'Hồ bơi của biệt thự là nước ngọt hay nước mặn...'
+            },
           },
         ];
 
@@ -446,8 +448,11 @@ void main() {
           final other = c['otherParticipant'] is Map
               ? Map<String, dynamic>.from(c['otherParticipant'] as Map)
               : null;
-          final name = (other?['fullName'] ?? other?['name'] ?? '').toString().toLowerCase();
-          final listingTitle = (c['listingTitle'] ?? '').toString().toLowerCase();
+          final name = (other?['fullName'] ?? other?['name'] ?? '')
+              .toString()
+              .toLowerCase();
+          final listingTitle =
+              (c['listingTitle'] ?? '').toString().toLowerCase();
           final lastMsg = (c['lastMessage'] is Map
                   ? c['lastMessage']['content'] ?? c['lastMessage']['body']
                   : c['lastMessage']) ??
@@ -776,7 +781,8 @@ void main() {
         expect(find.byType(Scrollbar), findsOneWidget);
 
         // Tap confirmed status
-        final confirmedOption = find.byKey(const Key('booking_filter_confirmed'));
+        final confirmedOption =
+            find.byKey(const Key('booking_filter_confirmed'));
         await tester.ensureVisible(confirmedOption);
         await tester.pumpAndSettle();
         await tester.tap(confirmedOption);
@@ -793,7 +799,8 @@ void main() {
         expect(find.text('Sắp xếp theo'), findsOneWidget);
 
         // Tap "Giá cao nhất"
-        final sortPriceOption = find.byKey(const Key('booking_sort_total_desc'));
+        final sortPriceOption =
+            find.byKey(const Key('booking_sort_total_desc'));
         expect(sortPriceOption, findsOneWidget);
         await tester.tap(sortPriceOption);
         await tester.pumpAndSettle();
