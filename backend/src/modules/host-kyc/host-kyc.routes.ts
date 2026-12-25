@@ -102,8 +102,11 @@ hostApplicationsRouter.post("/me/cancel", cancelHostApplicationController);
 hostApplicationsRouter.delete("/me", cancelHostApplicationController);
 
 const normalizeHostRegisterPayload: express.RequestHandler = (req, _res, next) => {
-    if (req.body?.entityType === undefined) {
-        req.body.entityType = req.body?.hostType ?? req.body?.businessType ?? req.body?.type;
+    if (!req.body || typeof req.body !== "object") {
+        req.body = {};
+    }
+    if (req.body.entityType === undefined) {
+        req.body.entityType = req.body.hostType ?? req.body.businessType ?? req.body.type;
     }
 
     next();
