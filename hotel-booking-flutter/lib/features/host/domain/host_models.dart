@@ -421,6 +421,41 @@ class HostApplicationRecord {
     this.documents = const [],
   });
 
+  /// Tạo bản sao bất biến của `HostApplicationRecord` với các thuộc tính cần cập nhật.
+  HostApplicationRecord copyWith({
+    int? id,
+    HostApplicationStatus? status,
+    String? contactName,
+    String? contactEmail,
+    String? phone,
+    HostProfileType? profileType,
+    HostDocumentType? documentType,
+    String? businessAddress,
+    String? note,
+    String? rejectReason,
+    String? reviewedAt,
+    String? createdAt,
+    String? updatedAt,
+    List<HostApplicationDocument>? documents,
+  }) {
+    return HostApplicationRecord(
+      id: id ?? this.id,
+      status: status ?? this.status,
+      contactName: contactName ?? this.contactName,
+      contactEmail: contactEmail ?? this.contactEmail,
+      phone: phone ?? this.phone,
+      profileType: profileType ?? this.profileType,
+      documentType: documentType ?? this.documentType,
+      businessAddress: businessAddress ?? this.businessAddress,
+      note: note ?? this.note,
+      rejectReason: rejectReason ?? this.rejectReason,
+      reviewedAt: reviewedAt ?? this.reviewedAt,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      documents: documents ?? this.documents,
+    );
+  }
+
   factory HostApplicationRecord.fromApiResponse(Map<String, dynamic> payload) {
     final appMap = payload['application'] is Map<String, dynamic>
         ? payload['application'] as Map<String, dynamic>
@@ -448,11 +483,25 @@ class HostApplicationRecord {
       }
     }
 
+    final rawRejectReason =
+        (appMap['rejectReason'] ?? appMap['rejectionReason'])?.toString();
+    const supplementPrefix = '[Yêu cầu bổ sung hồ sơ]';
+    final isPrefixedSupplement = rawRejectReason != null &&
+        rawRejectReason.trim().startsWith(supplementPrefix);
+    var parsedStatus = HostApplicationStatus.fromApi(rawStatus);
+    if (parsedStatus == HostApplicationStatus.rejected &&
+        isPrefixedSupplement) {
+      parsedStatus = HostApplicationStatus.supplementRequired;
+    }
+    final cleanedRejectReason = isPrefixedSupplement
+        ? rawRejectReason.trim().substring(supplementPrefix.length).trim()
+        : rawRejectReason;
+
     final rawId =
         appMap['id'] ?? appMap['applicationId'] ?? appMap['verificationId'];
     return HostApplicationRecord(
       id: rawId is num ? rawId.toInt() : int.tryParse('${rawId ?? ''}'),
-      status: HostApplicationStatus.fromApi(rawStatus),
+      status: parsedStatus,
       contactName:
           (appMap['contactName'] ?? appMap['fullName'] ?? '').toString(),
       contactEmail:
@@ -466,8 +515,7 @@ class HostApplicationRecord {
       ),
       businessAddress: (appMap['businessAddress'] ?? '').toString(),
       note: (appMap['note'] ?? appMap['notes'])?.toString(),
-      rejectReason:
-          (appMap['rejectReason'] ?? appMap['rejectionReason'])?.toString(),
+      rejectReason: cleanedRejectReason,
       reviewedAt: appMap['reviewedAt']?.toString(),
       createdAt: (appMap['createdAt'] ?? appMap['submittedAt'])?.toString(),
       updatedAt: appMap['updatedAt']?.toString(),
@@ -1104,13 +1152,13 @@ class HostListingUpsertDto {
     if (country != 'VN') return 'Quốc gia bắt buộc là VN.';
     if (currency != 'VND') return 'Loại tiền bắt buộc là VND.';
     if (!isWithinVungTauBounds(latitude, longitude)) {
-      return 'Tọa độ phải nằm trong phạm vi Vũng Tàu (vĩ độ 10.30–10.48, kinh độ 106.98–107.20).';
+      return 'Tọa độ phải nằm trong phạm vi Vũng Tàu (vĩ độ 10.28–10.50, kinh độ 107.00–107.26).';
     }
     if (maxGuests < 1) return 'Khách tối đa phải là số nguyên từ 1 trở lên.';
     if (bedrooms < 0) return 'Số phòng ngủ phải là số nguyên không âm.';
     if (beds < 1) return 'Số giường phải là số nguyên từ 1 trở lên.';
     if (bathrooms < 0.5) return 'Số phòng tắm (WC) phải từ 0.5 trở lên.';
-    if (basePrice < 0) return 'Giá cơ bản không được âm.';
+    if (basePrice <= 0) return 'Giá cơ bản phải lớn hơn 0 VND.';
     if (weekendPrice < 0) return 'Giá cuối tuần không được âm.';
     if (cleaningFee < 0) return 'Phí dọn dẹp không được âm.';
     if (surchargeAmount < 0) return 'Phụ thu không được âm.';

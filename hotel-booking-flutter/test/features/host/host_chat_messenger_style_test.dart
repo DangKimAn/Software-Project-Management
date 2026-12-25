@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:hotel_booking_flutter/features/host/data/host_repository.dart';
 import 'package:hotel_booking_flutter/features/host/presentation/screens/host_portal_screens.dart';
@@ -131,9 +132,13 @@ void main() {
       // 3. Circular participant avatar ('Đ') appears in chat header and on the left of the guest message
       expect(find.text('Đ'), findsNWidgets(2));
 
-      // 4. Timestamps 18:26 and 18:27 should initially NOT be visible in the tree (progress = 0)
-      expect(find.text('18:26'), findsNothing);
-      expect(find.text('18:27'), findsNothing);
+      // 4. Local timestamps (converted from UTC via .toLocal()) should initially NOT be visible (progress = 0)
+      final expectedTime1 = DateFormat('HH:mm')
+          .format(DateTime.parse('2026-10-31T18:26:00.000Z').toLocal());
+      final expectedTime2 = DateFormat('HH:mm')
+          .format(DateTime.parse('2026-10-31T18:27:00.000Z').toLocal());
+      expect(find.text(expectedTime1), findsNothing);
+      expect(find.text(expectedTime2), findsNothing);
 
       // 5. Tap the clock toggle button to reveal timestamps
       final toggleBtn =
@@ -142,15 +147,15 @@ void main() {
       await tester.tap(toggleBtn);
       await tester.pumpAndSettle();
 
-      // All timestamps in the conversation are now revealed simultaneously
-      expect(find.text('18:26'), findsOneWidget);
-      expect(find.text('18:27'), findsOneWidget);
+      // All timestamps in the conversation are now revealed simultaneously in local time
+      expect(find.text(expectedTime1), findsOneWidget);
+      expect(find.text(expectedTime2), findsOneWidget);
 
       // 6. Tap again to hide timestamps
       await tester.tap(toggleBtn);
       await tester.pumpAndSettle();
-      expect(find.text('18:26'), findsNothing);
-      expect(find.text('18:27'), findsNothing);
+      expect(find.text(expectedTime1), findsNothing);
+      expect(find.text(expectedTime2), findsNothing);
 
       // 7. Long press (đè vào tin nhắn) to reveal 6 basic reaction icons
       await tester.longPress(find.text('xin chao'));

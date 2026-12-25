@@ -694,26 +694,23 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
           _mergeExistingImage(createdImage);
         }
 
-        _updateQueuedImage(
-          item.id,
-          (cur) => cur.copyWith(
-            status: QueuedImageUploadStatus.success,
-            progress: 1.0,
-            uploadedPublicUrl: publicUrl,
-            uploadedKey: objectKey,
-            savedImageId: createdImage?.imageId,
-          ),
-        );
+        // Giải thuật gỡ ngay ảnh đã tải lên khỏi `_queuedImages`:
+        // Khi upload ảnh kế tiếp bị lỗi, ảnh đã lưu vào `_existingImages` không còn bị lặp đôi trong hàng đợi.
+        if (mounted) {
+          setState(() {
+            _queuedImages =
+                _queuedImages.where((q) => q.id != item.id).toList();
+          });
+        }
 
         if (createdImage != null && createdImage.imageId > 0) {
-          setState(() {
-            _uploadStatusMessage =
-                'Đang phân tích ảnh bằng AI ${i + 1}/${imagesToProcess.length}...';
-          });
-          _updateQueuedImage(
-            item.id,
-            (cur) => cur.copyWith(status: QueuedImageUploadStatus.analyzing),
-          );
+          if (mounted) {
+            setState(() {
+              _analyzingImageIds.add(createdImage.imageId);
+              _uploadStatusMessage =
+                  'Đang phân tích ảnh bằng AI ${i + 1}/${imagesToProcess.length}...';
+            });
+          }
 
           try {
             final analyzed = await repo.analyzeSingleListingImage(
@@ -722,22 +719,10 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
               taxonomies: _tagTaxonomies,
             );
             _mergeExistingImage(analyzed);
-            if (analyzed.aiAnalysisStatus == 'analyzed') {
-              _updateQueuedImage(
-                item.id,
-                (cur) => cur.copyWith(status: QueuedImageUploadStatus.tagged),
-              );
-            } else {
+            if (analyzed.aiAnalysisStatus != 'analyzed') {
               final msg =
                   analyzed.aiErrorMessage ?? 'Phân tích AI chưa hoàn tất.';
               analysisFailures.add('${item.file.name}: $msg');
-              _updateQueuedImage(
-                item.id,
-                (cur) => cur.copyWith(
-                  status: QueuedImageUploadStatus.analysisFailed,
-                  error: msg,
-                ),
-              );
             }
           } catch (aiErr) {
             final msg = repo.extractErrorMessage(
@@ -751,13 +736,12 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
                 aiErrorMessage: msg,
               ),
             );
-            _updateQueuedImage(
-              item.id,
-              (cur) => cur.copyWith(
-                status: QueuedImageUploadStatus.analysisFailed,
-                error: msg,
-              ),
-            );
+          } finally {
+            if (mounted) {
+              setState(() {
+                _analyzingImageIds.remove(createdImage.imageId);
+              });
+            }
           }
         }
       } catch (uploadErr) {
@@ -1260,10 +1244,10 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
                 : 'Đã tạo chỗ nghỉ thành công.');
       });
 
-      widget.onSaved?.call();
-
+      // Giải thuật trì hoãn gọi `onSaved` sau khi hộp thoại thành công đóng:
+      // Tránh việc widget cha gỡ form ngay lập tức gây gọi `showDialog`/`setState` trên State đã bị dispose.
       if (mounted) {
-        _showSuccessDialog(
+        await _showSuccessDialog(
           title: _titleController.text.trim().isNotEmpty
               ? _titleController.text.trim()
               : 'Chỗ nghỉ The Palm Villa',
@@ -1271,6 +1255,7 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
           isEditMode: wasAlreadyEditMode,
         );
       }
+      widget.onSaved?.call();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -1362,9 +1347,8 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
           )
         : SingleChildScrollView(
             primary: false,
-            physics: widget.embedded
-                ? const NeverScrollableScrollPhysics()
-                : null,
+            physics:
+                widget.embedded ? const NeverScrollableScrollPhysics() : null,
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
             child: Center(
               child: ConstrainedBox(
@@ -1457,7 +1441,8 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
               elevation: 0,
               leading: IconButton(
                 constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                icon: const Icon(LucideIcons.arrowLeft, color: AppColors.textPrimary),
+                icon: const Icon(LucideIcons.arrowLeft,
+                    color: AppColors.textPrimary),
                 onPressed: () {
                   if (_effectiveStepMode && _currentStep > 0) {
                     _goToPrevStep();
@@ -1923,7 +1908,7 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
               controller: _latController,
               keyboardType:
                   const TextInputType.numberWithOptions(decimal: true),
-              decoration: _fieldDecoration('Vĩ độ (Latitude: 10.30 – 10.48) *'),
+              decoration: _fieldDecoration('Vĩ độ (Latitude: 10.28 – 10.50) *'),
             );
             final lngField = TextFormField(
               key: const Key('listing_lng_input'),
@@ -1931,7 +1916,7 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
               keyboardType:
                   const TextInputType.numberWithOptions(decimal: true),
               decoration:
-                  _fieldDecoration('Kinh độ (Longitude: 106.98 – 107.20) *'),
+                  _fieldDecoration('Kinh độ (Longitude: 107.00 – 107.26) *'),
             );
             if (isWide) {
               return Row(
@@ -1972,16 +1957,24 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
     );
   }
 
+  // Giải thuật bộ đếm tăng/giảm hỗ trợ cả bước nguyên (`step = 1`) và bước thập phân (`step = 0.5` cho phòng tắm).
   Widget _buildAirbnbCounterRow({
     required String label,
     required String subtitle,
     required IconData icon,
     required TextEditingController controller,
     required Key textKey,
-    required int min,
-    required int max,
+    required double min,
+    required double max,
+    double step = 1.0,
   }) {
-    final currentVal = int.tryParse(controller.text.trim()) ?? min;
+    final currentVal = double.tryParse(controller.text.trim()) ?? min;
+    String formatStepValue(double v) {
+      if ((v - v.roundToDouble()).abs() < 0.001) {
+        return '${v.round()}';
+      }
+      return v.toStringAsFixed(1);
+    }
 
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 10),
@@ -2026,21 +2019,23 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
                 : AppColors.textDisabled,
             onPressed: currentVal > min
                 ? () {
-                    final next = currentVal - 1;
+                    final next = (currentVal - step).clamp(min, max);
                     setState(() {
-                      controller.text = '$next';
+                      controller.text = formatStepValue(next);
                     });
                   }
                 : null,
           ),
           SizedBox(
-            width: 40,
+            width: 44,
             child: TextFormField(
               key: textKey,
               controller: controller,
               textAlign: TextAlign.center,
               textAlignVertical: TextAlignVertical.center,
-              keyboardType: TextInputType.number,
+              keyboardType: step < 1
+                  ? const TextInputType.numberWithOptions(decimal: true)
+                  : TextInputType.number,
               style: const TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.w700,
@@ -2069,9 +2064,9 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
                 : AppColors.textDisabled,
             onPressed: currentVal < max
                 ? () {
-                    final next = currentVal + 1;
+                    final next = (currentVal + step).clamp(min, max);
                     setState(() {
-                      controller.text = '$next';
+                      controller.text = formatStepValue(next);
                     });
                   }
                 : null,
@@ -2118,12 +2113,13 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
             );
             final bathStepper = _buildAirbnbCounterRow(
               label: 'Phòng tắm (WC)',
-              subtitle: 'Số phòng vệ sinh',
+              subtitle: 'Hỗ trợ bước 0.5 phòng tắm',
               icon: LucideIcons.bath,
               controller: _bathroomsController,
               textKey: const Key('listing_bathrooms_input'),
-              min: 1,
+              min: 0.5,
               max: 20,
+              step: 0.5,
             );
 
             if (isWide) {
@@ -2593,6 +2589,13 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
     );
   }
 
+  // Giải thuật trích xuất mã tiện nghi nhất quán (`amenityId` hoặc `id`) giữa màn hình chọn và bước Xem lại.
+  int _parseAmenityId(Map<String, dynamic> amenity) {
+    final rawId = amenity['amenityId'] ?? amenity['id'];
+    if (rawId is num) return rawId.toInt();
+    return int.tryParse('${rawId ?? ''}') ?? 0;
+  }
+
   Widget _buildAmenitiesCard() {
     return _SectionCard(
       title: 'Tiện nghi',
@@ -2608,10 +2611,7 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
             spacing: 8,
             runSpacing: 8,
             children: _availableAmenities.map((amenity) {
-              final rawId = amenity['amenityId'] ?? amenity['id'];
-              final id = rawId is num
-                  ? rawId.toInt()
-                  : (int.tryParse('${rawId ?? ''}') ?? 0);
+              final id = _parseAmenityId(amenity);
               final name =
                   (amenity['name'] ?? amenity['label'] ?? 'Tiện nghi #$id')
                       .toString();
@@ -2954,6 +2954,17 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
                     color: statusColor,
                   ),
                 ),
+                if (image.aiErrorMessage != null &&
+                    image.aiErrorMessage!.trim().isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    image.aiErrorMessage!.trim(),
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Color(0xFFBE123C),
+                    ),
+                  ),
+                ],
                 if (image.roomType != null &&
                     image.roomType!.trim().isNotEmpty) ...[
                   const SizedBox(height: 2),
@@ -3414,13 +3425,13 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
     });
   }
 
-  void _showSuccessDialog({
+  Future<void> _showSuccessDialog({
     required String title,
     required String listingId,
     required bool isEditMode,
-  }) {
+  }) async {
     if (!mounted) return;
-    showDialog<void>(
+    await showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (dialogCtx) => AlertDialog(
@@ -3686,8 +3697,8 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
     final totalImages = _existingImages.length + _queuedImages.length;
 
     final selectedAmenitiesList = _availableAmenities
-        .where((a) => _selectedAmenityIds.contains(a['amenityId']))
-        .map((a) => a['name']?.toString() ?? '')
+        .where((a) => _selectedAmenityIds.contains(_parseAmenityId(a)))
+        .map((a) => (a['name'] ?? a['label'] ?? '').toString())
         .where((n) => n.isNotEmpty)
         .toList();
 
@@ -4182,123 +4193,161 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
 
   Widget _buildStepFooterActions() {
     final isLastStep = _currentStep == _steps.length - 1;
+    final canSubmitForApproval = !_isEditMode ||
+        _initialCreateStatus == HostListingStatus.draft ||
+        _initialCreateStatus == HostListingStatus.pendingApproval ||
+        _initialCreateStatus == HostListingStatus.rejected;
 
     return Padding(
       padding: EdgeInsets.only(top: 20, bottom: widget.embedded ? 40 : 28),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: OutlinedButton(
+          if (isLastStep && canSubmitForApproval) ...[
+            OutlinedButton.icon(
+              key: const Key('listing_submit_approval_btn'),
               style: OutlinedButton.styleFrom(
-                minimumSize: const Size(0, 50),
+                minimumSize: const Size(double.infinity, 48),
                 backgroundColor: AppColors.surfaceBase,
                 foregroundColor: AppColors.textPrimary,
                 side: const BorderSide(color: AppColors.border),
                 shape: const StadiumBorder(),
-                padding: const EdgeInsets.symmetric(horizontal: 16),
               ),
-              onPressed: _saving ? null : _goToPrevStep,
-              child: const Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    LucideIcons.arrowLeft,
-                    size: 16,
-                    color: AppColors.iconStrong,
-                  ),
-                  SizedBox(width: 8),
-                  Flexible(
-                    child: Text(
-                      'Quay lại',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textPrimary,
+              onPressed: _saving
+                  ? null
+                  : () => _submitForm(
+                        targetStatus: HostListingStatus.pendingApproval,
                       ),
-                    ),
-                  ),
-                ],
+              icon: const Icon(
+                LucideIcons.send,
+                size: 16,
+                color: AppColors.iconStrong,
+              ),
+              label: const Text(
+                'Lưu & Gửi duyệt',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
               ),
             ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: isLastStep
-                ? ElevatedButton.icon(
-                    key: const Key('listing_save_btn'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      foregroundColor: Colors.white,
-                      minimumSize: const Size(0, 50),
-                      elevation: 0,
-                      shape: const StadiumBorder(),
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                    ),
-                    onPressed: _saving ? null : () => _submitForm(),
-                    icon: _saving
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Icon(
-                            LucideIcons.check,
-                            size: 17,
-                            color: Colors.white,
-                          ),
-                    label: Text(
-                      _saving
-                          ? 'Đang lưu...'
-                          : (_isEditMode ? 'Cập nhật ngay' : 'Lưu chỗ nghỉ'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 15,
-                      ),
-                    ),
-                  )
-                : ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      foregroundColor: Colors.white,
-                      minimumSize: const Size(0, 50),
-                      elevation: 0,
-                      shape: const StadiumBorder(),
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                    ),
-                    onPressed: _goToNextStep,
-                    child: const Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(
-                          child: Text(
-                            'Tiếp tục',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 15,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                        SizedBox(width: 8),
-                        Icon(
-                          LucideIcons.arrowRight,
-                          size: 16,
-                          color: Colors.white,
-                        ),
-                      ],
-                    ),
+            const SizedBox(height: 10),
+          ],
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 50),
+                    backgroundColor: AppColors.surfaceBase,
+                    foregroundColor: AppColors.textPrimary,
+                    side: const BorderSide(color: AppColors.border),
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
                   ),
+                  onPressed: _saving ? null : _goToPrevStep,
+                  child: const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        LucideIcons.arrowLeft,
+                        size: 16,
+                        color: AppColors.iconStrong,
+                      ),
+                      SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          'Quay lại',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: isLastStep
+                    ? ElevatedButton.icon(
+                        key: const Key('listing_save_btn'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          foregroundColor: Colors.white,
+                          minimumSize: const Size(0, 50),
+                          elevation: 0,
+                          shape: const StadiumBorder(),
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                        ),
+                        onPressed: _saving ? null : () => _submitForm(),
+                        icon: _saving
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(
+                                LucideIcons.check,
+                                size: 17,
+                                color: Colors.white,
+                              ),
+                        label: Text(
+                          _saving
+                              ? 'Đang lưu...'
+                              : (_isEditMode
+                                  ? 'Cập nhật ngay'
+                                  : 'Lưu chỗ nghỉ'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 15,
+                          ),
+                        ),
+                      )
+                    : ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          foregroundColor: Colors.white,
+                          minimumSize: const Size(0, 50),
+                          elevation: 0,
+                          shape: const StadiumBorder(),
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                        ),
+                        onPressed: _goToNextStep,
+                        child: const Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                'Tiếp tục',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 15,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                            SizedBox(width: 8),
+                            Icon(
+                              LucideIcons.arrowRight,
+                              size: 16,
+                              color: Colors.white,
+                            ),
+                          ],
+                        ),
+                      ),
+              ),
+            ],
           ),
         ],
       ),
