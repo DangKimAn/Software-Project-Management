@@ -87,7 +87,23 @@ void main(List<String> args) {
       'badCertificateCallback TLS bypass in production lib/':
           RegExp(r'\bbadCertificateCallback\b'),
       'seed_villas mock import in production lib/': RegExp(r'\bseed_villas\b'),
+      'Hardcoded mock revenue 12500000 in production lib/':
+          RegExp(r'\b12500000\b'),
+      'Hardcoded mock payout 68.880.000 in production lib/':
+          RegExp(r'68\.880\.000'),
+      'Hardcoded mock phone 0987 654 321 in production lib/':
+          RegExp(r'0987\s+654\s+321'),
+      'Hardcoded mock bank Vietcombank 6868 in production lib/':
+          RegExp(r'Vietcombank\s*(?:••••|\()\s*6868'),
+      'Hardcoded personal Google Sheet email in production lib/':
+          RegExp(r'athanhnee@gmail\.com', caseSensitive: false),
     };
+
+    // Giải thuật kiểm tra ép kiểu tiền tệ không an toàn (`as num`) trong thư mục Host:
+    // JSON tiền tệ từ MySQL DECIMAL thường có dạng chuỗi ("1200000.00"), buộc phải dùng `parseHostAmount(...)`.
+    final unsafeHostCurrencyCastRegex = RegExp(
+      r'''\[['"](?:totalPrice|totalAmount|basePrice|hostPayout|grossRevenue|hostRevenue|refundedAmount)['"]\]\s*as\s+num\b''',
+    );
 
     final offBrandColorRegex = RegExp(
       r'0xFF(?:06B6D4|0891B2|ECFEFF|22D3EE|67E8F9)\b',
@@ -107,10 +123,37 @@ void main(List<String> args) {
         }
       }
 
+      if (path.contains('/lib/features/host/') &&
+          unsafeHostCurrencyCastRegex.hasMatch(content)) {
+        criticalViolations.add(
+          '[CURRENCY-CAST] Unsafe direct `as num` currency cast in ${_relPath(path, rootDir)} (use parseHostAmount)',
+        );
+      }
+
       if (offBrandColorRegex.hasMatch(content)) {
         designWarnings.add(
           '[DESIGN-RULE-4] Off-brand Cyan/Teal hex color found in ${_relPath(path, rootDir)} (expected Coral #FF385C / #FFF1F3)',
         );
+      }
+    }
+
+    // Giải thuật phát hiện trùng khóa hằng `ValueKey` trên nhiều `GoRoute` trong `app_router.dart`
+    // (ngăn lỗi crash `Duplicate Page.key` khi chuyển tab Host/Admin từ thông báo hoặc deep link).
+    final appRouterFile = File('${rootDir.path}/lib/app/router/app_router.dart');
+    if (appRouterFile.existsSync()) {
+      final routerSource = appRouterFile.readAsStringSync();
+      final keyCounts = <String, int>{};
+      final valueKeyRegex = RegExp(r'''ValueKey\(\s*['"]([^'"]+)['"]\s*\)''');
+      for (final m in valueKeyRegex.allMatches(routerSource)) {
+        final keyVal = m.group(1)!;
+        keyCounts[keyVal] = (keyCounts[keyVal] ?? 0) + 1;
+      }
+      for (final entry in keyCounts.entries) {
+        if (entry.value > 1) {
+          criticalViolations.add(
+            "[ROUTER-PAGE-KEY] Duplicate constant ValueKey('${entry.key}') used ${entry.value} times in lib/app/router/app_router.dart",
+          );
+        }
       }
     }
   }
