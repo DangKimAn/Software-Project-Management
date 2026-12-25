@@ -20,6 +20,10 @@ class _SecureStorageMemoryCache {
   bool refreshTokenLoaded = false;
   String? refreshToken;
 
+  /// Khi `true` (người dùng bỏ chọn "Ghi nhớ đăng nhập"), token chỉ lưu trên RAM phiên hiện hành
+  /// và không ghi xuống ổ đĩa để tắt ứng dụng tự động kết thúc phiên.
+  bool ephemeralOnly = false;
+
   void clearAll() {
     authTokenLoaded = true;
     authToken = null;
@@ -59,11 +63,32 @@ class SecureStorageService {
             ),
         _cache = _SecureStorageMemoryCache();
 
+  /// Cấu hình chế độ phiên tạm thời trên RAM (phục vụ tùy chọn "Ghi nhớ đăng nhập" trên `LoginScreen`):
+  /// Khi `ephemeralOnly == true`, xóa token lưu đĩa hiện hữu và chỉ giữ token trong bộ nhớ phiên.
+  Future<void> setEphemeralOnly(bool ephemeralOnly) async {
+    final cache = _cache;
+    if (cache != null) {
+      cache.ephemeralOnly = ephemeralOnly;
+    }
+    if (ephemeralOnly) {
+      await Future.wait([
+        _storage.delete(key: AppConstants.storageAuthTokenKey),
+        _storage.delete(key: AppConstants.storageRefreshCookieKey),
+        _storage.delete(key: AppConstants.storageRefreshTokenKey),
+      ]);
+    }
+  }
+
+  bool get isEphemeralOnly => _cache?.ephemeralOnly ?? false;
+
   Future<void> saveAuthToken(String token) async {
     final cache = _cache;
     if (cache != null) {
       cache.authToken = token;
       cache.authTokenLoaded = true;
+      if (cache.ephemeralOnly) {
+        return;
+      }
     }
     await _storage.write(key: AppConstants.storageAuthTokenKey, value: token);
   }
@@ -106,6 +131,9 @@ class SecureStorageService {
     if (cache != null) {
       cache.refreshCookie = trimmed;
       cache.refreshCookieLoaded = true;
+      if (cache.ephemeralOnly) {
+        return;
+      }
     }
     await _storage.write(
       key: AppConstants.storageRefreshCookieKey,
@@ -152,6 +180,9 @@ class SecureStorageService {
     if (cache != null) {
       cache.refreshToken = trimmed;
       cache.refreshTokenLoaded = true;
+      if (cache.ephemeralOnly) {
+        return;
+      }
     }
     await _storage.write(
       key: AppConstants.storageRefreshTokenKey,
@@ -188,7 +219,10 @@ class SecureStorageService {
 
   /// Clears all authentication & refresh tokens/cookies on logout or session expiration.
   Future<void> clearAuthSession() async {
-    _cache?.clearAll();
+    if (_cache != null) {
+      _cache.ephemeralOnly = false;
+      _cache.clearAll();
+    }
     await Future.wait([
       deleteAuthToken(),
       deleteRefreshCookie(),

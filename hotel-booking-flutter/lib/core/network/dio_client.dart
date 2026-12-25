@@ -846,9 +846,19 @@ class DioClient {
           reqOptions.cancelToken?.isCancelled != true) {
         final nextExtra = Map<String, dynamic>.from(reqOptions.extra)
           ..['retryCount'] = currentRetryCount + 1;
+        final nextCancelToken =
+            reqOptions.cancelToken ?? createSessionCancelToken();
+        // Theo dõi lại `CancelToken` trước khi gửi yêu cầu retry 429/5xx để `logout()` hoặc tìm kiếm mới vẫn hủy được.
+        _activeSessionCancelTokens.add(nextCancelToken);
+        final requestKey = (nextExtra['requestKey'] ?? nextExtra['cancelKey'])
+            ?.toString()
+            .trim();
+        if (requestKey != null && requestKey.isNotEmpty) {
+          _keyedCancelTokens[requestKey] = nextCancelToken;
+        }
         final retryOptions = reqOptions.copyWith(
           extra: nextExtra,
-          cancelToken: reqOptions.cancelToken ?? createSessionCancelToken(),
+          cancelToken: nextCancelToken,
         );
         try {
           final retryResponse = await _dio.fetch<dynamic>(retryOptions);
@@ -942,8 +952,17 @@ class DioClient {
     } catch (e) {
       final wasAbortedByLogout = _sessionEpoch != epochAtStart ||
           (e is DioException && e.type == DioExceptionType.cancel);
+      // Giải thuật bảo vệ phiên khỏi bị đăng xuất oan khi mất mạng hoặc máy chủ bận (429/5xx):
+      // Chỉ xóa phiên lưu trữ và phát sự kiện `SESSION_EXPIRED` khi máy chủ từ chối rõ ràng Refresh Token
+      // (`401`/`403`/`400` hoặc phản hồi 2xx không chứa access token mới).
+      final statusCode = e is DioException ? e.response?.statusCode : null;
+      final isDefinitiveRejection =
+          (e is AuthFailure && e.code == 'SESSION_EXPIRED') ||
+              statusCode == 401 ||
+              statusCode == 403 ||
+              statusCode == 400;
 
-      if (!wasAbortedByLogout) {
+      if (!wasAbortedByLogout && isDefinitiveRejection) {
         await _secureStorage?.clearAuthSession();
         _notifySessionExpired();
       }

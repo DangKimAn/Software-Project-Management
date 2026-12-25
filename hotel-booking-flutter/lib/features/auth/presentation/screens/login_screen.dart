@@ -88,6 +88,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     });
 
     try {
+      // Áp dụng tùy chọn "Ghi nhớ đăng nhập": nếu bỏ chọn, chỉ giữ phiên trên RAM thay vì lưu xuống đĩa.
+      await ref.read(secureStorageProvider).setEphemeralOnly(!_rememberMe);
       final user = await ref.read(authNotifierProvider.notifier).login(
             _identifierController.text.trim(),
             _passwordController.text,
@@ -115,6 +117,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     });
 
     try {
+      await ref.read(secureStorageProvider).setEphemeralOnly(!_rememberMe);
       final user =
           await ref.read(authNotifierProvider.notifier).signInWithGoogle();
       if (mounted) {

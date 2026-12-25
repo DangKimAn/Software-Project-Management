@@ -25,6 +25,7 @@ class ResponseMemoryCache {
   final Map<String, _CacheEntry<dynamic>> _entries =
       <String, _CacheEntry<dynamic>>{};
   final Map<String, Future<dynamic>> _inFlight = <String, Future<dynamic>>{};
+  int _generation = 0;
 
   ResponseMemoryCache({this.maxEntries = 100});
 
@@ -73,13 +74,15 @@ class ResponseMemoryCache {
       }
     }
 
+    // Chụp thế hệ `_generation` trước khi gọi mạng để request đang bay không ghi đè dữ liệu cũ sau khi `clear()`/`invalidatePrefix()` đã chạy.
+    final generationAtStart = _generation;
     final future = fetcher();
     if (!bypassCache) {
       _inFlight[key] = future;
     }
     try {
       final result = await future;
-      if (result != null) {
+      if (result != null && generationAtStart == _generation) {
         put<T>(key, result, ttl);
       }
       return result;
@@ -90,13 +93,15 @@ class ResponseMemoryCache {
     }
   }
 
-  /// Xóa mọi mục bộ nhớ đệm có khóa bắt đầu bằng `prefix`.
+  /// Xóa mọi mục bộ nhớ đệm có khóa bắt đầu bằng `prefix` và tăng thế hệ chống ghi đè trễ.
   void invalidatePrefix(String prefix) {
+    _generation++;
     _entries.removeWhere((k, _) => k.startsWith(prefix));
   }
 
-  /// Xóa sạch toàn bộ bộ nhớ đệm và trạng thái yêu cầu đang bay.
+  /// Xóa sạch toàn bộ bộ nhớ đệm, tăng thế hệ chống ghi đè trễ và dọn trạng thái yêu cầu đang bay.
   void clear() {
+    _generation++;
     _entries.clear();
     _inFlight.clear();
   }
