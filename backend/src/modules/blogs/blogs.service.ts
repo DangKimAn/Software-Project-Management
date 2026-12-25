@@ -1,4 +1,4 @@
-import { Op, type Transaction, type WhereOptions } from "sequelize";
+import { Op, UniqueConstraintError, type Transaction, type WhereOptions } from "sequelize";
 
 import { ApiError } from "../../common/api-error";
 import { sanitizeNullableSingleLineText, sanitizeSingleLineText, sanitizeText } from "../../common/sanitization";
@@ -88,6 +88,38 @@ const normalizeTags = (tags?: string[]) => {
         if (result.length >= 20) break;
     }
     return result;
+};
+
+/**
+ * Giải thuật làm sạch tiêu đề bài viết và từ chối (`422`) nếu rỗng sau khi loại bỏ thẻ HTML/XSS.
+ */
+const normalizeTitle = (value: string) => {
+    const title = sanitizeSingleLineText(value);
+    if (!title) {
+        throw new ApiError(422, "Validation error", [
+            {
+                path: "title",
+                msg: "title cannot be empty after sanitization",
+            },
+        ]);
+    }
+    return title;
+};
+
+/**
+ * Giải thuật làm sạch đoạn tóm tắt bài viết và từ chối (`422`) nếu rỗng sau khi loại bỏ thẻ HTML/XSS.
+ */
+const normalizeExcerpt = (value: string) => {
+    const excerpt = sanitizeText(value);
+    if (!excerpt) {
+        throw new ApiError(422, "Validation error", [
+            {
+                path: "excerpt",
+                msg: "excerpt cannot be empty after sanitization",
+            },
+        ]);
+    }
+    return excerpt;
 };
 
 /**
@@ -222,13 +254,18 @@ const buildSearchWhere = (query: ListBlogsQuery): WhereOptions => {
 };
 
 /**
- * Giải thuật tìm kiếm hoặc khởi tạo mới chuyên mục bài viết (`BlogCategory`) trong giao dịch CSDL kèm sinh `slug` chuẩn hóa từ tên chuyên mục.
+ * Giải thuật tìm kiếm hoặc khởi tạo mới chuyên mục bài viết (`BlogCategory`) trong giao dịch CSDL chống trùng slug và chống race condition:
+ * Tra cứu theo cả `name` lẫn `slug` chuẩn hóa trước khi tạo mới, và bắt `UniqueConstraintError` để truy vấn lại bản ghi vừa được tạo song song.
  */
 const ensureCategory = async (name: string, transaction?: Transaction) => {
     const normalizedName = normalizeCategory(name);
+    const categorySlug = slugify(normalizedName);
     const existing = await BlogCategory.findOne({
         where: {
-            name: normalizedName,
+            [Op.or]: [
+                { name: normalizedName },
+                { slug: categorySlug },
+            ],
         },
         transaction,
     });
@@ -237,13 +274,31 @@ const ensureCategory = async (name: string, transaction?: Transaction) => {
         return existing;
     }
 
-    return BlogCategory.create(
-        {
-            name: normalizedName,
-            slug: slugify(normalizedName),
-        },
-        { transaction },
-    );
+    try {
+        return await BlogCategory.create(
+            {
+                name: normalizedName,
+                slug: categorySlug,
+            },
+            { transaction },
+        );
+    } catch (error) {
+        if (error instanceof UniqueConstraintError) {
+            const raced = await BlogCategory.findOne({
+                where: {
+                    [Op.or]: [
+                        { name: normalizedName },
+                        { slug: categorySlug },
+                    ],
+                },
+                transaction,
+            });
+            if (raced) {
+                return raced;
+            }
+        }
+        throw error;
+    }
 };
 
 /**
@@ -386,7 +441,8 @@ export const createAdminBlog = async (
 ) => {
     assertAdmin(admin);
 
-    const title = sanitizeSingleLineText(input.title);
+    const title = normalizeTitle(input.title);
+    const excerpt = normalizeExcerpt(input.excerpt);
     const slug = slugify(input.slug ?? title);
     const content = normalizeContent(input.content);
     const status = input.status ?? "published";
@@ -397,9 +453,8 @@ export const createAdminBlog = async (
             : null
         : parsedPublishedAt;
 
-    await assertUniqueSlug(slug);
-
     return sequelize.transaction(async (transaction) => {
+        await assertUniqueSlug(slug, undefined, transaction);
         const category = await ensureCategory(input.category, transaction);
         const blog = await Blog.create(
             {
@@ -409,7 +464,7 @@ export const createAdminBlog = async (
                 categoryName: category.name,
                 readTime: sanitizeNullableSingleLineText(input.readTime),
                 location: sanitizeNullableSingleLineText(input.location),
-                excerpt: sanitizeText(input.excerpt),
+                excerpt,
                 coverImage: sanitizeNullableSingleLineText(input.coverImage),
                 content,
                 tags: normalizeTags(input.tags),
@@ -430,8 +485,8 @@ export const createAdminBlog = async (
 
 /**
  * Giải thuật cập nhật bài viết quản trị trong giao dịch CSDL:
- * Kiểm tra chống trùng lặp khi thay đổi `slug`, đồng bộ lại chuyên mục nếu đổi tên, tự động gán mốc `publishedAt` lần đầu khi chuyển sang `published`,
- * làm sạch chống XSS toàn bộ trường văn bản và ghi audit log các trường biến đổi.
+ * Kiểm tra chống trùng lặp khi thay đổi `slug` ngay trong transaction, từ chối `title`/`excerpt` rỗng sau lọc XSS,
+ * đồng bộ lại chuyên mục nếu đổi tên, tự động gán mốc `publishedAt` lần đầu khi chuyển sang `published` và ghi audit log.
  */
 export const updateAdminBlog = async (
     admin: AuthenticatedUser,
@@ -441,26 +496,28 @@ export const updateAdminBlog = async (
 ) => {
     assertAdmin(admin);
 
-    const blog = await Blog.findOne({
-        where: {
-            blogId,
-            deletedAt: {
-                [Op.is]: null,
-            },
-        },
-    });
-
-    if (!blog) {
-        throw new ApiError(404, "Blog not found");
-    }
-
-    const nextSlug = input.slug !== undefined ? slugify(input.slug) : undefined;
-
-    if (nextSlug && nextSlug !== blog.slug) {
-        await assertUniqueSlug(nextSlug, blog.blogId);
-    }
-
     return sequelize.transaction(async (transaction) => {
+        const blog = await Blog.findOne({
+            where: {
+                blogId,
+                deletedAt: {
+                    [Op.is]: null,
+                },
+            },
+            transaction,
+            lock: transaction.LOCK?.UPDATE,
+        });
+
+        if (!blog) {
+            throw new ApiError(404, "Blog not found");
+        }
+
+        const nextSlug = input.slug !== undefined ? slugify(input.slug) : undefined;
+
+        if (nextSlug && nextSlug !== blog.slug) {
+            await assertUniqueSlug(nextSlug, blog.blogId, transaction);
+        }
+
         if (input.category !== undefined) {
             const category = await ensureCategory(input.category, transaction);
             blog.categoryId = category.categoryId;
@@ -468,10 +525,10 @@ export const updateAdminBlog = async (
         }
 
         if (nextSlug) blog.slug = nextSlug;
-        if (input.title !== undefined) blog.title = sanitizeSingleLineText(input.title);
+        if (input.title !== undefined) blog.title = normalizeTitle(input.title);
         if (input.readTime !== undefined) blog.readTime = sanitizeNullableSingleLineText(input.readTime);
         if (input.location !== undefined) blog.location = sanitizeNullableSingleLineText(input.location);
-        if (input.excerpt !== undefined) blog.excerpt = sanitizeText(input.excerpt);
+        if (input.excerpt !== undefined) blog.excerpt = normalizeExcerpt(input.excerpt);
         if (input.coverImage !== undefined) blog.coverImage = sanitizeNullableSingleLineText(input.coverImage);
         if (input.content !== undefined) blog.content = normalizeContent(input.content);
         if (input.tags !== undefined) blog.tags = normalizeTags(input.tags);
@@ -501,7 +558,8 @@ export const updateAdminBlog = async (
 
 /**
  * Giải thuật xóa mềm bài viết quản trị trong giao dịch CSDL:
- * Hạ trạng thái về `draft`, đánh dấu `deletedAt` để ẩn khỏi truy vấn công khai lẫn quản trị mà vẫn bảo toàn dữ liệu đối soát kiểm toán.
+ * Hạ trạng thái về `draft`, gắn hậu tố `--deleted-${blogId}` cho `slug` để giải phóng đường dẫn tĩnh cho bài mới,
+ * đánh dấu `deletedAt` và ghi nhật ký kiểm toán.
  */
 export const deleteAdminBlog = async (
     admin: AuthenticatedUser,
@@ -510,24 +568,31 @@ export const deleteAdminBlog = async (
 ) => {
     assertAdmin(admin);
 
-    const blog = await Blog.findOne({
-        where: {
-            blogId,
-            deletedAt: {
-                [Op.is]: null,
-            },
-        },
-    });
-
-    if (!blog) {
-        throw new ApiError(404, "Blog not found");
-    }
-
     await sequelize.transaction(async (transaction) => {
+        const blog = await Blog.findOne({
+            where: {
+                blogId,
+                deletedAt: {
+                    [Op.is]: null,
+                },
+            },
+            transaction,
+            lock: transaction.LOCK?.UPDATE,
+        });
+
+        if (!blog) {
+            throw new ApiError(404, "Blog not found");
+        }
+
+        const originalSlug = blog.slug;
+        const deletedSuffix = `--deleted-${blog.blogId}`;
+        if (!blog.slug.endsWith(deletedSuffix)) {
+            blog.slug = `${blog.slug.slice(0, Math.max(1, 255 - deletedSuffix.length))}${deletedSuffix}`;
+        }
         blog.status = "draft";
         blog.deletedAt = new Date();
         blog.updatedByUserId = Number(admin.id);
         await blog.save({ transaction });
-        await writeBlogAudit(admin, "blog.delete", blog.blogId, { slug: blog.slug }, context, transaction);
+        await writeBlogAudit(admin, "blog.delete", blog.blogId, { slug: originalSlug }, context, transaction);
     });
 };

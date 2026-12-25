@@ -1,4 +1,4 @@
-import { Op, QueryTypes } from "sequelize";
+import { Op, QueryTypes, type Transaction } from "sequelize";
 
 import { ApiError } from "../../common/api-error";
 import sequelize from "../../config/database";
@@ -243,24 +243,41 @@ const normalizeOptionalResolution = (value?: string | null, field = "resolution"
 };
 
 /**
- * Giải thuật xác thực sự tồn tại hợp lệ của đối tượng bị báo cáo (`listing`, `user`, `review`, `booking`):
- * riêng đối với `booking`, bắt buộc người gửi báo cáo phải là một trong hai bên tham gia giao dịch (`guestUserId` hoặc `hostUserId`).
+ * Giải thuật xác thực sự tồn tại hợp lệ của đối tượng bị báo cáo (`listing`, `user`, `review`, `message`, `booking`) trong phạm vi `transaction`:
+ * - Chặn tự báo cáo chính mình, chỗ nghỉ của mình, đánh giá của mình hoặc tin nhắn do chính mình gửi (`422`).
+ * - Đối với `booking` và `message`, bắt buộc người báo cáo là thành viên hợp lệ tham gia giao dịch/hội thoại (`403`).
  */
-const assertTargetExists = async (targetType: ReportTargetType, targetId: number, reporterId: number) => {
+const assertTargetExists = async (
+    targetType: ReportTargetType,
+    targetId: number,
+    reporterId: number,
+    transaction?: Transaction,
+) => {
     if (targetType === "listing") {
         const listing = await Listing.findOne({
-            listingId: targetId,
-            deletedAt: null,
+            where: {
+                listingId: targetId,
+                deletedAt: null,
+            },
+            transaction,
         });
 
         if (!listing) {
             throw new ApiError(404, "Listing not found");
         }
 
+        if (listing.hostId != null && Number(listing.hostId) === reporterId) {
+            throw new ApiError(422, "Chủ nhà không thể tự báo cáo chỗ nghỉ của chính mình");
+        }
+
         return;
     }
 
     if (targetType === "user") {
+        if (targetId === reporterId) {
+            throw new ApiError(422, "Bạn không thể tự báo cáo chính mình");
+        }
+
         const user = await User.findById(targetId);
 
         if (!user || user.deletedAt || user.status === "deleted") {
@@ -272,13 +289,20 @@ const assertTargetExists = async (targetType: ReportTargetType, targetId: number
 
     if (targetType === "review") {
         const review = await Review.findOne({
-            reviewId: targetId,
-            isVisible: true,
-            deletedAt: null,
+            where: {
+                reviewId: targetId,
+                isVisible: true,
+                deletedAt: null,
+            },
+            transaction,
         });
 
         if (!review) {
             throw new ApiError(404, "Review not found");
+        }
+
+        if (review.reviewerUserId != null && Number(review.reviewerUserId) === reporterId) {
+            throw new ApiError(422, "Bạn không thể tự báo cáo đánh giá của chính mình");
         }
 
         return;
@@ -286,21 +310,27 @@ const assertTargetExists = async (targetType: ReportTargetType, targetId: number
 
     if (targetType === "message") {
         // Giải thuật xác thực báo cáo tin nhắn vi phạm (TC-095):
-        // Kiểm tra tin nhắn tồn tại và người báo cáo bắt buộc là thành viên hợp lệ trong cuộc hội thoại chứa tin nhắn đó.
+        // Kiểm tra tin nhắn tồn tại, không phải do chính người báo cáo gửi và người báo cáo bắt buộc là thành viên trong hội thoại đó.
         const message = await Message.findOne({
             where: {
                 messageId: targetId,
             },
+            transaction,
         });
 
         if (!message) {
             throw new ApiError(404, "Message not found");
         }
 
+        if (message.senderId != null && Number(message.senderId) === reporterId) {
+            throw new ApiError(422, "Bạn không thể tự báo cáo tin nhắn của chính mình");
+        }
+
         const conversation = await Conversation.findOne({
             where: {
                 conversationId: message.conversationId,
             },
+            transaction,
         });
 
         const isDirectMember =
@@ -312,6 +342,7 @@ const assertTargetExists = async (targetType: ReportTargetType, targetId: number
                     conversationId: message.conversationId,
                     userId: reporterId,
                 },
+                transaction,
             });
             if (!participant) {
                 throw new ApiError(403, "Forbidden");
@@ -322,7 +353,10 @@ const assertTargetExists = async (targetType: ReportTargetType, targetId: number
     }
 
     const booking = await Booking.findOne({
-        bookingId: targetId,
+        where: {
+            bookingId: targetId,
+        },
+        transaction,
     });
 
     if (!booking) {
@@ -337,11 +371,16 @@ const assertTargetExists = async (targetType: ReportTargetType, targetId: number
 };
 
 /**
- * Giải thuật chống gửi báo cáo trùng lặp và giới hạn tần suất (Anti-Spam Rate Limiting):
- * 1. Từ chối (`409 Conflict`) nếu người dùng đang có sẵn một báo cáo ở trạng thái `open` nhắm tới cùng mục tiêu.
+ * Giải thuật chống gửi báo cáo trùng lặp và giới hạn tần suất (Anti-Spam Rate Limiting) trong giao dịch CSDL:
+ * 1. Khóa dòng kiểm tra (`LOCK.UPDATE`) để từ chối (`409 Conflict`) nếu đang có sẵn báo cáo `open` cho cùng mục tiêu.
  * 2. Giới hạn tối đa `maxDuplicateReportsPerTarget` (3 lần) trên cùng mục tiêu trong cửa sổ trượt 24 giờ (`duplicateReportWindowMs`).
  */
-const assertNotReportSpam = async (reporterId: number, targetType: ReportTargetType, targetId: number) => {
+const assertNotReportSpam = async (
+    reporterId: number,
+    targetType: ReportTargetType,
+    targetId: number,
+    transaction?: Transaction,
+) => {
     const existingOpenReport = await Report.findOne({
         where: {
             reporterId,
@@ -349,6 +388,8 @@ const assertNotReportSpam = async (reporterId: number, targetType: ReportTargetT
             targetId,
             status: "open",
         },
+        transaction,
+        lock: transaction?.LOCK?.UPDATE,
     });
 
     if (existingOpenReport) {
@@ -364,6 +405,7 @@ const assertNotReportSpam = async (reporterId: number, targetType: ReportTargetT
                 [Op.gte]: new Date(Date.now() - duplicateReportWindowMs),
             },
         },
+        transaction,
     });
 
     if (recentDuplicateCount >= maxDuplicateReportsPerTarget) {
@@ -377,8 +419,8 @@ const assertNotReportSpam = async (reporterId: number, targetType: ReportTargetT
 export const createReport = async (user: AuthenticatedUser, input: CreateReportInput) =>
     sequelize.transaction(async (transaction) => {
         const reporterId = getCurrentUserId(user);
-        await assertTargetExists(input.targetType, input.targetId, reporterId);
-        await assertNotReportSpam(reporterId, input.targetType, input.targetId);
+        await assertTargetExists(input.targetType, input.targetId, reporterId, transaction);
+        await assertNotReportSpam(reporterId, input.targetType, input.targetId, transaction);
 
         const report = await Report.create(
             {
@@ -504,6 +546,7 @@ const updateReportStatus = async (
                 reportId,
             },
             transaction,
+            lock: transaction.LOCK?.UPDATE,
         });
 
         if (!report) {
@@ -814,6 +857,7 @@ export const getAdminBookingsReport = async (admin: AuthenticatedUser, query: An
 
     const range = parseAnalyticsRange(query);
     const groupBy = getGroupExpression(range.group, "b.created_at");
+    const listingFilter = query.listingId ? "AND b.listing_id = :listingId" : "";
     const rows = await sequelize.query<BookingAnalyticsRow>(
         `
         SELECT
@@ -837,6 +881,7 @@ export const getAdminBookingsReport = async (admin: AuthenticatedUser, query: An
             ) AS totalAmount
         FROM bookings b
         WHERE b.created_at BETWEEN :from AND :to
+          ${listingFilter}
         GROUP BY ${groupBy}
         ORDER BY ${groupBy} ASC
         `,
@@ -844,6 +889,7 @@ export const getAdminBookingsReport = async (admin: AuthenticatedUser, query: An
             replacements: {
                 from: range.fromDateTime,
                 to: range.toDateTime,
+                ...(query.listingId ? { listingId: query.listingId } : {}),
             },
             type: QueryTypes.SELECT,
         },
@@ -1030,7 +1076,7 @@ export const getAdminHostsReport = async (admin: AuthenticatedUser, query: Analy
         range: { from: range.from, to: range.to },
         group: range.group,
         totals: {
-            totalHosts: Number(snapshot?.activeHosts ?? 0),
+            totalHosts: Number(snapshot?.allHosts ?? 0),
             hostsCreated: series.reduce((total, row) => total + row.hostsCreated, 0),
             activeHosts: Number(snapshot?.activeHosts ?? 0),
             verifiedHosts: Number(snapshot?.verifiedHosts ?? 0),
