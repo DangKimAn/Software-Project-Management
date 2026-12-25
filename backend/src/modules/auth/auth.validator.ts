@@ -38,6 +38,10 @@ const usernameSchema = z.preprocess(
         .min(3, "username must be at least 3 characters")
         .max(30, "username must be at most 30 characters")
         .regex(/^[a-zA-Z0-9._-]+$/, "username may only contain letters, numbers, dots, underscores, or hyphens")
+        .refine(
+            (value) => !value.includes("@") && !/^(0|\+84)[0-9]{9}$/.test(value),
+            "username cannot look like an email or phone number",
+        )
         .optional(),
 );
 
@@ -173,6 +177,7 @@ export const googleLoginBodySchema = z
 export const refreshTokenBodySchema = z
     .object({
         refreshToken: z.string().trim().min(1, "refreshToken is required").optional(),
+        fcmToken: z.string().trim().min(1).max(512).optional(),
     })
     .strip()
     .default({});

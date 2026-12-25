@@ -10,15 +10,28 @@ type SanitizeAndModerateOptions = {
     allowEmpty?: boolean;
 };
 
-const defaultBlockedTerms = [
+/**
+ * Danh sách từ tục không dấu/tiếng Anh được kiểm duyệt trên chuỗi đã tước dấu.
+ * Tuyệt đối không đưa các âm tiết đơn tiếng Việt trùng từ phổ thông khi tước dấu
+ * (như "lon" trùng "lớn", "cac" trùng "các", "dit") vào danh sách tước dấu này.
+ */
+const defaultAsciiBlockedTerms = [
     "fuck",
     "shit",
+    "dit me",
+    "con cac",
+    "cai lon",
+    "mat lon",
+];
+
+/**
+ * Danh sách từ tục tiếng Việt nhạy dấu (phải đối chiếu trên văn bản NFC giữ nguyên dấu trước khi tước dấu)
+ * nhằm chặn chính xác từ vi phạm mà không bắt nhầm "người lớn", "phòng lớn", "các bạn", "các phòng".
+ */
+const defaultDiacriticSensitiveTerms = [
     "địt",
-    "dit",
     "lồn",
-    "lon",
     "cặc",
-    "cac",
 ];
 
 const entityMap: Record<string, string> = {
@@ -83,9 +96,21 @@ const decodeHtmlEntities = (value: string) => {
 };
 
 /**
- * Giải thuật chuẩn hóa văn bản phục vụ đối sánh kiểm duyệt Trust & Safety:
- * - Phân rã tổ hợp Unicode NFD để tước bỏ dấu tiếng Việt (`\p{Diacritic}`), chuyển về chữ thường
- *   và thay mọi chuỗi ký tự phi chữ-số bằng khoảng trắng đơn nhằm phát hiện từ vi phạm bị chèn ký hiệu che giấu.
+ * Giải thuật chuẩn hóa văn bản giữ nguyên dấu tiếng Việt (NFC chữ thường):
+ * - Giữ lại toàn bộ ký tự chữ Unicode có dấu (`\p{L}`) và chữ số (`\p{N}`) để đối sánh chính xác
+ *   từ tục nhạy dấu mà không làm biến dạng từ tiếng Việt hợp lệ ("lớn" khác "lồn", "các" khác "cặc").
+ */
+const normalizePreservingDiacritics = (value: string) =>
+    value
+        .normalize("NFC")
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, " ")
+        .trim();
+
+/**
+ * Giải thuật chuẩn hóa văn bản không dấu phục vụ đối sánh từ tiếng Anh/cụm từ cấu hình động:
+ * - Phân rã tổ hợp Unicode NFD để tước bỏ dấu (`\p{Diacritic}`), chuyển về chữ thường
+ *   và thay mọi chuỗi ký tự phi chữ-số bằng khoảng trắng đơn.
  */
 const normalizeForModeration = (value: string) =>
     value
@@ -96,17 +121,37 @@ const normalizeForModeration = (value: string) =>
         .replace(/[^a-z0-9]+/g, " ")
         .trim();
 
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const hasVietnameseDiacritics = (value: string) =>
+    /[đĐ]/.test(value) || /\p{Diacritic}/u.test(value.normalize("NFD"));
+
 /**
- * Tổng hợp và khử trùng lặp danh sách từ/cụm từ bị chặn từ tập mặc định (`defaultBlockedTerms`)
- * kết hợp cấu hình động `TRUST_SAFETY_BLOCKED_TERMS` (chặn ngôn từ thô tục, lạm dụng hoặc từ khóa lách nền tảng/rò rỉ liên hệ).
+ * Tổng hợp danh sách từ/cụm từ bị chặn tách rõ 2 nhóm:
+ * - Nhóm nhạy dấu (`diacriticTerms`): kiểm tra trên chuỗi NFC còn dấu.
+ * - Nhóm không dấu (`asciiTerms`): kiểm tra trên chuỗi đã chuẩn hóa ASCII.
  */
-const getBlockedTerms = () => {
+const getBlockedTermSets = () => {
     const configuredTerms = (process.env.TRUST_SAFETY_BLOCKED_TERMS ?? "")
         .split(",")
         .map((item) => item.trim())
         .filter(Boolean);
 
-    return Array.from(new Set([...defaultBlockedTerms, ...configuredTerms]));
+    const diacriticTerms = new Set<string>(defaultDiacriticSensitiveTerms);
+    const asciiTerms = new Set<string>(defaultAsciiBlockedTerms);
+
+    for (const term of configuredTerms) {
+        if (hasVietnameseDiacritics(term)) {
+            diacriticTerms.add(term);
+        } else {
+            asciiTerms.add(term);
+        }
+    }
+
+    return {
+        diacriticTerms: Array.from(diacriticTerms),
+        asciiTerms: Array.from(asciiTerms),
+    };
 };
 
 /**
@@ -119,31 +164,42 @@ export const sanitizeUserText = (value: string, mode: TextMode = "multiLine") =>
 };
 
 /**
- * Giải thuật kiểm duyệt chính sách nội dung (Content Policy & Anti-Circumvention Moderation):
- * - Chuẩn hóa không dấu chuỗi văn bản và từng cụm từ cấm trong `getBlockedTerms()`, sau đó đối sánh theo
- *   biểu thức chính quy ranh giới từ `(^|\s)<term>(\s|$)` để tránh bắt nhầm từ ghép hợp lệ (false positive).
- * - Từ chối bằng lỗi `422` khi phát hiện nội dung vi phạm tiêu chuẩn cộng đồng hoặc chính sách an toàn giao dịch.
+ * Giải thuật kiểm duyệt chính sách nội dung (Content Policy & Anti-Circumvention Moderation) 2 tầng:
+ * 1. Tầng nhạy dấu (NFC giữ nguyên dấu): đối chiếu ranh giới từ trên `diacriticTerms` để chặn chính xác
+ *    `"lồn"`, `"cặc"`, `"địt"` mà tuyệt đối không bắt nhầm `"người lớn"`, `"phòng lớn"`, `"các bạn"`.
+ * 2. Tầng không dấu (ASCII): đối chiếu ranh giới từ trên `asciiTerms` (`"fuck"`, `"shit"`, cụm từ tục không dấu
+ *    và các từ khóa cấu hình thêm từ `TRUST_SAFETY_BLOCKED_TERMS`).
+ * - Từ chối bằng lỗi `422` khi phát hiện vi phạm.
  */
 export const assertTextAllowed = (value: string, field: string) => {
-    const normalizedValue = normalizeForModeration(value);
+    const nfcNormalized = normalizePreservingDiacritics(value);
+    const asciiNormalized = normalizeForModeration(value);
 
-    if (!normalizedValue) {
+    if (!nfcNormalized && !asciiNormalized) {
         return;
     }
 
-    const matchedTerm = getBlockedTerms().find((term) => {
-        const normalizedTerm = normalizeForModeration(term);
+    const { diacriticTerms, asciiTerms } = getBlockedTermSets();
 
+    const matchedDiacriticTerm = diacriticTerms.find((term) => {
+        const normalizedTerm = normalizePreservingDiacritics(term);
         if (!normalizedTerm) {
             return false;
         }
-
-        return new RegExp(`(^|\\s)${normalizedTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\s|$)`).test(
-            normalizedValue,
-        );
+        return new RegExp(`(^|\\s)${escapeRegExp(normalizedTerm)}(\\s|$)`, "u").test(nfcNormalized);
     });
 
-    if (matchedTerm) {
+    const matchedAsciiTerm = matchedDiacriticTerm
+        ? null
+        : asciiTerms.find((term) => {
+              const normalizedTerm = normalizeForModeration(term);
+              if (!normalizedTerm) {
+                  return false;
+              }
+              return new RegExp(`(^|\\s)${escapeRegExp(normalizedTerm)}(\\s|$)`).test(asciiNormalized);
+          });
+
+    if (matchedDiacriticTerm || matchedAsciiTerm) {
         throw new ApiError(
             422,
             "Nội dung chứa từ ngữ không phù hợp với tiêu chuẩn cộng đồng.",

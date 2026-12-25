@@ -62,8 +62,18 @@ export const errorHandler: ErrorRequestHandler = (error, req, res, _next) => {
         }
 
         const message = error.expose || !isProduction() ? error.message : "Internal server error";
+        const exposedDetails = error.expose || !isProduction() ? (error.details ?? error.errors) : undefined;
 
-        return sendError(res, error.statusCode, message, error.details ?? error.errors, error.code);
+        return sendError(res, error.statusCode, message, exposedDetails, error.code);
+    }
+
+    // Ánh xạ lỗi Multer tải tệp sang mã HTTP chính xác (413 quá dung lượng / 422 sai trường/số lượng tệp) thay vì rơi về 500.
+    if (error && typeof error === "object" && (error as { name?: unknown }).name === "MulterError") {
+        const multerCode = String((error as { code?: unknown }).code ?? "");
+        if (multerCode === "LIMIT_FILE_SIZE") {
+            return sendError(res, 413, "File size exceeds allowed limit");
+        }
+        return sendError(res, 422, "Invalid file upload payload");
     }
 
     if (error instanceof UniqueConstraintError) {

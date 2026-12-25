@@ -102,7 +102,7 @@ const defaultGoogleAccessTokenVerifier: GoogleIdTokenVerifier = async (accessTok
     try {
         const tokenInfo = await client.getTokenInfo(accessToken);
 
-        if (!tokenInfo || (tokenInfo.aud && tokenInfo.aud !== clientId)) {
+        if (!tokenInfo || !tokenInfo.aud || tokenInfo.aud !== clientId) {
             throw new ApiError(401, "Invalid Google token");
         }
 
@@ -110,6 +110,7 @@ const defaultGoogleAccessTokenVerifier: GoogleIdTokenVerifier = async (accessTok
             headers: {
                 Authorization: `Bearer ${accessToken}`,
             },
+            signal: AbortSignal.timeout(5000),
         });
 
         if (!userInfoRes.ok) {
@@ -279,30 +280,82 @@ export const authenticateWithGoogleToken = async (
             }
 
             if (!existingGoogleLink) {
-                socialAccount = await new SocialAccount({
-                    userId: user._id,
-                    provider: "google",
-                    providerUid: profile.sub,
-                }).save();
+                try {
+                    socialAccount = await new SocialAccount({
+                        userId: user._id,
+                        provider: "google",
+                        providerUid: profile.sub,
+                    }).save();
+                } catch (error) {
+                    const existingAfterRace = await SocialAccount.findOne({
+                        provider: "google",
+                        userId: user._id,
+                    });
+                    if (existingAfterRace && existingAfterRace.providerUid === profile.sub) {
+                        socialAccount = existingAfterRace;
+                    } else if (existingAfterRace) {
+                        throw new ApiError(409, "Google account is already linked to this user");
+                    } else {
+                        throw error;
+                    }
+                }
             } else {
                 socialAccount = existingGoogleLink;
             }
 
             await applyVerifiedGoogleProfile(user, profile);
         } else {
-            user = await createSocialUser({
-                email: normalizedEmail,
-                name: profile.name,
-                role: "guest",
-                emailVerified: true,
-                avatarUrl: profile.picture,
-            });
+            // Giải thuật khởi tạo & liên kết tài khoản Google chống lỗi bấm đúp (Idempotent Race Recovery):
+            // Nếu 2 request đồng thời cùng đăng nhập Google lần đầu cho cùng email/sub, xử lý UniqueConstraintError
+            // bằng cách đọc lại bản ghi vừa tạo và xác minh khớp `providerUid` trước khi cấp phiên.
+            try {
+                user = await createSocialUser({
+                    email: normalizedEmail,
+                    name: profile.name,
+                    role: "guest",
+                    emailVerified: true,
+                    avatarUrl: profile.picture,
+                });
 
-            socialAccount = await new SocialAccount({
-                userId: user._id,
-                provider: "google",
-                providerUid: profile.sub,
-            }).save();
+                socialAccount = await new SocialAccount({
+                    userId: user._id,
+                    provider: "google",
+                    providerUid: profile.sub,
+                }).save();
+            } catch (error) {
+                const racedSocial = await SocialAccount.findOne({
+                    provider: "google",
+                    providerUid: profile.sub,
+                });
+                const racedUser = racedSocial
+                    ? await User.findById(racedSocial.userId)
+                    : await User.findOne({ email: normalizedEmail });
+
+                if (!racedUser) {
+                    throw error;
+                }
+
+                assertUserCanAuthenticate(racedUser);
+                const racedLink =
+                    racedSocial ??
+                    (await SocialAccount.findOne({
+                        provider: "google",
+                        userId: racedUser._id,
+                    }));
+
+                if (racedLink && racedLink.providerUid !== profile.sub) {
+                    throw new ApiError(409, "Google account is already linked to this user");
+                }
+
+                user = racedUser;
+                socialAccount =
+                    racedLink ??
+                    (await new SocialAccount({
+                        userId: racedUser._id,
+                        provider: "google",
+                        providerUid: profile.sub,
+                    }).save());
+            }
         }
     }
 
