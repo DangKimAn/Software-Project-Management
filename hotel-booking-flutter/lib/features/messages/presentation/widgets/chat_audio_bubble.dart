@@ -38,6 +38,17 @@ class ChatAudioBubble extends StatefulWidget {
     return null;
   }
 
+  /// Giải thuật bóc tách thời lượng ghi âm từ chú thích tin nhắn dạng `(MM:SS)` hoặc `(M:SS)` khi trình phát chưa đọc xong metadata.
+  static Duration? parseDurationFromCaption(String? caption) {
+    if (caption == null || caption.trim().isEmpty) return null;
+    final match = RegExp(r'\((\d{1,2}):(\d{2})\)').firstMatch(caption);
+    if (match == null) return null;
+    final mins = int.tryParse(match.group(1) ?? '');
+    final secs = int.tryParse(match.group(2) ?? '');
+    if (mins == null || secs == null || secs >= 60) return null;
+    return Duration(minutes: mins, seconds: secs);
+  }
+
   @override
   State<ChatAudioBubble> createState() => _ChatAudioBubbleState();
 }
@@ -79,9 +90,8 @@ class _ChatAudioBubbleState extends State<ChatAudioBubble> {
       if (!mounted) return;
       setState(() {
         _playerState = state;
-        if (state == PlayerState.playing) {
-          _isLoading = false;
-        } else if (state == PlayerState.completed) {
+        _isLoading = false;
+        if (state == PlayerState.completed || state == PlayerState.stopped) {
           _position = Duration.zero;
         }
       });
@@ -100,6 +110,22 @@ class _ChatAudioBubbleState extends State<ChatAudioBubble> {
         _position = p;
       });
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant ChatAudioBubble oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.audioUrl != widget.audioUrl) {
+      if (ChatAudioBubble._activePlayer == _player) {
+        ChatAudioBubble._activePlayer = null;
+      }
+      unawaited(_player.stop().catchError((_) {}));
+      _playerState = PlayerState.stopped;
+      _duration = Duration.zero;
+      _position = Duration.zero;
+      _isLoading = false;
+      _hasError = false;
+    }
   }
 
   @override
@@ -191,12 +217,17 @@ class _ChatAudioBubbleState extends State<ChatAudioBubble> {
     final isMe = widget.isMe;
     final isPlaying = _playerState == PlayerState.playing;
 
-    // Time display: formatted as 0:03 just like Messenger
+    final fallbackDuration =
+        ChatAudioBubble.parseDurationFromCaption(widget.caption);
+    final effectiveDuration = _duration > Duration.zero
+        ? _duration
+        : (fallbackDuration ?? Duration.zero);
+
     final displayTime = _hasError
         ? 'Lỗi phát'
         : (isPlaying || _position > Duration.zero
             ? _formatDuration(_position)
-            : (_duration > Duration.zero ? _formatDuration(_duration) : '0:03'));
+            : _formatDuration(effectiveDuration));
 
     final progress = (_duration.inMilliseconds > 0)
         ? (_position.inMilliseconds / _duration.inMilliseconds).clamp(0.0, 1.0)

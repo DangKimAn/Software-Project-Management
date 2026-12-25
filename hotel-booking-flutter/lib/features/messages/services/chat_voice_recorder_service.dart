@@ -25,6 +25,7 @@ class ChatVoiceRecorderService {
   AudioRecorder? _recorder;
   AudioEncoder _activeEncoder = AudioEncoder.wav;
   bool _isRecording = false;
+  bool _isTransitioning = false;
   DateTime? _recordStartTime;
 
   bool get isRecording => _isRecording;
@@ -65,6 +66,8 @@ class ChatVoiceRecorderService {
   }
 
   Future<bool> _startPlatformRecorder() async {
+    if (_isTransitioning) return false;
+    _isTransitioning = true;
     try {
       final recorder = _getRecorder();
       final hasPerm = await recorder.hasPermission();
@@ -130,16 +133,19 @@ class ChatVoiceRecorderService {
       debugPrint('[ChatVoiceRecorderService] start error: $e\n$stack');
       _isRecording = false;
       return false;
+    } finally {
+      _isTransitioning = false;
     }
   }
 
   /// Stops recording and extracts real recorded audio bytes
   Future<RecordedVoiceResult?> stop() async {
-    if (!_isRecording) {
+    if (!_isRecording || _isTransitioning) {
       debugPrint(
-          '[ChatVoiceRecorderService] stop called but _isRecording is false');
+          '[ChatVoiceRecorderService] stop ignored (isRecording=$_isRecording, transitioning=$_isTransitioning)');
       return null;
     }
+    _isTransitioning = true;
     _isRecording = false;
 
     final durationSec = _recordStartTime != null
@@ -193,6 +199,8 @@ class ChatVoiceRecorderService {
     } catch (e, stack) {
       debugPrint('[ChatVoiceRecorderService] stop error: $e\n$stack');
       return null;
+    } finally {
+      _isTransitioning = false;
     }
   }
 

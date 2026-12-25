@@ -165,23 +165,7 @@ class ChatMessageItem {
             .toList()
         : <String>[];
 
-    final contentStr = rawContent?.toString() ?? '';
-    var resolvedMessageType = (msgMap['messageType'] ?? 'text').toString();
-
-    // Auto-recovery: phục hồi các tin nhắn cũ từng gửi dạng text mock thành ảnh/audio thật
-    if (attachments.isEmpty) {
-      if (contentStr.contains('📷 [Ảnh chụp trực tiếp') ||
-          contentStr.contains('🖼️ [Đã gửi 1 hình ảnh') ||
-          contentStr.contains('[Ảnh chụp trực tiếp từ villa]')) {
-        resolvedMessageType = 'image';
-        attachments = ['assets/images/343vothisau.jpg'];
-      } else if (contentStr.contains('🎤 Tin nhắn thoại')) {
-        resolvedMessageType = 'file';
-        attachments = [
-          'https://pub-67a3f362466e495d9c2f371ca84b6d03.r2.dev/chat/sample_voice.wav'
-        ];
-      }
-    }
+    final resolvedMessageType = (msgMap['messageType'] ?? 'text').toString();
 
     return ChatMessageItem(
       id: (msgMap['messageId'] ?? msgMap['id'] ?? '').toString(),
@@ -259,25 +243,42 @@ class ChatMessageItem {
         continue;
       }
 
-      // If this is a confirmed server message, reconcile any matching in-flight pending local message
-      // so a Socket `message:new` arriving before/with the POST response never renders twice.
+      // Nếu là bản ghi đã xác nhận từ máy chủ, đối soát với các bong bóng đang chờ gửi (`isPending`):
+      // - Ưu tiên khớp tuyệt đối theo `localId` (`clientTempId`); nếu đã xóa qua `replaceLocalId` thì bỏ qua bước suy đoán.
+      // - Chỉ dùng suy đoán dự phòng (khi Socket đến trước HTTP) khi khớp đồng thời `senderId`, `messageType`, `content.trim()`
+      //   và danh sách tệp đính kèm (`attachments`), tránh 2 ảnh gửi liên tiếp (cùng chuỗi content rỗng) xóa nhầm nhau.
       if (msg.isSent && !msg.id.startsWith('local_')) {
+        final alreadyReplacedByLocalId = replaceLocalId != null &&
+            msg.localId != null &&
+            msg.localId == replaceLocalId;
         String? matchedPendingKey;
-        for (final entry in byId.entries) {
-          final candidate = entry.value;
-          if (!candidate.isPending) continue;
-          if (msg.localId != null &&
-              msg.localId!.isNotEmpty &&
-              (candidate.id == msg.localId ||
-                  candidate.localId == msg.localId)) {
-            matchedPendingKey = entry.key;
-            break;
-          }
-          if (candidate.senderId.isNotEmpty &&
-              candidate.senderId == msg.senderId &&
-              candidate.content.trim() == msg.content.trim()) {
-            matchedPendingKey = entry.key;
-            break;
+        if (!alreadyReplacedByLocalId) {
+          for (final entry in byId.entries) {
+            final candidate = entry.value;
+            if (!candidate.isPending) continue;
+            if (msg.localId != null &&
+                msg.localId!.isNotEmpty &&
+                (candidate.id == msg.localId ||
+                    candidate.localId == msg.localId)) {
+              matchedPendingKey = entry.key;
+              break;
+            }
+            final sameAttachments =
+                candidate.attachments.length == msg.attachments.length &&
+                    List.generate(
+                      candidate.attachments.length,
+                      (i) =>
+                          candidate.attachments[i].trim() ==
+                          msg.attachments[i].trim(),
+                    ).every((matched) => matched);
+            if (candidate.senderId.isNotEmpty &&
+                candidate.senderId == msg.senderId &&
+                candidate.messageType == msg.messageType &&
+                candidate.content.trim() == msg.content.trim() &&
+                sameAttachments) {
+              matchedPendingKey = entry.key;
+              break;
+            }
           }
         }
         if (matchedPendingKey != null) {
@@ -1176,18 +1177,26 @@ final conversationsRepositoryProvider =
 });
 
 /// Provider tải danh sách hội thoại theo phạm vi vai trò `scope` (`'guest'` hoặc `'host'`),
-/// tự động làm mới khi danh tính người dùng đăng nhập thay đổi.
+/// tự động ngắt sớm khi chưa đăng nhập và làm mới khi danh tính người dùng thay đổi.
 final conversationsScopedListProvider = FutureProvider.autoDispose
     .family<List<ConversationItem>, String?>((ref, scope) async {
-  ref.watch(authNotifierProvider.select((s) => s.valueOrNull?.id));
+  final userId =
+      ref.watch(authNotifierProvider.select((s) => s.valueOrNull?.id));
+  if (userId == null || userId.trim().isEmpty) {
+    return const [];
+  }
   return ref
       .watch(conversationsRepositoryProvider)
       .getConversations(scope: scope);
 });
 
-/// Provider tải toàn bộ danh sách cuộc trò chuyện của phiên đăng nhập hiện hành.
+/// Provider tải toàn bộ danh sách cuộc trò chuyện của phiên đăng nhập hiện hành (ngắt sớm nếu ẩn danh).
 final conversationsListProvider =
     FutureProvider.autoDispose<List<ConversationItem>>((ref) async {
-  ref.watch(authNotifierProvider.select((s) => s.valueOrNull?.id));
+  final userId =
+      ref.watch(authNotifierProvider.select((s) => s.valueOrNull?.id));
+  if (userId == null || userId.trim().isEmpty) {
+    return const [];
+  }
   return ref.watch(conversationsRepositoryProvider).getConversations();
 });

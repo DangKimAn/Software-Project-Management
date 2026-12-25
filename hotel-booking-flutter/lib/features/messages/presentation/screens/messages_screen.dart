@@ -97,6 +97,7 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
   bool _showTimestampsPinned = false;
   String? _reactionActiveMsgKey;
   bool _isRecordingVoice = false;
+  bool _isVoiceActionBusy = false;
   int _voiceRecordingSeconds = 0;
   Timer? _voiceTimer;
   // CONFLICT-RESOLVED: Giữ bộ ghi âm thực `ChatVoiceRecorderService` từ develop và mã biểu cảm không dùng Emoji (`'like'`) của HEAD.
@@ -105,7 +106,27 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
 
   bool _isSwitchingConversation = false;
   bool _isUserNearBottom = true;
+  bool _isSplitViewLayout = false;
   int _localMessageSequence = 0;
+
+  static const int _maxChatUploadBytes = 25 * 1024 * 1024;
+
+  // Giải thuật suy luận kiểu MIME ảnh thực tế từ đuôi tên tệp (ưu tiên PNG/WebP/GIF, mặc định JPEG).
+  static String _inferImageMimeType(String filename) {
+    final lower = filename.trim().toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.gif')) return 'image/gif';
+    return 'image/jpeg';
+  }
+
+  // Giải thuật định dạng thời lượng ghi âm chuẩn `MM:SS` (ví dụ 75 giây -> `01:15`, tránh `00:75`).
+  static String _formatVoiceDurationMmSs(int totalSeconds) {
+    final safeSeconds = totalSeconds < 1 ? 1 : totalSeconds;
+    final mins = (safeSeconds ~/ 60).toString().padLeft(2, '0');
+    final secs = (safeSeconds % 60).toString().padLeft(2, '0');
+    return '$mins:$secs';
+  }
 
   bool get _isEmbeddedPortal => widget.isHostPortal || widget.isAdminPortal;
 
@@ -550,25 +571,41 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
     return true;
   }
 
+  // Giải thuật kiểm tra màn hình trò chuyện có đang hiển thị thực tế ở tiền cảnh hay không
+  // để ngăn việc tự động đánh dấu đã đọc (`markRead`) khi ứng dụng chạy nền hoặc tab bị ẩn trong IndexedStack.
+  bool get _isForegroundVisible {
+    if (!mounted) return false;
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (lifecycle != null && lifecycle != AppLifecycleState.resumed) {
+      return false;
+    }
+    return TickerMode.valuesOf(context).enabled;
+  }
+
   Future<void> _markReadQuietly(String conversationId) async {
+    final trimmedId = conversationId.trim();
+    if (trimmedId.isEmpty ||
+        !_isForegroundVisible ||
+        _selectedConversationId != trimmedId) {
+      return;
+    }
     try {
       final res = await ref
           .read(messagesViewModelProvider)
-          .markConversationRead(conversationId);
+          .markConversationRead(trimmedId);
       if (!mounted) return;
       final baseList =
           ref.read(conversationsListProvider).valueOrNull ?? const [];
-      final existing = _conversationOverrides[conversationId] ??
-          baseList.where((c) => c.id == conversationId).firstOrNull;
+      final existing = _conversationOverrides[trimmedId] ??
+          baseList.where((c) => c.id == trimmedId).firstOrNull;
       if (existing != null) {
         setState(() {
-          _conversationOverrides[conversationId] = existing.copyWith(
+          _conversationOverrides[trimmedId] = existing.copyWith(
             unreadCount: res.unreadCount,
           );
         });
-      } else {
-        ref.invalidate(conversationsListProvider);
       }
+      ref.invalidate(conversationsListProvider);
     } catch (_) {
       // Non-fatal if read receipt fails
     }
@@ -600,20 +637,38 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
     _isSwitchingConversation = false;
   }
 
+  void _cancelActiveVoiceRecordingQuietly() {
+    if (!_isRecordingVoice) return;
+    _voiceTimer?.cancel();
+    unawaited(_voiceRecorder.cancel());
+    _isRecordingVoice = false;
+    _voiceRecordingSeconds = 0;
+  }
+
   void _leaveActiveConversationToInbox() {
     final prevId = _selectedConversationId;
     _saveDraftAndScrollBeforeLeaving(prevId);
+    _cancelActiveVoiceRecordingQuietly();
     if (prevId != null && prevId.isNotEmpty) {
       ref.read(messagesViewModelProvider).leaveConversation(prevId);
     }
     setState(() {
       _selectedConversationId = null;
     });
+    if (!_isEmbeddedPortal) {
+      final router = GoRouter.maybeOf(context);
+      final currentUri = router?.routeInformationProvider.value.uri;
+      if (currentUri != null &&
+          currentUri.queryParameters.containsKey('conversationId')) {
+        router!.go(currentUri.path);
+      }
+    }
   }
 
   // Giải thuật chuyển đổi cuộc trò chuyện đang mở (`_selectConversation`):
-  // Lưu bản nháp và vị trí cuộn của hội thoại cũ, rời phòng Socket cũ, kiểm tra quyền truy cập hội thoại mới,
-  // khôi phục bản nháp & bộ nhớ đệm tức thì, tham gia phòng Socket mới, tải trang đầu lịch sử và đánh dấu đã đọc.
+  // Hủy phiên ghi âm đang dang dở (tránh gửi nhầm sang hội thoại mới), lưu bản nháp và vị trí cuộn của hội thoại cũ,
+  // rời phòng Socket cũ, kiểm tra quyền truy cập hội thoại mới, khôi phục bản nháp & bộ nhớ đệm tức thì,
+  // tham gia phòng Socket mới, tải trang đầu lịch sử và đánh dấu đã đọc nếu hội thoại vẫn đang ở tiền cảnh.
   Future<void> _selectConversation(
     String conversationId, {
     bool forceReload = false,
@@ -624,6 +679,7 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
     final prevId = _selectedConversationId;
     if (prevId != null && prevId != trimmedId) {
       _saveDraftAndScrollBeforeLeaving(prevId);
+      _cancelActiveVoiceRecordingQuietly();
       ref.read(messagesViewModelProvider).leaveConversation(prevId);
     }
 
@@ -785,15 +841,16 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
   }
 
   // Giải thuật khởi tạo bong bóng tin nhắn lạc quan (Optimistic UI Send):
-  // Sinh khóa tạm duy nhất `local_<timestamp>_<seq>`, chèn ngay tin nhắn ở trạng thái `sending` vào danh sách
-  // thông qua `mergeAndSortMessages`, cuộn mượt xuống đáy rồi chuyển giao cho `_dispatchMessageRequest`.
+  // Chấp nhận `conversationId` đích chụp cố định trước các thao tác bất đồng bộ (upload ảnh/ghi âm)
+  // để tuyệt đối không gửi nhầm tin nhắn sang hội thoại mới nếu người dùng vừa đổi cuộc trò chuyện.
   Future<void> _sendDirectContent(
     String rawContent, {
+    String? conversationId,
     bool clearInput = false,
     String messageType = 'text',
     List<Map<String, dynamic>>? attachments,
   }) async {
-    final convId = _selectedConversationId;
+    final convId = (conversationId ?? _selectedConversationId)?.trim();
     final text = rawContent.trim();
     if (convId == null ||
         convId.isEmpty ||
@@ -833,7 +890,7 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
       status: MessageDeliveryStatus.sending,
     );
 
-    if (clearInput) {
+    if (clearInput && convId == _selectedConversationId) {
       _isSwitchingConversation = true;
       _inputCtrl.clear();
       _isSwitchingConversation = false;
@@ -848,7 +905,9 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
         conversationId: convId,
       );
     });
-    _scrollToBottom(animate: true);
+    if (convId == _selectedConversationId) {
+      _scrollToBottom(animate: true);
+    }
 
     await _dispatchMessageRequest(
       conversationId: convId,
@@ -863,17 +922,16 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
     if (widget.isAdminPortal || (user?.isAdmin ?? false)) {
       return _ChatPortalRole.admin;
     }
-    if (widget.isHostPortal) {
+    if (widget.isHostPortal && (user?.isHost ?? false)) {
       return _ChatPortalRole.host;
     }
     final uid = user?.id.trim() ?? '';
-    if (uid.isNotEmpty && conv.hostId.trim().isNotEmpty) {
+    if ((user?.isHost ?? false) &&
+        uid.isNotEmpty &&
+        conv.hostId.trim().isNotEmpty) {
       return conv.hostId.trim() == uid
           ? _ChatPortalRole.host
           : _ChatPortalRole.guest;
-    }
-    if (user?.isHost ?? false) {
-      return _ChatPortalRole.host;
     }
     return _ChatPortalRole.guest;
   }
@@ -918,6 +976,14 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
   }
 
   Future<void> _openCameraChat() async {
+    final targetConvId = _selectedConversationId;
+    final targetUserId = ref.read(authNotifierProvider).valueOrNull?.id;
+    if (targetConvId == null ||
+        targetConvId.isEmpty ||
+        targetUserId == null ||
+        targetUserId.isEmpty) {
+      return;
+    }
     final l10n = _currentL10n;
     try {
       final file = await _imagePicker.pickImage(
@@ -925,29 +991,46 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
         imageQuality: 82,
       );
       if (!mounted || file == null) return;
+      if (ref.read(authNotifierProvider).valueOrNull?.id != targetUserId) {
+        return;
+      }
+      final bytes = await file.readAsBytes();
+      if (!mounted) return;
+      if (bytes.isEmpty || bytes.length > _maxChatUploadBytes) {
+        AppToast.show(
+          context,
+          'Tệp ảnh không hợp lệ hoặc vượt quá giới hạn 25 MB.',
+          type: AppToastType.warning,
+        );
+        return;
+      }
+      final filename = file.name.isNotEmpty
+          ? file.name
+          : 'camera_${DateTime.now().millisecondsSinceEpoch}.jpg';
+      final contentType = _inferImageMimeType(filename);
       AppToast.show(
         context,
         l10n.chatToastUploadingPhoto,
         type: AppToastType.info,
       );
-      final bytes = await file.readAsBytes();
-      // CONFLICT-RESOLVED: Tải ảnh chụp thực tế lên R2 qua `MessagesViewModel.uploadChatMedia` (MVVM của HEAD + R2 upload từ develop).
       final result = await ref.read(messagesViewModelProvider).uploadChatMedia(
             bytes: bytes,
-            filename: file.name.isNotEmpty
-                ? file.name
-                : 'camera_${DateTime.now().millisecondsSinceEpoch}.jpg',
-            contentType: 'image/jpeg',
+            filename: filename,
+            contentType: contentType,
           );
-      if (!mounted) return;
+      if (!mounted ||
+          ref.read(authNotifierProvider).valueOrNull?.id != targetUserId) {
+        return;
+      }
       await _sendDirectContent(
         '',
+        conversationId: targetConvId,
         messageType: 'image',
         attachments: [
           {
             'url': result.publicUrl,
-            'type': 'image/jpeg',
-            'name': file.name,
+            'type': contentType,
+            'name': filename,
           }
         ],
       );
@@ -959,6 +1042,14 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
   }
 
   Future<void> _pickAndSendChatImage() async {
+    final targetConvId = _selectedConversationId;
+    final targetUserId = ref.read(authNotifierProvider).valueOrNull?.id;
+    if (targetConvId == null ||
+        targetConvId.isEmpty ||
+        targetUserId == null ||
+        targetUserId.isEmpty) {
+      return;
+    }
     final l10n = _currentL10n;
     try {
       final file = await _imagePicker.pickImage(
@@ -966,29 +1057,46 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
         imageQuality: 85,
       );
       if (!mounted || file == null) return;
+      if (ref.read(authNotifierProvider).valueOrNull?.id != targetUserId) {
+        return;
+      }
+      final bytes = await file.readAsBytes();
+      if (!mounted) return;
+      if (bytes.isEmpty || bytes.length > _maxChatUploadBytes) {
+        AppToast.show(
+          context,
+          'Tệp ảnh không hợp lệ hoặc vượt quá giới hạn 25 MB.',
+          type: AppToastType.warning,
+        );
+        return;
+      }
+      final filename = file.name.isNotEmpty
+          ? file.name
+          : 'gallery_${DateTime.now().millisecondsSinceEpoch}.jpg';
+      final contentType = _inferImageMimeType(filename);
       AppToast.show(
         context,
         l10n.chatToastUploadingPhoto,
         type: AppToastType.info,
       );
-      final bytes = await file.readAsBytes();
-      // CONFLICT-RESOLVED: Tải ảnh thư viện lên R2 qua `MessagesViewModel.uploadChatMedia` (MVVM của HEAD + R2 upload từ develop).
       final result = await ref.read(messagesViewModelProvider).uploadChatMedia(
             bytes: bytes,
-            filename: file.name.isNotEmpty
-                ? file.name
-                : 'gallery_${DateTime.now().millisecondsSinceEpoch}.jpg',
-            contentType: 'image/jpeg',
+            filename: filename,
+            contentType: contentType,
           );
-      if (!mounted) return;
+      if (!mounted ||
+          ref.read(authNotifierProvider).valueOrNull?.id != targetUserId) {
+        return;
+      }
       await _sendDirectContent(
         '',
+        conversationId: targetConvId,
         messageType: 'image',
         attachments: [
           {
             'url': result.publicUrl,
-            'type': 'image/jpeg',
-            'name': file.name,
+            'type': contentType,
+            'name': filename,
           }
         ],
       );
@@ -1000,15 +1108,24 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
   }
 
   Future<void> _toggleVoiceRecording() async {
+    if (_isVoiceActionBusy) return;
+    final targetConvId = _selectedConversationId;
+    final targetUserId = ref.read(authNotifierProvider).valueOrNull?.id;
+    if (targetConvId == null ||
+        targetConvId.isEmpty ||
+        targetUserId == null ||
+        targetUserId.isEmpty) {
+      return;
+    }
     final l10n = _currentL10n;
     if (_isRecordingVoice) {
+      _isVoiceActionBusy = true;
       final sec = _voiceRecordingSeconds;
       _voiceTimer?.cancel();
       setState(() {
         _isRecordingVoice = false;
         _voiceRecordingSeconds = 0;
       });
-      // CONFLICT-RESOLVED: Thu âm thực và tải tệp âm thanh lên R2 từ develop, loại bỏ ký tự Emoji ở nội dung và chuẩn hóa lỗi qua `MessagesViewModel.mapError`.
       unawaited(() async {
         try {
           if (!mounted) return;
@@ -1028,6 +1145,15 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
             );
             return;
           }
+          if (recordedResult.bytes.length > _maxChatUploadBytes) {
+            if (!mounted) return;
+            AppToast.show(
+              context,
+              'Bản ghi âm vượt quá giới hạn dung lượng 25 MB.',
+              type: AppToastType.warning,
+            );
+            return;
+          }
 
           final Uint8List audioBytes = recordedResult.bytes;
           final String filename = recordedResult.filename;
@@ -1042,9 +1168,13 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
                     filename: filename,
                     contentType: contentType,
                   );
-          if (!mounted) return;
+          if (!mounted ||
+              ref.read(authNotifierProvider).valueOrNull?.id != targetUserId) {
+            return;
+          }
           await _sendDirectContent(
-            '${_currentL10n.chatVoiceMessage} (00:${recordedSeconds.toString().padLeft(2, '0')})',
+            '${_currentL10n.chatVoiceMessage} (${_formatVoiceDurationMmSs(recordedSeconds)})',
+            conversationId: targetConvId,
             messageType: 'file',
             attachments: [
               {
@@ -1062,34 +1192,45 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
             'Tải âm thanh lên R2 thất bại: ${failure.message}',
             type: AppToastType.error,
           );
+        } finally {
+          _isVoiceActionBusy = false;
         }
       }());
     } else {
-      final started = await _voiceRecorder.start();
-      if (!started) {
-        if (!mounted) return;
-        AppToast.show(
-          context,
-          'Không thể truy cập Micro. Vui lòng cấp quyền Microphone trên trình duyệt / thiết bị.',
-          type: AppToastType.warning,
-        );
-        return;
-      }
-
-      setState(() {
-        _isRecordingVoice = true;
-        _voiceRecordingSeconds = 0;
-      });
-      _voiceTimer?.cancel();
-      _voiceTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-        if (!mounted) {
-          timer.cancel();
+      _isVoiceActionBusy = true;
+      try {
+        final started = await _voiceRecorder.start();
+        if (!started) {
+          if (!mounted) return;
+          AppToast.show(
+            context,
+            'Không thể truy cập Micro. Vui lòng cấp quyền Microphone trên trình duyệt / thiết bị.',
+            type: AppToastType.warning,
+          );
           return;
         }
+        if (!mounted || _selectedConversationId != targetConvId) {
+          unawaited(_voiceRecorder.cancel());
+          return;
+        }
+
         setState(() {
-          _voiceRecordingSeconds++;
+          _isRecordingVoice = true;
+          _voiceRecordingSeconds = 0;
         });
-      });
+        _voiceTimer?.cancel();
+        _voiceTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+          if (!mounted) {
+            timer.cancel();
+            return;
+          }
+          setState(() {
+            _voiceRecordingSeconds++;
+          });
+        });
+      } finally {
+        _isVoiceActionBusy = false;
+      }
     }
   }
 
@@ -1507,6 +1648,16 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
     final merged = authorized.map((item) {
       final override = _conversationOverrides[item.id];
       if (override == null) return item;
+      final serverTime =
+          DateTime.tryParse(item.lastMessageAt ?? item.updatedAt ?? '');
+      final overrideTime =
+          DateTime.tryParse(override.lastMessageAt ?? override.updatedAt ?? '');
+      // Ưu tiên dữ liệu máy chủ mới hơn bản vá cục bộ để không giữ trạng thái cũ sau pull-to-refresh/reconnect.
+      if (serverTime != null &&
+          overrideTime != null &&
+          serverTime.isAfter(overrideTime)) {
+        return item;
+      }
       return item.copyWith(
         lastMessage: override.lastMessage ?? item.lastMessage,
         lastMessageAt: override.lastMessageAt ?? item.lastMessageAt,
@@ -1649,6 +1800,7 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
           builder: (context, outerConstraints) {
             final isSplitView =
                 screenWidth >= 780 && outerConstraints.maxWidth >= 780;
+            _isSplitViewLayout = isSplitView;
             final conversations =
                 _effectiveConversations(rawConversations, user.id);
             final selectedId = _selectedConversationId;
@@ -1807,7 +1959,9 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
           );
 
     return PopScope(
-      canPop: _selectedConversationId == null,
+      canPop: _isSplitViewLayout ||
+          screenWidth >= 780 ||
+          _selectedConversationId == null,
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) return;
         if (_selectedConversationId != null) {
@@ -1903,6 +2057,9 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
             child: RefreshIndicator(
               color: AppColors.primary,
               onRefresh: () async {
+                setState(() {
+                  _conversationOverrides.clear();
+                });
                 ref.invalidate(conversationsListProvider);
               },
               child: ListView.separated(
@@ -3024,10 +3181,17 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
         lower.contains('/audio/');
   }
 
-  Widget _buildAudioBubble(String audioUrl, {required bool isMe}) {
+  Widget _buildAudioBubble(
+    String audioUrl, {
+    required bool isMe,
+    required String messageId,
+    String? caption,
+  }) {
     return ChatAudioBubble(
+      key: ValueKey<String>('audio_${messageId}_$audioUrl'),
       audioUrl: audioUrl,
       isMe: isMe,
+      caption: caption,
     );
   }
 
@@ -3046,8 +3210,12 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
     final isMe = msg.senderId == currentUserId;
     final timeLabel = _formatTimestamp(msg.createdAt);
     final stableKey = msg.localId ?? msg.id;
-    final selectedReaction = _messageReactions[stableKey];
-    final showReactionPicker = _reactionActiveMsgKey == stableKey;
+    final serverReactionKey = msg.id;
+    final canReact = !msg.isLocalOnly && serverReactionKey.isNotEmpty;
+    final selectedReaction =
+        canReact ? _messageReactions[serverReactionKey] : null;
+    final showReactionPicker =
+        canReact && _reactionActiveMsgKey == serverReactionKey;
     final isTimestampExpanded = _expandedTimestampKeys.contains(stableKey);
     final displayCaption = _getDisplayCaption(msg.content);
     final hasAttachments = msg.attachments.isNotEmpty;
@@ -3092,7 +3260,7 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
           crossAxisAlignment:
               isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
           children: [
-            if (showReactionPicker) _buildReactionPicker(stableKey),
+            if (showReactionPicker) _buildReactionPicker(serverReactionKey),
             AnimatedBuilder(
               animation: _timestampDragCtrl,
               builder: (context, child) {
@@ -3154,22 +3322,26 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
                           }
                         });
                       },
-                      onLongPress: () {
-                        setState(() {
-                          _reactionActiveMsgKey =
-                              _reactionActiveMsgKey == stableKey
-                                  ? null
-                                  : stableKey;
-                        });
-                      },
-                      onSecondaryTap: () {
-                        setState(() {
-                          _reactionActiveMsgKey =
-                              _reactionActiveMsgKey == stableKey
-                                  ? null
-                                  : stableKey;
-                        });
-                      },
+                      onLongPress: canReact
+                          ? () {
+                              setState(() {
+                                _reactionActiveMsgKey =
+                                    _reactionActiveMsgKey == serverReactionKey
+                                        ? null
+                                        : serverReactionKey;
+                              });
+                            }
+                          : null,
+                      onSecondaryTap: canReact
+                          ? () {
+                              setState(() {
+                                _reactionActiveMsgKey =
+                                    _reactionActiveMsgKey == serverReactionKey
+                                        ? null
+                                        : serverReactionKey;
+                              });
+                            }
+                          : null,
                       child: Stack(
                         clipBehavior: Clip.none,
                         children: [
@@ -3208,8 +3380,12 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
                                                 : 0),
                                       ),
                                       child: _isAudioUrl(attachmentUrl)
-                                          ? _buildAudioBubble(attachmentUrl,
-                                              isMe: isMe)
+                                          ? _buildAudioBubble(
+                                              attachmentUrl,
+                                              isMe: isMe,
+                                              messageId: serverReactionKey,
+                                              caption: msg.content,
+                                            )
                                           : ChatImageBubble(
                                               imageUrl: attachmentUrl,
                                               borderRadius: bubbleRadius,
@@ -3299,8 +3475,20 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
                               child: GestureDetector(
                                 onTap: () {
                                   setState(
-                                    () => _messageReactions.remove(stableKey),
+                                    () => _messageReactions
+                                        .remove(serverReactionKey),
                                   );
+                                  final activeConvId = _selectedConversationId;
+                                  if (activeConvId != null &&
+                                      activeConvId.isNotEmpty) {
+                                    ref
+                                        .read(messagesViewModelProvider)
+                                        .sendReaction(
+                                          activeConvId,
+                                          messageId: serverReactionKey,
+                                          reaction: '',
+                                        );
+                                  }
                                 },
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(
@@ -3331,7 +3519,7 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
                                       return Icon(
                                         reactionMeta.icon,
                                         key: ValueKey<String>(
-                                          'reaction_badge_${reactionMeta.code}_$stableKey',
+                                          'reaction_badge_${reactionMeta.code}_$serverReactionKey',
                                         ),
                                         size: 13,
                                         color: AppColors.primary,
@@ -3418,11 +3606,23 @@ class _HostMessageScreenState extends ConsumerState<HostMessageScreen> {
     super.dispose();
   }
 
-  // Giải thuật kiểm tra đăng nhập, tạo hội thoại theo `villaId`, gửi tin nhắn mở đầu và chuyển hướng vào phòng chat.
-  Future<void> _startConversationAndSend() async {
+  // Giải thuật kiểm tra đăng nhập, chặn Chủ nhà tự nhắn tin cho chính chỗ nghỉ của mình,
+  // tạo hội thoại theo `villaId`, gửi tin nhắn mở đầu và chuyển hướng đúng cổng (Admin -> `/admin/tin-nhan`, người khác -> `/messages`).
+  Future<void> _startConversationAndSend({required bool isOwnListing}) async {
     final user = ref.read(authNotifierProvider).valueOrNull;
     if (user == null) {
-      await context.push('/dang-nhap');
+      final redirect =
+          Uri.encodeComponent('/villa/${widget.villaId}/nhan-tin-host');
+      await context.push('/dang-nhap?redirectTo=$redirect');
+      return;
+    }
+
+    if (isOwnListing) {
+      AppToast.show(
+        context,
+        'Bạn là chủ sở hữu chỗ nghỉ này nên không thể tự nhắn tin cho chính mình.',
+        type: AppToastType.warning,
+      );
       return;
     }
 
@@ -3439,7 +3639,11 @@ class _HostMessageScreenState extends ConsumerState<HostMessageScreen> {
           );
       if (!mounted) return;
       setState(() => _isSending = false);
-      context.go('/messages?conversationId=${conv.id}');
+      if (user.isAdmin) {
+        context.go('/admin/tin-nhan?conversationId=${conv.id}');
+      } else {
+        context.go('/messages?conversationId=${conv.id}');
+      }
     } catch (e) {
       if (!mounted) return;
       final failure = MessagesViewModel.mapError(e);
@@ -3470,6 +3674,11 @@ class _HostMessageScreenState extends ConsumerState<HostMessageScreen> {
                 );
               },
               data: (villa) {
+                final currentUser = ref.watch(authNotifierProvider).valueOrNull;
+                final isOwnListing = currentUser != null &&
+                    villa?.host != null &&
+                    villa!.host!.hostId.trim().isNotEmpty &&
+                    villa.host!.hostId.trim() == currentUser.id.trim();
                 return SingleChildScrollView(
                   child: Center(
                     child: ConstrainedBox(
@@ -3722,12 +3931,33 @@ class _HostMessageScreenState extends ConsumerState<HostMessageScreen> {
                               ),
                             ),
                             const SizedBox(height: AppSpacing.s16),
+                            if (isOwnListing) ...[
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(AppSpacing.s12),
+                                decoration: BoxDecoration(
+                                  color: AppColors.warningSoft,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: AppColors.warning),
+                                ),
+                                child: const Text(
+                                  'Đây là chỗ nghỉ thuộc quyền quản lý của bạn. Bạn không thể tự gửi tin nhắn cho chính mình.',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: AppColors.textStrong,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: AppSpacing.s12),
+                            ],
                             SizedBox(
                               width: double.infinity,
                               child: ElevatedButton.icon(
-                                onPressed: _isSending
+                                onPressed: (_isSending || isOwnListing)
                                     ? null
-                                    : _startConversationAndSend,
+                                    : () => _startConversationAndSend(
+                                          isOwnListing: isOwnListing,
+                                        ),
                                 icon: const Icon(
                                   LucideIcons.send,
                                   size: 16,

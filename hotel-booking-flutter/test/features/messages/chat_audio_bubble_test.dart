@@ -94,15 +94,16 @@ void main() {
             body: ChatAudioBubble(
               audioUrl: 'https://pub-test.r2.dev/chat/sample.webm',
               isMe: true,
+              caption: 'Tin nhắn thoại (00:05)',
               player: fakePlayer,
             ),
           ),
         ),
       );
 
-      expect(find.text('0:03'), findsOneWidget);
+      expect(find.text('0:05'), findsOneWidget);
 
-      await tester.tap(find.text('0:03'));
+      await tester.tap(find.text('0:05'));
       await tester.pumpAndSettle();
 
       expect(fakePlayer.lastPlayedSource, isA<UrlSource>());
