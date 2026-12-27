@@ -126,6 +126,14 @@ export const createReview = async (user: AuthenticatedUser, input: CreateReviewI
             throw new ApiError(404, "Listing not found");
         }
 
+        // Chặn Chủ nhà tự đánh giá chính chỗ nghỉ của mình (bao gồm cả trường hợp vừa được chuyển nhượng quyền sở hữu sau khi đặt phòng).
+        if (
+            String(listing.hostId) === user.id ||
+            (booking.hostUserId != null && String(booking.hostUserId) === user.id)
+        ) {
+            throw new ApiError(403, "Chủ nhà không thể tự đánh giá chỗ nghỉ của chính mình");
+        }
+
         const review = new Review({
             reviewId: await getNextSequence("review", 1),
             bookingId: booking.bookingId,
@@ -143,7 +151,17 @@ export const createReview = async (user: AuthenticatedUser, input: CreateReviewI
             await review.save({ transaction });
         } catch (error) {
             if (error instanceof UniqueConstraintError) {
-                throw new ApiError(409, "Booking has already been reviewed");
+                const errPaths = (error.errors ?? []).map((item) => String(item.path ?? "").toLowerCase());
+                const sqlMessage = String(
+                    (error as { parent?: { sqlMessage?: string } }).parent?.sqlMessage ?? "",
+                ).toLowerCase();
+                const isBookingConstraint =
+                    errPaths.length === 0 ||
+                    errPaths.some((p) => p.includes("booking")) ||
+                    sqlMessage.includes("booking");
+                if (isBookingConstraint) {
+                    throw new ApiError(409, "Booking has already been reviewed");
+                }
             }
             throw error;
         }
@@ -223,34 +241,44 @@ export const createReviewReply = async (
     user: AuthenticatedUser,
     reviewId: number,
     input: CreateReviewReplyInput,
-) => {
-    const review = await Review.findOne({ reviewId });
+) =>
+    sequelize.transaction(async (transaction) => {
+        const review = await Review.findOne({
+            where: {
+                reviewId,
+            },
+            transaction,
+            lock: transaction.LOCK?.UPDATE,
+        });
 
-    if (!review || review.deletedAt || !review.isVisible) {
-        throw new ApiError(404, "Review not found");
-    }
+        if (!review || review.deletedAt || !review.isVisible) {
+            throw new ApiError(404, "Review not found");
+        }
 
-    if (review.hostReply?.trim()) {
-        throw new ApiError(409, "Review already has a reply");
-    }
+        if (review.hostReply?.trim()) {
+            throw new ApiError(409, "Review already has a reply");
+        }
 
-    const listing = await Listing.findOne({
-        listingId: review.listingId,
-        deletedAt: null,
+        const listing = await Listing.findOne({
+            where: {
+                listingId: review.listingId,
+                deletedAt: null,
+            },
+            transaction,
+        });
+
+        if (!listing) {
+            throw new ApiError(404, "Listing not found");
+        }
+
+        if (!user.roles.includes("admin") && String(listing.hostId) !== user.id) {
+            throw new ApiError(403, "Forbidden");
+        }
+
+        review.hostReply = normalizeReply(input.reply);
+        await review.save({ transaction });
+
+        return {
+            reviewId: review.reviewId,
+        };
     });
-
-    if (!listing) {
-        throw new ApiError(404, "Listing not found");
-    }
-
-    if (!user.roles.includes("admin") && String(listing.hostId) !== user.id) {
-        throw new ApiError(403, "Forbidden");
-    }
-
-    review.hostReply = normalizeReply(input.reply);
-    await review.save();
-
-    return {
-        reviewId: review.reviewId,
-    };
-};

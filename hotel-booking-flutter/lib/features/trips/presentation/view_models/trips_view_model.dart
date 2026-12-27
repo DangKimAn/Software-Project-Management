@@ -22,7 +22,8 @@ final myBookingsProvider =
       (s) => (s.valueOrNull?.id, s.valueOrNull?.isAdmin ?? false),
     ),
   );
-  if (authScope.$2) {
+  // Ngắt sớm khi chưa đăng nhập hoặc là Quản trị viên để tránh gửi request HTTP 401 thừa.
+  if (authScope.$1 == null || authScope.$1!.trim().isEmpty || authScope.$2) {
     return const <Booking>[];
   }
   final repository = ref.watch(bookingRepositoryProvider);
@@ -70,7 +71,11 @@ final activePendingBookingProvider = Provider<Booking?>((ref) {
 /// Provider truy vấn chi tiết một đơn đặt phòng theo mã `bookingId`.
 final bookingDetailProvider =
     FutureProvider.autoDispose.family<Booking?, String>((ref, bookingId) async {
-  ref.watch(authNotifierProvider.select((s) => s.valueOrNull?.id));
+  final userId =
+      ref.watch(authNotifierProvider.select((s) => s.valueOrNull?.id));
+  if (userId == null || userId.trim().isEmpty) {
+    return null;
+  }
   final repository = ref.watch(bookingRepositoryProvider);
   return repository.getBookingById(bookingId);
 });
@@ -85,7 +90,11 @@ final paymentMethodsProvider =
 /// Provider truy vấn chi tiết phiên giao dịch thanh toán theo mã `paymentId`.
 final paymentDetailProvider = FutureProvider.autoDispose
     .family<PaymentSessionResult?, String>((ref, paymentId) async {
-  ref.watch(authNotifierProvider.select((s) => s.valueOrNull?.id));
+  final userId =
+      ref.watch(authNotifierProvider.select((s) => s.valueOrNull?.id));
+  if (userId == null || userId.trim().isEmpty) {
+    return null;
+  }
   final repository = ref.watch(bookingRepositoryProvider);
   return repository.getPaymentById(paymentId);
 });

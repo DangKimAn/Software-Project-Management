@@ -1,7 +1,10 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_radii.dart';
+import '../../../../app/theme/app_spacing.dart';
 import '../../../../app/theme/app_typography.dart';
+import '../../../../shared/theme/studio_tokens_base.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 /// Bộ token thiết kế phong cách Studio Minimalist dành riêng cho khung giao diện và màn hình Tổng quan của Host Portal (nền sứ dịu, thanh điều hướng kính mờ, thẻ Bento không viền và thang chữ thanh thoát).
@@ -15,9 +18,9 @@ abstract final class HostStudioTokens {
   static const Color cardSurface = Color(0xFFFFFFFF);
   static const Color softCircle = Color(0xFFF3F4F7);
 
-  static const Color frostedHeaderFill = Color(0xCCF2F4F7);
-  static const Color frostedInnerHeaderFill = Color(0xD9FFFFFF);
-  static const Color frostedDockFill = Color(0xCFffffff);
+  static const Color frostedHeaderFill = Color(0xD8F2F4F7);
+  static const Color frostedInnerHeaderFill = Color(0xE0FFFFFF);
+  static const Color frostedDockFill = Color(0xDCFFFFFF);
   static const Color frostedDockBorder = Color(0xE6FFFFFF);
 
   // ── Studio Monochrome Ink Palette ──
@@ -31,120 +34,39 @@ abstract final class HostStudioTokens {
   static const Color iconSecondary = Color(0xFF525866);
   static const Color iconMuted = Color(0xFF858B98);
 
-  // ── Radii & Blur Sigmas ──
-  static const double groupRadius = 28.0;
-  static const double cardRadius = 22.0;
-  static const double dockRadius = 28.0;
-  static const double pillRadius = 999.0;
+  // ── Radii & Blur Sigmas (Concentric: R2 = R1 - B - S6 = 28 - 1 - 12 = 15) ──
+  static const double groupRadius = StudioTokensBase.groupRadius;
+  static const double cardRadius = StudioTokensBase.cardRadius;
+  static const double dockRadius = StudioTokensBase.dockRadius;
+  static const double pillRadius = StudioTokensBase.pillRadius;
 
-  static const double dockBlurSigma = 24.0;
-  static const double headerBlurSigma = 18.0;
+  static const double dockBlurSigma = StudioTokensBase.dockBlurSigma;
+  static const double headerBlurSigma = StudioTokensBase.headerBlurSigma;
 
   // ── Soft Ambient Shadows ──
-  static const List<BoxShadow> groupShadow = [
-    BoxShadow(
-      color: Color(0x060F172A),
-      blurRadius: 20,
-      offset: Offset(0, 6),
-    ),
-  ];
+  static const List<BoxShadow> groupShadow = StudioTokensBase.groupShadow;
+  static const List<BoxShadow> cardShadow = StudioTokensBase.cardShadow;
+  static const List<BoxShadow> dockShadow = StudioTokensBase.dockShadow;
 
-  static const List<BoxShadow> cardShadow = [
-    BoxShadow(
-      color: Color(0x050F172A),
-      blurRadius: 12,
-      offset: Offset(0, 3),
-    ),
-  ];
-
-  static const List<BoxShadow> dockShadow = [
-    BoxShadow(
-      color: Color(0x100F172A),
-      blurRadius: 28,
-      offset: Offset(0, -4),
-    ),
-  ];
-
-  // ── Typography (Sleek SF Pro weights — zero chunky w800) ──
-  static const TextStyle headerEyebrow = TextStyle(
-    fontFamily: AppTypography.textFontFamily,
-    fontFamilyFallback: AppTypography.fontFallbacks,
-    fontSize: 12,
-    fontWeight: FontWeight.w400,
-    letterSpacing: -0.05,
-    color: inkMuted,
-    height: 1.25,
-  );
-
-  static const TextStyle headerTitle = TextStyle(
-    fontFamily: AppTypography.primaryFontFamily,
-    fontFamilyFallback: AppTypography.fontFallbacks,
-    fontSize: 19.5,
-    fontWeight: FontWeight.w600,
-    letterSpacing: -0.45,
-    color: inkPrimary,
-    height: 1.22,
-  );
-
-  static const TextStyle sectionTitle = TextStyle(
-    fontFamily: AppTypography.primaryFontFamily,
-    fontFamilyFallback: AppTypography.fontFallbacks,
-    fontSize: 16,
-    fontWeight: FontWeight.w500,
-    letterSpacing: -0.28,
-    color: inkPrimary,
-    height: 1.3,
-  );
+  // ── Typography (Sleek SF Pro weights — zero chunky w800, explicit line-height >= 1.20) ──
+  static const TextStyle headerEyebrow = StudioTokensBase.headerEyebrow;
+  static const TextStyle headerTitle = StudioTokensBase.headerTitle;
+  static const TextStyle sectionTitle = StudioTokensBase.sectionTitle;
 
   static const TextStyle kpiValue = TextStyle(
     fontFamily: AppTypography.primaryFontFamily,
     fontFamilyFallback: AppTypography.fontFallbacks,
-    fontSize: 25,
+    fontSize: 24,
     fontWeight: FontWeight.w500,
     letterSpacing: -0.6,
     color: inkPrimary,
-    height: 1.15,
+    height: 1.2,
   );
 
-  static const TextStyle kpiLabel = TextStyle(
-    fontFamily: AppTypography.textFontFamily,
-    fontFamilyFallback: AppTypography.fontFallbacks,
-    fontSize: 12.5,
-    fontWeight: FontWeight.w400,
-    letterSpacing: -0.04,
-    color: inkMuted,
-    height: 1.34,
-  );
-
-  static const TextStyle cardTitle = TextStyle(
-    fontFamily: AppTypography.primaryFontFamily,
-    fontFamilyFallback: AppTypography.fontFallbacks,
-    fontSize: 15,
-    fontWeight: FontWeight.w500,
-    letterSpacing: -0.22,
-    color: inkPrimary,
-    height: 1.34,
-  );
-
-  static const TextStyle bodyRegular = TextStyle(
-    fontFamily: AppTypography.textFontFamily,
-    fontFamilyFallback: AppTypography.fontFallbacks,
-    fontSize: 13,
-    fontWeight: FontWeight.w400,
-    letterSpacing: -0.04,
-    color: inkSecondary,
-    height: 1.4,
-  );
-
-  static const TextStyle metaCaption = TextStyle(
-    fontFamily: AppTypography.textFontFamily,
-    fontFamilyFallback: AppTypography.fontFallbacks,
-    fontSize: 12,
-    fontWeight: FontWeight.w400,
-    letterSpacing: -0.02,
-    color: inkMuted,
-    height: 1.35,
-  );
+  static const TextStyle kpiLabel = StudioTokensBase.kpiLabel;
+  static const TextStyle cardTitle = StudioTokensBase.cardTitle;
+  static const TextStyle bodyRegular = StudioTokensBase.bodyRegular;
+  static const TextStyle metaCaption = StudioTokensBase.metaCaption;
 
   static const TextStyle priceEmphasis = TextStyle(
     fontFamily: AppTypography.primaryFontFamily,
@@ -156,13 +78,7 @@ abstract final class HostStudioTokens {
     height: 1.25,
   );
 
-  static const TextStyle pillText = TextStyle(
-    fontFamily: AppTypography.textFontFamily,
-    fontFamilyFallback: AppTypography.fontFallbacks,
-    fontSize: 12.5,
-    fontWeight: FontWeight.w500,
-    letterSpacing: -0.08,
-  );
+  static const TextStyle pillText = StudioTokensBase.pillText;
 }
 
 /// Lớp nền kính mờ thực sự dùng `BackdropFilter` cho thanh tiêu đề và thanh điều hướng đáy của Host Portal.
@@ -187,26 +103,33 @@ class HostFrostedSurface extends StatelessWidget {
   final List<BoxShadow>? boxShadow;
   final EdgeInsetsGeometry? padding;
 
-  /// Dựng khung kính mờ với bóng đổ ngoài và góc bo tròn đồng nhất.
+  /// Dựng khung kính mờ với `RepaintBoundary` cô lập lớp vẽ và `TileMode.clamp` tối ưu hiệu năng GPU.
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        borderRadius: borderRadius,
-        boxShadow: boxShadow,
-      ),
-      child: ClipRRect(
-        borderRadius: borderRadius,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-          child: Container(
-            padding: padding,
-            decoration: BoxDecoration(
-              color: fillColor,
-              borderRadius: borderRadius,
-              border: border,
+    final effectiveSigma = sigma.clamp(0.0, 12.0);
+    return RepaintBoundary(
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: borderRadius,
+          boxShadow: boxShadow,
+        ),
+        child: ClipRRect(
+          borderRadius: borderRadius,
+          child: BackdropFilter(
+            filter: ImageFilter.blur(
+              sigmaX: effectiveSigma,
+              sigmaY: effectiveSigma,
+              tileMode: TileMode.clamp,
             ),
-            child: child,
+            child: Container(
+              padding: padding,
+              decoration: BoxDecoration(
+                color: fillColor,
+                borderRadius: borderRadius,
+                border: border,
+              ),
+              child: child,
+            ),
           ),
         ),
       ),
@@ -222,7 +145,7 @@ class HostStudioGroupCard extends StatelessWidget {
     required this.child,
     this.title,
     this.trailing,
-    this.padding = const EdgeInsets.all(14),
+    this.padding = const EdgeInsets.all(AppSpacing.s12),
   });
 
   final String? title;
@@ -241,7 +164,7 @@ class HostStudioGroupCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(HostStudioTokens.groupRadius),
         border: Border.all(
           color: HostStudioTokens.groupBorder,
-          width: 1.2,
+          width: 1.0,
         ),
         boxShadow: HostStudioTokens.groupShadow,
       ),
@@ -250,12 +173,15 @@ class HostStudioGroupCard extends StatelessWidget {
         children: [
           if (title != null || trailing != null) ...[
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.s4,
+                vertical: AppSpacing.s4,
+              ),
               child: SizedBox(
                 width: double.infinity,
                 child: Wrap(
-                  spacing: 10,
-                  runSpacing: 8,
+                  spacing: AppSpacing.s12,
+                  runSpacing: AppSpacing.s8,
                   alignment: WrapAlignment.spaceBetween,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
@@ -269,7 +195,7 @@ class HostStudioGroupCard extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: AppSpacing.s12),
           ],
           child,
         ],
@@ -300,10 +226,10 @@ class HostStudioKpiCard extends StatelessWidget {
   final Color? iconColor;
   final VoidCallback? onTap;
 
-  /// Dựng thẻ KPI có hỗ trợ trợ năng `Semantics` và co chữ `FittedBox`.
+  /// Dựng thẻ KPI có bán kính đồng tâm với `HostStudioGroupCard`, hỗ trợ `Semantics` và co chữ `FittedBox`.
   @override
   Widget build(BuildContext context) {
-    final radius = BorderRadius.circular(18);
+    final radius = BorderRadius.circular(HostStudioTokens.cardRadius);
     return Semantics(
       button: onTap != null,
       container: true,
@@ -314,17 +240,11 @@ class HostStudioKpiCard extends StatelessWidget {
           onTap: onTap,
           borderRadius: radius,
           child: Ink(
-            padding: const EdgeInsets.fromLTRB(16, 16, 14, 16),
+            padding: const EdgeInsets.all(AppSpacing.s16),
             decoration: BoxDecoration(
               color: HostStudioTokens.cardSurface,
               borderRadius: radius,
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.04),
-                  blurRadius: 10,
-                  offset: const Offset(0, 3),
-                ),
-              ],
+              boxShadow: HostStudioTokens.cardShadow,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -336,22 +256,22 @@ class HostStudioKpiCard extends StatelessWidget {
                   children: [
                     if (showIcon && icon != null)
                       Container(
-                        width: 38,
-                        height: 38,
+                        width: AppSpacing.s40,
+                        height: AppSpacing.s40,
                         decoration: BoxDecoration(
                           color: iconBgColor ?? HostStudioTokens.softCircle,
-                          borderRadius: BorderRadius.circular(10),
+                          borderRadius: AppRadii.roundedSm,
                         ),
                         child: Center(
                           child: Icon(
                             icon,
-                            size: 19,
+                            size: 20,
                             color: iconColor ?? HostStudioTokens.iconInk,
                           ),
                         ),
                       )
                     else
-                      const SizedBox(height: 38),
+                      const SizedBox(height: AppSpacing.s40),
                     Container(
                       width: 24,
                       height: 24,
@@ -362,7 +282,7 @@ class HostStudioKpiCard extends StatelessWidget {
                       child: Center(
                         child: Icon(
                           LucideIcons.arrowUpRight,
-                          size: 13.5,
+                          size: 14,
                           color: onTap != null
                               ? HostStudioTokens.iconInk.withValues(alpha: 0.25)
                               : Colors.transparent,
@@ -371,7 +291,7 @@ class HostStudioKpiCard extends StatelessWidget {
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: AppSpacing.s12),
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerLeft,
@@ -380,18 +300,17 @@ class HostStudioKpiCard extends StatelessWidget {
                     maxLines: 2,
                     style: HostStudioTokens.kpiValue.copyWith(
                       fontSize: 24,
-                      fontWeight: FontWeight.w800,
-                      height: 1.15,
+                      fontWeight: FontWeight.w700,
+                      height: 1.2,
                     ),
                   ),
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: AppSpacing.s8),
                 Text(
                   label,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: HostStudioTokens.kpiLabel.copyWith(
-                    fontSize: 12.5,
                     color: const Color(0xFF525866),
                     fontWeight: FontWeight.w500,
                   ),
@@ -482,7 +401,7 @@ class HostStudioInitialsBadge extends StatelessWidget {
   const HostStudioInitialsBadge({
     super.key,
     required this.name,
-    this.size = 34,
+    this.size = 36,
   });
 
   final String name;
@@ -511,7 +430,7 @@ class HostStudioInitialsBadge extends StatelessWidget {
     return Container(
       width: size,
       height: size,
-      padding: const EdgeInsets.all(3),
+      padding: const EdgeInsets.all(AppSpacing.s4),
       decoration: const BoxDecoration(
         color: HostStudioTokens.softCircle,
         shape: BoxShape.circle,

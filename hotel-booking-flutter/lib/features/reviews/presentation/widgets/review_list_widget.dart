@@ -40,30 +40,47 @@ class _ReviewListWidgetState extends ConsumerState<ReviewListWidget> {
   int? _selectedRating;
   int _visibleLimit = _pageSize;
 
-  final Set<String> _translatedReviewIds = <String>{};
+  final Set<String> _translatedReviewKeys = <String>{};
   final Map<String, String> _translatedComments = <String, String>{};
   final Map<String, String> _translatedHostReplies = <String, String>{};
-  final Set<String> _translatingReviewIds = <String>{};
+  final Set<String> _translatingReviewKeys = <String>{};
+
+  @override
+  void didUpdateWidget(covariant ReviewListWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.listingId != widget.listingId) {
+      _selectedRating = null;
+      _visibleLimit = _pageSize;
+      _translatedReviewKeys.clear();
+      _translatingReviewKeys.clear();
+    }
+  }
+
+  // Giải thuật định dạng ngày tạo đánh giá theo múi giờ Việt Nam (UTC+7) tránh lệch ngày theo múi giờ máy khách.
+  String _formatVietnamDate(DateTime raw) {
+    final vnTime = raw.toUtc().add(const Duration(hours: 7));
+    return DateFormat('dd/MM/yyyy').format(vnTime);
+  }
 
   Future<void> _toggleTranslation(
       ReviewItem review, String targetLanguage) async {
-    final reviewId = review.id;
-    if (_translatedReviewIds.contains(reviewId)) {
+    final cacheKey = '$targetLanguage:${review.id}';
+    if (_translatedReviewKeys.contains(cacheKey)) {
       setState(() {
-        _translatedReviewIds.remove(reviewId);
+        _translatedReviewKeys.remove(cacheKey);
       });
       return;
     }
 
-    if (_translatedComments.containsKey(reviewId)) {
+    if (_translatedComments.containsKey(cacheKey)) {
       setState(() {
-        _translatedReviewIds.add(reviewId);
+        _translatedReviewKeys.add(cacheKey);
       });
       return;
     }
 
     setState(() {
-      _translatingReviewIds.add(reviewId);
+      _translatingReviewKeys.add(cacheKey);
     });
 
     try {
@@ -81,18 +98,18 @@ class _ReviewListWidgetState extends ConsumerState<ReviewListWidget> {
 
       if (mounted) {
         setState(() {
-          _translatedComments[reviewId] = translatedComment;
+          _translatedComments[cacheKey] = translatedComment;
           if (translatedReply != null) {
-            _translatedHostReplies[reviewId] = translatedReply;
+            _translatedHostReplies[cacheKey] = translatedReply;
           }
-          _translatedReviewIds.add(reviewId);
-          _translatingReviewIds.remove(reviewId);
+          _translatedReviewKeys.add(cacheKey);
+          _translatingReviewKeys.remove(cacheKey);
         });
       }
     } catch (_) {
       if (mounted) {
         setState(() {
-          _translatingReviewIds.remove(reviewId);
+          _translatingReviewKeys.remove(cacheKey);
         });
       }
     }
@@ -100,12 +117,11 @@ class _ReviewListWidgetState extends ConsumerState<ReviewListWidget> {
 
   @override
   Widget build(BuildContext context) {
-    // CONFLICT-RESOLVED: Hợp nhất phân trang an toàn `requiredPages` của nhánh refactor với ngữ cảnh đa ngôn ngữ `l10n` / `targetLang` từ `origin/develop`.
     final requiredPages =
         ((_visibleLimit + _apiPageLimit - 1) ~/ _apiPageLimit).clamp(1, 50);
     final l10n = context.l10n;
     final activeLang = context.activeLanguageCode;
-    final targetLang = activeLang == 'vi' ? 'en' : activeLang;
+    final targetLang = activeLang.trim().isEmpty ? 'vi' : activeLang;
     final query = (
       listingId: widget.listingId,
       rating: _selectedRating,
@@ -219,19 +235,19 @@ class _ReviewListWidgetState extends ConsumerState<ReviewListWidget> {
                   separatorBuilder: (_, __) =>
                       const SizedBox(height: AppSpacing.s24),
                   itemBuilder: (context, index) {
-                    // CONFLICT-RESOLVED: Lấy phần tử từ `visibleReviews[index]` theo cửa sổ phân trang và gắn trạng thái bản dịch `displayComment` / `displayHostReply` từ `origin/develop`.
                     final review = visibleReviews[index];
+                    final translationKey = '$targetLang:${review.id}';
                     final isTranslated =
-                        _translatedReviewIds.contains(review.id);
+                        _translatedReviewKeys.contains(translationKey);
                     final isTranslating =
-                        _translatingReviewIds.contains(review.id);
+                        _translatingReviewKeys.contains(translationKey);
                     final displayComment = isTranslated &&
-                            _translatedComments.containsKey(review.id)
-                        ? _translatedComments[review.id]!
+                            _translatedComments.containsKey(translationKey)
+                        ? _translatedComments[translationKey]!
                         : review.comment;
                     final displayHostReply = isTranslated &&
-                            _translatedHostReplies.containsKey(review.id)
-                        ? _translatedHostReplies[review.id]!
+                            _translatedHostReplies.containsKey(translationKey)
+                        ? _translatedHostReplies[translationKey]!
                         : review.hostReply;
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -259,8 +275,7 @@ class _ReviewListWidgetState extends ConsumerState<ReviewListWidget> {
                                   ),
                                   if (review.createdAt != null)
                                     Text(
-                                      DateFormat('dd/MM/yyyy')
-                                          .format(review.createdAt!),
+                                      _formatVietnamDate(review.createdAt!),
                                       style: AppTypography.caption.copyWith(
                                         fontSize: 12.5,
                                         color: AppColors.textSecondary,

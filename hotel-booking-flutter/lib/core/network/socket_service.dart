@@ -487,6 +487,8 @@ class SocketService {
   }
 
   void _closeCurrentChannel() {
+    // Tăng kỷ nguyên kết nối ngay khi đóng kênh để ngăn cả `ready.onError` và `stream.onError` cùng kích hoạt `_handleDisconnect()` hai lần.
+    _connectionEpoch++;
     _isConnected = false;
     final sub = _subscription;
     _subscription = null;
@@ -544,9 +546,10 @@ class SocketService {
     }
   }
 
-  /// Ngắt kết nối chủ động khi đăng xuất: tăng `_connectionEpoch`, hủy hẹn giờ thử lại, xóa danh sách phòng hội thoại và đóng kênh WebSocket.
+  /// Ngắt kết nối chủ động khi đăng xuất: tăng `_connectionEpoch`, hủy hẹn giờ thử lại, xóa `_connectingFuture`, danh sách phòng hội thoại và đóng kênh WebSocket.
   void disconnect() {
     _connectionEpoch++;
+    _connectingFuture = null;
     _manuallyDisconnected = true;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;

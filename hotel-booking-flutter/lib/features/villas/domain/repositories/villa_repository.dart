@@ -8,13 +8,10 @@ import '../entities/villa.dart';
 ///
 /// Tách biệt hoàn toàn tầng miền (`domain`) khỏi chi tiết giao thức HTTP/Dio ở tầng dữ liệu (`data`).
 abstract class VillaRepository {
-  /// Truy vấn danh sách phẳng các biệt thự thỏa mãn bộ tiêu chí tìm kiếm, vị trí địa lý và tiện ích.
+  /// Truy vấn danh sách phẳng các biệt thự thỏa mãn bộ tiêu chí tìm kiếm, khu vực và tiện ích.
   Future<List<Villa>> getVillas({
     String? searchQuery,
     String? locationGroup,
-    double? lat,
-    double? lng,
-    int? radius,
     String? propertyType,
     int? priceMin,
     int? priceMax,
@@ -36,9 +33,6 @@ abstract class VillaRepository {
   Future<PaginatedResult<Villa>> getVillasPaginated({
     String? searchQuery,
     String? locationGroup,
-    double? lat,
-    double? lng,
-    int? radius,
     String? propertyType,
     int? priceMin,
     int? priceMax,

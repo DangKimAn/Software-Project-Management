@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../app/di/providers.dart';
+import '../../../../app/router/route_access_policy.dart';
 import '../../../../core/errors/app_failure.dart';
 import '../../../../core/network/dio_client.dart';
 import '../../../../core/network/socket_service.dart';
@@ -157,11 +158,18 @@ class AuthNotifier extends StateNotifier<AsyncValue<User?>> {
     }
   }
 
-  /// Hợp nhất thông tin vai trò và hồ sơ mới nhận được từ phản hồi gia hạn Access Token vào trạng thái người dùng trên bộ nhớ.
+  /// Hợp nhất thông tin vai trò, trạng thái KYC và hồ sơ mới nhận được từ phản hồi gia hạn Access Token
+  /// hoặc đồng bộ `/api/users/me` vào trạng thái người dùng trên bộ nhớ mà không ghi đè mất các trường vắng mặt.
   void handleSessionRefreshed(Map<String, dynamic>? userJson) {
     if (!mounted || userJson == null || userJson.isEmpty) return;
     final refreshed = User.fromJson(userJson);
     if (refreshed.id.trim().isEmpty) return;
+    final profile = userJson['profile'] is Map<String, dynamic>
+        ? userJson['profile'] as Map<String, dynamic>
+        : const <String, dynamic>{};
+    bool hasKey(String key) =>
+        userJson.containsKey(key) || profile.containsKey(key);
+
     final existing = state.valueOrNull;
     if (existing != null && existing.id == refreshed.id) {
       state = AsyncValue.data(
@@ -172,10 +180,11 @@ class AuthNotifier extends StateNotifier<AsyncValue<User?>> {
           lastName: refreshed.lastName.isNotEmpty
               ? refreshed.lastName
               : existing.lastName,
-          phone: refreshed.phone ?? existing.phone,
-          avatarUrl: userJson.containsKey('avatarUrl')
-              ? refreshed.avatarUrl
-              : existing.avatarUrl,
+          phone: hasKey('phone') || hasKey('phoneNumber')
+              ? refreshed.phone
+              : existing.phone,
+          avatarUrl:
+              hasKey('avatarUrl') ? refreshed.avatarUrl : existing.avatarUrl,
           role: userJson.containsKey('role') || userJson.containsKey('roles')
               ? refreshed.role
               : existing.role,
@@ -185,13 +194,31 @@ class AuthNotifier extends StateNotifier<AsyncValue<User?>> {
           status: userJson.containsKey('status')
               ? refreshed.status
               : existing.status,
-          isVerified: userJson.containsKey('isVerified')
+          isVerified: hasKey('isVerified') ||
+                  userJson.containsKey('isEmailVerified') ||
+                  userJson.containsKey('emailVerifiedAt')
               ? refreshed.isVerified
               : existing.isVerified,
           isHostVerified: userJson.containsKey('isHostVerified') ||
                   userJson.containsKey('is_host_verified')
               ? refreshed.isHostVerified
               : existing.isHostVerified,
+          hostApplicationStatus:
+              userJson.containsKey('hostApplicationStatus') ||
+                      userJson.containsKey('host_application_status')
+                  ? refreshed.hostApplicationStatus
+                  : existing.hostApplicationStatus,
+          bio: hasKey('bio') ? refreshed.bio : existing.bio,
+          location: hasKey('location') ? refreshed.location : existing.location,
+          job: hasKey('job') ? refreshed.job : existing.job,
+          dreamDestination: hasKey('dreamDestination')
+              ? refreshed.dreamDestination
+              : existing.dreamDestination,
+          school: hasKey('school') ? refreshed.school : existing.school,
+          languages:
+              hasKey('languages') ? refreshed.languages : existing.languages,
+          joinedYear:
+              hasKey('joinedYear') ? refreshed.joinedYear : existing.joinedYear,
         ),
       );
     } else {
@@ -215,7 +242,7 @@ class AuthNotifier extends StateNotifier<AsyncValue<User?>> {
       await _socket?.connect();
       return session.user;
     } catch (e) {
-      if (mounted && epoch != _authOpEpoch) {
+      if (mounted && epoch == _authOpEpoch) {
         state = AsyncValue.data(previousUser);
       }
       rethrow;
@@ -248,7 +275,7 @@ class AuthNotifier extends StateNotifier<AsyncValue<User?>> {
             await _socket?.connect();
             return session.user;
           } catch (innerErr) {
-            if (mounted && epoch != _authOpEpoch) {
+            if (mounted && epoch == _authOpEpoch) {
               state = AsyncValue.data(previousUser);
             }
             rethrow;
@@ -272,7 +299,7 @@ class AuthNotifier extends StateNotifier<AsyncValue<User?>> {
       await _socket?.connect();
       return session.user;
     } catch (e) {
-      if (mounted && epoch != _authOpEpoch) {
+      if (mounted && epoch == _authOpEpoch) {
         state = AsyncValue.data(previousUser);
       }
       rethrow;
@@ -304,7 +331,7 @@ class AuthNotifier extends StateNotifier<AsyncValue<User?>> {
       await _socket?.connect();
       return session.user;
     } catch (e) {
-      if (mounted && epoch != _authOpEpoch) {
+      if (mounted && epoch == _authOpEpoch) {
         state = AsyncValue.data(previousUser);
       }
       rethrow;
@@ -424,36 +451,36 @@ class AuthNotifier extends StateNotifier<AsyncValue<User?>> {
 
   /// Trả về tuyến điều hướng mặc định sau khi đăng nhập tương ứng với vai trò của `user`.
   static String defaultRouteForUser(User user) {
-    if (user.isAdmin) return '/admin';
-    if (user.isHost) return '/chu-nha/cho-nghi';
-    if (user.isNewHost) return '/tro-thanh-host/trang-thai';
-    return '/account/profile';
+    return RouteAccessPolicy.defaultRouteForUser(user);
   }
 
   /// Phân giải đường dẫn đích sau khi xác thực thành công dựa trên `redirectTo` và quyền vai trò của `user`.
   ///
-  /// Nếu `redirectTo` không an toàn hoặc vượt thẩm quyền vai trò (ví dụ khách thường đòi vào `/admin` hay `/chu-nha`),
-  /// hệ thống tự động lùi về `defaultRouteForUser(user)`.
+  /// Giải thuật bảo vệ hậu đăng nhập theo ma trận `RouteAccessPolicy`:
+  /// - Kiểm định an toàn đường dẫn chống Open Redirect (`isSafeRedirectPath`).
+  /// - Ủy quyền kiểm tra biên phân quyền tập trung qua `RouteAccessPolicy.resolveRestrictedRouteRedirect`
+  ///   (chặn Host/Admin lọt vào `/tro-thanh-host*`, chặn Admin lọt vào tuyến đặt phòng/thanh toán/yêu thích của Khách).
+  /// - Nếu Admin đang đi từ trang hồ sơ hoặc trang chủ mặc định, luôn ưu tiên đưa vào `/admin`.
   static String resolvePostAuthRedirectPath(User user, {String? redirectTo}) {
     final candidate = redirectTo?.trim() ?? '';
     if (!isSafeRedirectPath(candidate)) {
       return defaultRouteForUser(user);
     }
 
-    final pathOnly = Uri.parse(candidate).path;
-    final isAdminTarget =
-        pathOnly == '/admin' || pathOnly.startsWith('/admin/');
-    final isHostTarget = pathOnly == '/chu-nha' ||
-        pathOnly.startsWith('/chu-nha/') ||
-        pathOnly == '/host' ||
-        pathOnly.startsWith('/host/');
+    final parsedUri = Uri.parse(candidate);
+    final pathOnly = RouteAccessPolicy.normalizePath(parsedUri.path);
 
-    if (isAdminTarget && !user.isAdmin) {
-      return defaultRouteForUser(user);
+    final restrictedRedirect =
+        RouteAccessPolicy.resolveRestrictedRouteRedirect(user, parsedUri);
+    if (restrictedRedirect != null) {
+      return restrictedRedirect;
     }
-    if (isHostTarget && (!user.isHost || user.isAdmin)) {
-      return defaultRouteForUser(user);
+
+    if (user.isAdmin &&
+        (pathOnly == '/account/profile' || pathOnly == '/settings')) {
+      return '/admin';
     }
+
     if (pathOnly == '/' && (user.isAdmin || user.isHost || user.isNewHost)) {
       return defaultRouteForUser(user);
     }

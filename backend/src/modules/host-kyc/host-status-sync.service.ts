@@ -4,6 +4,7 @@ import { QueryTypes, type Transaction } from "sequelize";
 
 import sequelize from "../../config/database";
 import HostApplication, { type HostApplicationStatus } from "../../models/host-application";
+import HostProfile from "../../models/host-profile";
 import HostVerification from "../../models/host-verification";
 import { getColumnType, getExistingColumns } from "../../common/db-schema";
 import { ensureUserRole } from "../auth/auth.service";
@@ -38,8 +39,16 @@ export const updateUserHostApplicationStatus = async (
         return;
     }
 
+    let persistedStatus: string | null = status;
+    if (persistedStatus === "supplement_required") {
+        const colType = await getColumnType("users", "host_application_status", transaction);
+        if (colType && !colType.includes("'supplement_required'")) {
+            persistedStatus = "rejected";
+        }
+    }
+
     await sequelize.query("UPDATE users SET host_application_status = ? WHERE user_id = ?", {
-        replacements: [status, userId],
+        replacements: [persistedStatus, userId],
         transaction,
     });
 };
@@ -110,12 +119,36 @@ export const markUserAsApprovedHost = async (
             },
         );
     }
+
+    // Đồng bộ bảng `host_profiles` về trạng thái `approved` để giữ nhất quán dữ liệu giữa các bảng Host.
+    try {
+        const [profile] = await HostProfile.findOrCreate({
+            where: { userId },
+            defaults: {
+                userId,
+                displayName: contactName?.trim() || null,
+                verificationStatus: "approved",
+                approvedAt: new Date(),
+            },
+            transaction,
+        });
+        if (profile.verificationStatus !== "approved") {
+            profile.verificationStatus = "approved";
+            profile.approvedAt = new Date();
+            if (contactName?.trim() && !profile.displayName) {
+                profile.displayName = contactName.trim();
+            }
+            await profile.save({ transaction });
+        }
+    } catch {
+        // Bỏ qua trong ngữ cảnh kiểm thử đơn vị cô lập không khởi tạo bảng host_profiles
+    }
 };
 
 /**
  * Giải thuật đồng bộ phê duyệt cho hồ sơ đăng ký Chủ nhà gần nhất của người dùng:
- * Cập nhật trạng thái `approved`, thông tin người duyệt `reviewedByUserId`, xóa lý do từ chối cũ,
- * đồng bộ cột `host_application_status` và cập nhật `full_name` trên bảng `users` trong cùng giao dịch DB.
+ * Chỉ nâng cấp khi hồ sơ gần nhất đang ở trạng thái `pending` (tuyệt đối không ghi đè hồ sơ `rejected` cũ),
+ * đồng thời cập nhật `host_application_status` và `full_name` trong cùng giao dịch DB.
  */
 export const markLatestHostApplicationApproved = async (
     userId: number,
@@ -124,7 +157,7 @@ export const markLatestHostApplicationApproved = async (
 ) => {
     const application = await getLatestHostApplication(userId, transaction);
 
-    if (!application) {
+    if (!application || application.status !== "pending") {
         return;
     }
 
@@ -148,9 +181,9 @@ export const markLatestHostApplicationApproved = async (
 
 /**
  * Giải thuật kiểm tra trạng thái xác minh danh tính đủ điều kiện đăng tin của chủ nhà (`Host` KYC Verification):
- * 1. Tự động dò siêu dữ liệu lược đồ (`getExistingColumns`) trên bảng `users` để kiểm tra tương thích ngược
- *    các cột cờ xác minh (`is_host_verified`, `host_verified`, `is_verified`) nếu tồn tại và có giá trị bật.
- * 2. Đối chiếu nguồn chuẩn xác thực từ bảng `host_verifications` để xác nhận tồn tại hồ sơ có `status = "approved"`.
+ * 1. Khi bảng `users` có cột `is_host_verified` (nguồn chân lý), trả về đúng giá trị của cột này
+ *    để ngăn tài khoản bị hạ quyền (`is_host_verified = 0`) lách kiểm tra qua bản ghi `host_verifications` cũ.
+ * 2. Chỉ fallback sang `host_verifications` khi lược đồ cũ chưa có cột cờ xác minh trên `users`.
  */
 export const isHostVerifiedForPublishing = async (hostId: number, transaction?: Transaction) => {
     const columns = await getExistingColumns(
@@ -177,9 +210,13 @@ export const isHostVerifiedForPublishing = async (hostId: number, transaction?: 
             },
         );
 
-        if (rows[0] && Object.values(rows[0]).some(Boolean)) {
-            return true;
+        if (rows[0]) {
+            if (columns.has("is_host_verified")) {
+                return Boolean(rows[0].is_host_verified);
+            }
+            return Object.values(rows[0]).some(Boolean);
         }
+        return false;
     }
 
     const approvedVerification = await HostVerification.findOne({

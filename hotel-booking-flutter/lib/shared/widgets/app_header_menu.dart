@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../app/di/providers.dart';
+import '../../app/router/app_router.dart';
 import '../../app/theme/app_colors.dart';
 import '../../features/auth/domain/entities/user.dart';
 import '../../features/auth/presentation/view_models/auth_notifier.dart';
@@ -92,7 +93,7 @@ class AppHeaderMenuButton extends ConsumerWidget {
             break;
           case 'messages':
             if (user != null && user.isAdmin) {
-              unawaited(context.push('/admin/tin-nhan'));
+              context.go('/admin/tin-nhan');
             } else {
               context.go('/messages');
             }
@@ -111,17 +112,18 @@ class AppHeaderMenuButton extends ConsumerWidget {
             break;
           case 'host':
             if (user != null && user.isHost) {
-              unawaited(context.push('/chu-nha'));
-            } else {
+              context.go('/chu-nha');
+            } else if (user == null || !user.isAdmin) {
               unawaited(context.push('/tro-thanh-host'));
             }
             break;
           case 'admin':
-            unawaited(context.push('/admin'));
+            context.go('/admin');
             break;
           case 'logout':
-            // Giải thuật xác nhận hai bước trước khi hủy phiên đăng nhập (`TC-065`):
-            // Hiển thị hộp thoại xác nhận rõ ràng trước khi xóa thông báo cục bộ, thu hồi Refresh Token và quay về Trang chủ.
+            // Giải thuật đăng xuất chống rò rỉ `redirectTo` chéo vai trò:
+            // Chuyển về Trang chủ `'/'` thông qua `appRouterProvider` TRƯỚC khi xóa trạng thái phiên,
+            // để `GoRouter` không chụp lại route bảo vệ của người dùng cũ làm `redirectTo` cho người đăng nhập kế tiếp.
             final confirmed = await AppDialog.show(
               context,
               title: activeL10n.settingsConfirmLogoutTitle,
@@ -130,11 +132,11 @@ class AppHeaderMenuButton extends ConsumerWidget {
               cancelText: activeL10n.ctaCancel,
             );
             if (confirmed != true || !context.mounted) return;
+            final router = ref.read(appRouterProvider);
+            router.go('/');
             ref.read(notificationsProvider.notifier).clearForLogout();
             await ref.read(authNotifierProvider.notifier).logout();
-            if (context.mounted) {
-              context.go('/');
-            }
+            router.go('/');
             break;
         }
       },
@@ -252,21 +254,24 @@ class AppHeaderMenuButton extends ConsumerWidget {
       ],
     ];
 
+    final isAdminUser = user?.isAdmin == true;
     final commonAccountItems = <PopupMenuEntry<String>>[
-      PopupMenuItem(
-        value: 'wishlist',
-        child: _MenuItemRow(
-          icon: LucideIcons.heart,
-          label: l10n.navFavorites,
+      if (!isAdminUser) ...[
+        PopupMenuItem(
+          value: 'wishlist',
+          child: _MenuItemRow(
+            icon: LucideIcons.heart,
+            label: l10n.navFavorites,
+          ),
         ),
-      ),
-      PopupMenuItem(
-        value: 'trips',
-        child: _MenuItemRow(
-          icon: AppSemanticIcons.bookings,
-          label: l10n.navTrips,
+        PopupMenuItem(
+          value: 'trips',
+          child: _MenuItemRow(
+            icon: AppSemanticIcons.bookings,
+            label: l10n.navTrips,
+          ),
         ),
-      ),
+      ],
       PopupMenuItem(
         value: 'messages',
         child: _MenuItemRow(

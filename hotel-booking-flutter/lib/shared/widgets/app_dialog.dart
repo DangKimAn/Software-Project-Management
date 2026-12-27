@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import '../../app/theme/app_colors.dart';
+import '../../app/theme/app_radii.dart';
+import '../../app/theme/app_spacing.dart';
+import '../../app/theme/app_typography.dart';
 export '../animations/source_animations.dart'
     show AppModal, AppToast, AppToastType;
 
@@ -102,144 +106,137 @@ class AppDialog extends StatelessWidget {
   /// Dựng `AlertDialog` có khả năng cuộn nội dung và bố cục nút cân đối, chống tràn.
   @override
   Widget build(BuildContext context) {
+    // Giải thuật thích ứng bố cục nút hộp thoại theo hệ số phóng chữ (TextScaler):
+    // Khi textScale > 1.45, chuyển hai nút hành động từ hàng ngang sang cột dọc co giãn minHeight >= 48dp
+    // nhằm tránh cắt chữ khi phóng to, đồng thời giữ vùng chạm chuẩn theo agent/dimensional-drawing (T1 >= 44dp).
     final textScale = MediaQuery.textScalerOf(context).scale(1);
     final isStacked = textScale > 1.45;
 
+    final confirmButton = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: AppSpacing.touchTarget),
+      child: ElevatedButton(
+        style: ElevatedButton.styleFrom(
+          backgroundColor:
+              isDestructive ? AppColors.error : const Color(0xFF1E293B),
+          foregroundColor: Colors.white,
+          elevation: 0,
+          minimumSize: const Size(
+            AppSpacing.touchTarget,
+            AppSpacing.touchTarget,
+          ),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.s16,
+            vertical: AppSpacing.s12,
+          ),
+          shape: const StadiumBorder(),
+        ),
+        onPressed: onConfirm,
+        child: Text(
+          confirmText,
+          maxLines: isStacked ? 2 : 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: AppTypography.buttonText.copyWith(fontSize: 14),
+        ),
+      ),
+    );
+
+    final cancelButton = cancelText == null
+        ? null
+        : ConstrainedBox(
+            constraints:
+                const BoxConstraints(minHeight: AppSpacing.touchTarget),
+            child: OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                side: const BorderSide(color: AppColors.border),
+                minimumSize: const Size(
+                  AppSpacing.touchTarget,
+                  AppSpacing.touchTarget,
+                ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.s16,
+                  vertical: AppSpacing.s12,
+                ),
+                shape: const StadiumBorder(),
+              ),
+              onPressed: onCancel ?? () => Navigator.of(context).pop(false),
+              child: Text(
+                cancelText!,
+                maxLines: isStacked ? 2 : 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: AppTypography.buttonText.copyWith(
+                  fontSize: 14,
+                  color: AppColors.textStrong,
+                ),
+              ),
+            ),
+          );
+
     return AlertDialog(
       scrollable: true,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      shape: const RoundedRectangleBorder(borderRadius: AppRadii.roundedModal),
+      insetPadding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.s20,
+        vertical: AppSpacing.s24,
+      ),
       title: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (icon != null) ...[
             Container(
-              width: 48,
-              height: 48,
+              width: AppSpacing.touchTarget,
+              height: AppSpacing.touchTarget,
               decoration: BoxDecoration(
                 color: isDestructive
-                    ? const Color(0xFFFEF2F2)
-                    : const Color(0xFFF1F5F9),
+                    ? AppColors.errorSoft
+                    : AppColors.surfaceMuted,
                 shape: BoxShape.circle,
               ),
               child: Center(child: icon),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: AppSpacing.s12),
           ],
           Text(
             title,
             textAlign: icon != null ? TextAlign.center : TextAlign.start,
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            style: AppTypography.titleLarge.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
           ),
         ],
       ),
       content: Text(
         message,
         textAlign: icon != null ? TextAlign.center : TextAlign.start,
-        style: const TextStyle(fontSize: 14, color: Color(0xFF64748B), height: 1.45),
+        style: AppTypography.bodyMuted,
       ),
-      actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      actionsPadding: const EdgeInsets.fromLTRB(
+        AppSpacing.s20,
+        0,
+        AppSpacing.s20,
+        AppSpacing.s20,
+      ),
       actions: [
         if (isStacked)
           Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SizedBox(
-                height: 48,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: isDestructive
-                        ? const Color(0xFFEF4444)
-                        : const Color(0xFF1E293B),
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12)),
-                  ),
-                  onPressed: onConfirm,
-                  child: Text(
-                    confirmText,
-                    style: const TextStyle(
-                        fontSize: 14, fontWeight: FontWeight.w600),
-                  ),
-                ),
-              ),
-              if (cancelText != null) ...[
-                const SizedBox(height: 8),
-                SizedBox(
-                  height: 48,
-                  child: OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: Color(0xFFCBD5E1)),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12)),
-                    ),
-                    onPressed: onCancel ?? () => Navigator.of(context).pop(false),
-                    child: Text(
-                      cancelText!,
-                      style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF334155)),
-                    ),
-                  ),
-                ),
+              confirmButton,
+              if (cancelButton != null) ...[
+                const SizedBox(height: AppSpacing.s8),
+                cancelButton,
               ],
             ],
           )
         else
           Row(
             children: [
-              if (cancelText != null) ...[
-                Expanded(
-                  child: SizedBox(
-                    height: 44,
-                    child: OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        side: const BorderSide(color: Color(0xFFCBD5E1)),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12)),
-                      ),
-                      onPressed:
-                          onCancel ?? () => Navigator.of(context).pop(false),
-                      child: Text(
-                        cancelText!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF334155)),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
+              if (cancelButton != null) ...[
+                Expanded(child: cancelButton),
+                const SizedBox(width: AppSpacing.s12),
               ],
-              Expanded(
-                child: SizedBox(
-                  height: 44,
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: isDestructive
-                          ? const Color(0xFFEF4444)
-                          : const Color(0xFF1E293B),
-                      foregroundColor: Colors.white,
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12)),
-                    ),
-                    onPressed: onConfirm,
-                    child: Text(
-                      confirmText,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 14, fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                ),
-              ),
+              Expanded(child: confirmButton),
             ],
           ),
       ],
@@ -271,148 +268,180 @@ class _AppActionSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bottomPadding = MediaQuery.paddingOf(context).bottom;
+    // Giải thuật khống chế trần chiều cao Action Sheet (MH = 88% viewport) và tránh cộng dồn SafeArea hai lần:
+    // Chỉ dùng một lớp SafeArea(top: false) duy nhất ở bên trong thay vì cộng thêm MediaQuery.paddingOf.bottom,
+    // đồng thời bọc thân thông điệp trong Flexible + SingleChildScrollView để giữ Header và nút CTA cố định chống tràn.
+    final maxSheetHeight = MediaQuery.sizeOf(context).height * 0.88;
 
-    return Container(
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        boxShadow: [
-          BoxShadow(
-            color: Color(0x1F000000),
-            blurRadius: 24,
-            offset: Offset(0, -6),
-          ),
-        ],
-      ),
-      padding: EdgeInsets.fromLTRB(20, 12, 20, 20 + bottomPadding),
-      child: SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Thanh gạt vuốt xuống (Drag Handle)
-            Center(
-              child: Container(
-                width: 38,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFCBD5E1),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxSheetHeight),
+      child: Container(
+        decoration: const BoxDecoration(
+          color: AppColors.surfaceBase,
+          borderRadius: AppRadii.roundedBottomSheet,
+          boxShadow: [
+            BoxShadow(
+              color: Color(0x1F000000),
+              blurRadius: 24,
+              offset: Offset(0, -6),
             ),
-            const SizedBox(height: 16),
-            // Hàng tiêu đề với Icon và nút đóng ✕
-            Row(
+          ],
+        ),
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.s20,
+          AppSpacing.s12,
+          AppSpacing.s20,
+          AppSpacing.s20,
+        ),
+        child: SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (icon != null) ...[
-                  Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      color: isDestructive
-                          ? const Color(0xFFFEF2F2)
-                          : const Color(0xFFF1F5F9),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Center(child: icon),
-                  ),
-                  const SizedBox(width: 12),
-                ],
-                Expanded(
-                  child: Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF1E293B),
+                // Thanh gạt vuốt xuống (Drag Handle) theo lưới 4dp
+                Center(
+                  child: Container(
+                    width: AppSpacing.s40,
+                    height: AppSpacing.s4,
+                    decoration: const BoxDecoration(
+                      color: AppColors.border,
+                      borderRadius: AppRadii.roundedPill,
                     ),
                   ),
                 ),
-                IconButton(
-                  onPressed: onCancel,
-                  icon: const Icon(LucideIcons.x, size: 20, color: Color(0xFF64748B)),
-                  padding: EdgeInsets.zero,
-                  constraints:
-                      const BoxConstraints(minWidth: 36, minHeight: 36),
-                  splashRadius: 20,
-                  tooltip: 'Đóng',
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            const Divider(height: 1, color: Color(0xFFF1F5F9)),
-            const SizedBox(height: 16),
-            // Dòng thông điệp xác nhận
-            Text(
-              message,
-              style: const TextStyle(
-                fontSize: 14,
-                color: Color(0xFF64748B),
-                height: 1.45,
-              ),
-            ),
-            const SizedBox(height: 24),
-            // Nút xác nhận chính (Full-width, 48dp)
-            SizedBox(
-              height: 48,
-              child: ElevatedButton(
-                key: const Key('logout_confirm_btn'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: isDestructive
-                      ? const Color(0xFFEF4444)
-                      : const Color(0xFF1E293B),
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12)),
-                ),
-                onPressed: onConfirm,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                const SizedBox(height: AppSpacing.s16),
+                // Hàng tiêu đề với Icon và nút đóng chuẩn vùng chạm 48x48dp
+                Row(
                   children: [
-                    if (isDestructive) ...[
-                      const Icon(LucideIcons.logOut, size: 18),
-                      const SizedBox(width: 8),
+                    if (icon != null) ...[
+                      Container(
+                        width: AppSpacing.s40,
+                        height: AppSpacing.s40,
+                        decoration: BoxDecoration(
+                          color: isDestructive
+                              ? AppColors.errorSoft
+                              : AppColors.surfaceMuted,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Center(child: icon),
+                      ),
+                      const SizedBox(width: AppSpacing.s12),
                     ],
-                    Text(
-                      confirmText,
-                      style: const TextStyle(
-                          fontSize: 14.5, fontWeight: FontWeight.w600),
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: AppTypography.cardTitle.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: onCancel,
+                      icon: const Icon(
+                        LucideIcons.x,
+                        size: 20,
+                        color: AppColors.iconMuted,
+                      ),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: AppSpacing.touchTarget,
+                        minHeight: AppSpacing.touchTarget,
+                      ),
+                      splashRadius: 24,
+                      tooltip: 'Đóng',
                     ),
                   ],
                 ),
-              ),
-            ),
-            if (cancelText != null) ...[
-              const SizedBox(height: 10),
-              // Nút hủy bỏ phụ (Full-width, 48dp)
-              SizedBox(
-                height: 48,
-                child: TextButton(
-                  key: const Key('logout_cancel_btn'),
-                  style: TextButton.styleFrom(
-                    backgroundColor: const Color(0xFFF1F5F9),
-                    foregroundColor: const Color(0xFF1E293B),
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12)),
-                  ),
-                  onPressed: onCancel,
-                  child: Text(
-                    cancelText!,
-                    style: const TextStyle(
-                        fontSize: 14.5, fontWeight: FontWeight.w600),
+                const SizedBox(height: AppSpacing.s12),
+                const Divider(height: 1, color: AppColors.borderSoft),
+                const SizedBox(height: AppSpacing.s16),
+                // Dòng thông điệp xác nhận
+                Text(
+                  message,
+                  style: AppTypography.bodyMuted,
+                ),
+                const SizedBox(height: AppSpacing.s24),
+                // Nút xác nhận chính co giãn tối thiểu 48dp (chống cắt chữ khi phóng to)
+                ConstrainedBox(
+                  constraints:
+                      const BoxConstraints(minHeight: AppSpacing.touchTarget),
+                  child: ElevatedButton(
+                    key: const Key('logout_confirm_btn'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: isDestructive
+                          ? AppColors.error
+                          : const Color(0xFF1E293B),
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      minimumSize: const Size(
+                        AppSpacing.touchTarget,
+                        AppSpacing.touchTarget,
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.s20,
+                        vertical: AppSpacing.s12,
+                      ),
+                      shape: const StadiumBorder(),
+                    ),
+                    onPressed: onConfirm,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        if (isDestructive) ...[
+                          const Icon(LucideIcons.logOut, size: 18),
+                          const SizedBox(width: AppSpacing.s8),
+                        ],
+                        Flexible(
+                          child: Text(
+                            confirmText,
+                            textAlign: TextAlign.center,
+                            style: AppTypography.buttonText,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ],
+                if (cancelText != null) ...[
+                  const SizedBox(height: AppSpacing.s12),
+                  // Nút hủy bỏ phụ co giãn tối thiểu 48dp
+                  ConstrainedBox(
+                    constraints:
+                        const BoxConstraints(minHeight: AppSpacing.touchTarget),
+                    child: TextButton(
+                      key: const Key('logout_cancel_btn'),
+                      style: TextButton.styleFrom(
+                        backgroundColor: AppColors.surfaceMuted,
+                        foregroundColor: AppColors.textStrong,
+                        elevation: 0,
+                        minimumSize: const Size(
+                          AppSpacing.touchTarget,
+                          AppSpacing.touchTarget,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.s20,
+                          vertical: AppSpacing.s12,
+                        ),
+                        shape: const StadiumBorder(),
+                      ),
+                      onPressed: onCancel,
+                      child: Text(
+                        cancelText!,
+                        textAlign: TextAlign.center,
+                        style: AppTypography.buttonText.copyWith(
+                          color: AppColors.textStrong,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
         ),
       ),
     );
   }
 }
-

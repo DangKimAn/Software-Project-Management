@@ -111,6 +111,7 @@ describe("UC-09 reviews, conversations, and reports rules", () => {
     });
 
     it("returns 403 when a host replies to a review outside their listing", async () => {
+        patch(sequelize, "transaction", async (callback: TransactionCallback) => callback({}));
         patch(Review, "findOne", async () => ({
             reviewId: 55,
             listingId: 801,

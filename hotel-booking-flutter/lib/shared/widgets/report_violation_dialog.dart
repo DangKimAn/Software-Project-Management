@@ -4,6 +4,9 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../app/di/providers.dart';
 import '../../app/theme/app_colors.dart';
+import '../../app/theme/app_radii.dart';
+import '../../app/theme/app_spacing.dart';
+import '../../app/theme/app_typography.dart';
 import '../../core/network/dio_client.dart';
 import 'app_dialog.dart';
 
@@ -169,63 +172,56 @@ class _ReportViolationModalState extends State<_ReportViolationModal> {
             backgroundColor: AppColors.primary,
             foregroundColor: Colors.white,
           ),
-          icon: const Icon(LucideIcons.flag, size: 15),
+          icon: const Icon(LucideIcons.flag, size: 16),
           label: Text(_submitting ? 'Đang gửi...' : 'Gửi báo cáo'),
         ),
       ],
-      child: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'Chọn lý do báo cáo:',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: AppColors.textPrimary,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: _presetReasons.map((reason) {
-                final selected = _selectedReason == reason;
-                return ChoiceChip(
-                  label: Text(
-                    reason,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: selected ? Colors.white : AppColors.textPrimary,
-                    ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text(
+            'Chọn lý do báo cáo:',
+            style: AppTypography.titleSmall,
+          ),
+          const SizedBox(height: AppSpacing.s8),
+          Wrap(
+            spacing: AppSpacing.s8,
+            runSpacing: AppSpacing.s8,
+            children: _presetReasons.map((reason) {
+              final selected = _selectedReason == reason;
+              return ChoiceChip(
+                label: Text(
+                  reason,
+                  style: AppTypography.caption.copyWith(
+                    color: selected ? Colors.white : AppColors.textPrimary,
                   ),
-                  selected: selected,
-                  selectedColor: AppColors.textStrong,
-                  backgroundColor: AppColors.surfaceMuted,
-                  onSelected: _submitting
-                      ? null
-                      : (_) => setState(() => _selectedReason = reason),
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              key: const Key('report_violation_description_input'),
-              controller: _descCtrl,
-              maxLines: 3,
-              maxLength: 500,
-              decoration: InputDecoration(
-                labelText: 'Mô tả chi tiết (tùy chọn)',
-                hintText: 'Cung cấp thêm bằng chứng hoặc ngữ cảnh cụ thể...',
-                errorText: _errorText,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
                 ),
+                selected: selected,
+                selectedColor: AppColors.textStrong,
+                backgroundColor: AppColors.surfaceMuted,
+                onSelected: _submitting
+                    ? null
+                    : (_) => setState(() => _selectedReason = reason),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: AppSpacing.s16),
+          TextField(
+            key: const Key('report_violation_description_input'),
+            controller: _descCtrl,
+            maxLines: 3,
+            maxLength: 500,
+            decoration: InputDecoration(
+              labelText: 'Mô tả chi tiết (tùy chọn)',
+              hintText: 'Cung cấp thêm bằng chứng hoặc ngữ cảnh cụ thể...',
+              errorText: _errorText,
+              border: const OutlineInputBorder(
+                borderRadius: AppRadii.roundedInput,
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

@@ -4,7 +4,6 @@
  *   xử lý chuyển hướng Return URL về ứng dụng/web và phản hồi IPN Webhook máy chủ-máy chủ theo định dạng chuẩn của từng cổng.
  */
 
-import { getEnv } from "../../config/env";
 import type { RequestHandler } from "express";
 
 import { asyncHandler } from "../../common/async-handler";
@@ -15,6 +14,7 @@ import {
     getValidatedParams,
     getValidatedQuery,
 } from "../../common/validation";
+import { sendPaymentReturnResponse } from "./payment-return-response.helper";
 import {
     createPayment,
     CreatePaymentInput,
@@ -94,32 +94,7 @@ export const handleVnpayReturn: RequestHandler = asyncHandler(async (req, res) =
         userAgent: req.get("user-agent") ?? null,
     });
 
-    const clientOrigin = getEnv().clientOrigin;
-
-    if (clientOrigin) {
-        // Giải thuật điều hướng về tuyến Hash URL của Flutter Web (/#/thanh-toan/ket-qua?...) để tránh lỗi 404 SPA reload (TC-047):
-        const params = new URLSearchParams({
-            paymentId: String(result.paymentId),
-            bookingId: String(result.bookingId),
-            status: String(result.paymentResultStatus ?? result.paymentStatus),
-        });
-
-        if (result.requiresRefund) {
-            params.set("requiresRefund", "true");
-        }
-
-        if (result.refundStatus) {
-            params.set("refundStatus", String(result.refundStatus));
-        }
-
-        const cleanOrigin = clientOrigin.replace(/\/+$/, "");
-        return res.redirect(`${cleanOrigin}/#/thanh-toan/ket-qua?${params.toString()}`);
-    }
-
-    return sendSuccess(res, {
-        message: "Payment updated",
-        data: result,
-    });
+    return sendPaymentReturnResponse(req, res, result);
 });
 
 /**
@@ -150,32 +125,7 @@ export const handleMomoReturn: RequestHandler = asyncHandler(async (req, res) =>
         userAgent: req.get("user-agent") ?? null,
     });
 
-    const clientOrigin = getEnv().clientOrigin;
-
-    if (clientOrigin) {
-        // Giải thuật điều hướng về tuyến Hash URL của Flutter Web (/#/thanh-toan/ket-qua?...) để tránh lỗi 404 SPA reload (TC-047):
-        const params = new URLSearchParams({
-            paymentId: String(result.paymentId),
-            bookingId: String(result.bookingId),
-            status: String(result.paymentResultStatus ?? result.paymentStatus),
-        });
-
-        if (result.requiresRefund) {
-            params.set("requiresRefund", "true");
-        }
-
-        if (result.refundStatus) {
-            params.set("refundStatus", String(result.refundStatus));
-        }
-
-        const cleanOrigin = clientOrigin.replace(/\/+$/, "");
-        return res.redirect(`${cleanOrigin}/#/thanh-toan/ket-qua?${params.toString()}`);
-    }
-
-    return sendSuccess(res, {
-        message: "Payment updated",
-        data: result,
-    });
+    return sendPaymentReturnResponse(req, res, result);
 });
 
 /**

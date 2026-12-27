@@ -5,7 +5,9 @@ import 'package:hotel_booking_flutter/features/host/presentation/utils/excel_exp
 
 void main() {
   group('excel_export_helper', () {
-    test('buildRevenueReportCsvRows produces UTF-8 BOM CSV with KPIs and top villas', () {
+    test(
+        'buildRevenueReportCsvRows produces UTF-8 BOM CSV with KPIs and top villas',
+        () {
       final rows = buildRevenueReportCsvRows(
         hostName: 'Nguyễn Văn A',
         periodLabel: 'Năm 2026',
@@ -18,7 +20,11 @@ void main() {
           ),
         ],
         topVillas: const [
-          (name: 'Palm Riverside Villa', revenueText: '45.2 Tr', sharePercent: 65),
+          (
+            name: 'Palm Riverside Villa',
+            revenueText: '45.2 Tr',
+            sharePercent: 65
+          ),
         ],
         seriesRows: const [
           (
@@ -36,12 +42,15 @@ void main() {
       final decoded = utf8.decode(bytes.sublist(3));
       expect(decoded, contains('BÁO CÁO DOANH THU - THE PALM VILLA'));
       expect(decoded, contains('Chủ nhà (Host),Nguyễn Văn A'));
-      expect(decoded, contains('Doanh thu thực nhận,68.880.000 ₫,+24% so với tháng trước'));
+      expect(decoded,
+          contains('Doanh thu thực nhận,68.880.000 ₫,+24% so với tháng trước'));
       expect(decoded, contains('Palm Riverside Villa,45.2 Tr,65%'));
       expect(decoded, contains('11/2026,80.000.000 ₫,68.880.000 ₫,12'));
     });
 
-    test('buildRevenueReportPrintHtml renders printable HTML and escapes special chars', () {
+    test(
+        'buildRevenueReportPrintHtml renders printable HTML and escapes special chars',
+        () {
       final html = buildRevenueReportPrintHtml(
         hostName: 'Nguyễn Văn A',
         periodLabel: 'Năm 2026 <script>',
@@ -54,7 +63,11 @@ void main() {
           ),
         ],
         topVillas: const [
-          (name: 'Studio Biển Palm Oasis', revenueText: '16.8 Tr', sharePercent: 25),
+          (
+            name: 'Studio Biển Palm Oasis',
+            revenueText: '16.8 Tr',
+            sharePercent: 25
+          ),
         ],
       );
 
@@ -68,7 +81,9 @@ void main() {
       expect(html, contains('52.400.000 ₫'));
     });
 
-    test('buildBookingsXlsxBytes generates a valid OOXML .xlsx archive with headers, rows, and SUM formula', () {
+    test(
+        'buildBookingsXlsxBytes generates a valid OOXML .xlsx archive with headers, rows, and SUM formula',
+        () {
       final bytes = buildBookingsXlsxBytes(
         exportedAt: '27/11/2026 15:40',
         filterSummary: 'Tất cả (2)',
@@ -119,7 +134,9 @@ void main() {
       expect(rawText, contains('<v>31400000</v>'));
     });
 
-    test('buildRevenueReportXlsxBytes generates a valid OOXML .xlsx archive for revenue report', () {
+    test(
+        'buildRevenueReportXlsxBytes generates a valid OOXML .xlsx archive for revenue report',
+        () {
       final bytes = buildRevenueReportXlsxBytes(
         hostName: 'Trần Ngọc Lan',
         periodLabel: 'Năm 2026',
@@ -132,7 +149,11 @@ void main() {
           ),
         ],
         topVillas: const [
-          (name: 'Palm Riverside Villa', revenueText: '45.2 Tr', sharePercent: 65),
+          (
+            name: 'Palm Riverside Villa',
+            revenueText: '45.2 Tr',
+            sharePercent: 65
+          ),
         ],
       );
 

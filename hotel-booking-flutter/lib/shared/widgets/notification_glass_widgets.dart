@@ -7,6 +7,8 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../app/di/providers.dart';
 import '../../app/theme/app_colors.dart';
+import '../../app/theme/app_radii.dart';
+import '../../app/theme/app_spacing.dart';
 import '../../app/theme/app_typography.dart';
 import '../../features/host/domain/host_models.dart';
 import '../../features/host/presentation/view_models/host_sheet_sync_notifier.dart';
@@ -232,10 +234,16 @@ class _GlassNotificationBellButtonState
     );
 
     if (widget.isOverlayTop) {
-      bellDisc = ClipOval(
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-          child: bellDisc,
+      bellDisc = RepaintBoundary(
+        child: ClipOval(
+          child: BackdropFilter(
+            filter: ImageFilter.blur(
+              sigmaX: 8,
+              sigmaY: 8,
+              tileMode: TileMode.clamp,
+            ),
+            child: bellDisc,
+          ),
         ),
       );
     }
@@ -299,10 +307,10 @@ class _GlassNotificationBellButtonState
                           style: TextStyle(
                             fontFamily: AppTypography.roundedFontFamily,
                             fontFamilyFallback: AppTypography.fontFallbacks,
-                            fontSize: isLargeAnchor ? 10.5 : 9.5,
+                            fontSize: isLargeAnchor ? 11 : 10,
                             fontWeight: FontWeight.w600,
                             color: Colors.white,
-                            height: 1.0,
+                            height: 1.2,
                           ),
                         ),
                       ),
@@ -381,8 +389,8 @@ class _GlassNotificationsModal extends ConsumerWidget {
     final sheetSyncState = includeHostSheetWarnings
         ? ref.watch(hostSheetSyncNotifierProvider)
         : null;
-    final openWarnings =
-        sheetSyncState?.statusPayload.openWarnings ?? const <HostSheetWarningItem>[];
+    final openWarnings = sheetSyncState?.statusPayload.openWarnings ??
+        const <HostSheetWarningItem>[];
     final isSheetBusy = sheetSyncState?.isBusy ?? false;
     final totalUnreadCount = notifState.unreadCount + openWarnings.length;
     final locale = ref.watch(localeProvider);
@@ -402,24 +410,30 @@ class _GlassNotificationsModal extends ConsumerWidget {
         fit: StackFit.expand,
         children: [
           // Blurred cool-silver frosted glass backdrop (tap outside to close)
-          GestureDetector(
-            key: const Key('notification_glass_backdrop'),
-            behavior: HitTestBehavior.opaque,
-            onTap: onClose,
-            child: ClipRect(
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        const Color(0xFFDADDE3)
-                            .withValues(alpha: isWide ? 0.72 : 0.85),
-                        const Color(0xFFD0D4DC)
-                            .withValues(alpha: isWide ? 0.80 : 0.91),
-                      ],
+          RepaintBoundary(
+            child: GestureDetector(
+              key: const Key('notification_glass_backdrop'),
+              behavior: HitTestBehavior.opaque,
+              onTap: onClose,
+              child: ClipRect(
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(
+                    sigmaX: 10,
+                    sigmaY: 10,
+                    tileMode: TileMode.clamp,
+                  ),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          const Color(0xFFDADDE3)
+                              .withValues(alpha: isWide ? 0.78 : 0.88),
+                          const Color(0xFFD0D4DC)
+                              .withValues(alpha: isWide ? 0.84 : 0.93),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -689,40 +703,54 @@ class _SheetSyncWarningGlassCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: AppSpacing.s12),
           Wrap(
-            spacing: 8,
-            runSpacing: 8,
+            spacing: AppSpacing.s8,
+            runSpacing: AppSpacing.s8,
             children: [
               if (warning.canUndoBulkChange)
                 FilledButton(
                   style: FilledButton.styleFrom(
                     backgroundColor: AppColors.primary,
                     foregroundColor: Colors.white,
-                    minimumSize: const Size(96, 36),
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    minimumSize: const Size(96, AppSpacing.touchMin),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.s12,
+                      vertical: AppSpacing.s8,
+                    ),
                     shape: const StadiumBorder(),
                   ),
                   onPressed:
                       isBusy ? null : () => onResolve('undo_bulk_change'),
-                  child: const Text('Hoàn tác',
-                      style:
-                          TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                  child: Text(
+                    'Hoàn tác',
+                    style: AppTypography.labelMedium.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
                 ),
               if (warning.isStructuralConflict)
                 FilledButton(
                   style: FilledButton.styleFrom(
                     backgroundColor: AppColors.primary,
                     foregroundColor: Colors.white,
-                    minimumSize: const Size(110, 36),
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    minimumSize: const Size(110, AppSpacing.touchMin),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.s12,
+                      vertical: AppSpacing.s8,
+                    ),
                     shape: const StadiumBorder(),
                   ),
                   onPressed:
                       isBusy ? null : () => onResolve('repair_structure'),
-                  child: const Text('Phục hồi cấu trúc',
-                      style:
-                          TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                  child: Text(
+                    'Phục hồi cấu trúc',
+                    style: AppTypography.labelMedium.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
                 ),
               OutlinedButton(
                 key: Key('notif_sheet_keep_locked_${warning.conflictId}'),
@@ -730,14 +758,21 @@ class _SheetSyncWarningGlassCard extends StatelessWidget {
                   foregroundColor: const Color(0xFF111827),
                   backgroundColor: Colors.white,
                   side: const BorderSide(color: Color(0xFFD1D5DB)),
-                  minimumSize: const Size(88, 36),
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  minimumSize: const Size(88, AppSpacing.touchMin),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.s16,
+                    vertical: AppSpacing.s8,
+                  ),
                   shape: const StadiumBorder(),
                 ),
                 onPressed: isBusy ? null : () => onResolve('keep_locked'),
-                child: const Text('Giữ khóa',
-                    style:
-                        TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                child: Text(
+                  'Giữ khóa',
+                  style: AppTypography.labelMedium.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF111827),
+                  ),
+                ),
               ),
               if (warning.canUnlockSingleDay)
                 OutlinedButton(
@@ -745,14 +780,21 @@ class _SheetSyncWarningGlassCard extends StatelessWidget {
                     foregroundColor: const Color(0xFF111827),
                     backgroundColor: Colors.white,
                     side: const BorderSide(color: Color(0xFFD1D5DB)),
-                    minimumSize: const Size(110, 36),
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    minimumSize: const Size(110, AppSpacing.touchMin),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.s12,
+                      vertical: AppSpacing.s8,
+                    ),
                     shape: const StadiumBorder(),
                   ),
                   onPressed: isBusy ? null : () => onResolve('unlock_if_safe'),
-                  child: const Text('Mở khóa nếu trống',
-                      style:
-                          TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                  child: Text(
+                    'Mở khóa nếu trống',
+                    style: AppTypography.labelMedium.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: const Color(0xFF111827),
+                    ),
+                  ),
                 ),
             ],
           ),
@@ -972,25 +1014,23 @@ class _NotificationGlassCapsuleCardState
                       Container(
                         margin: const EdgeInsets.only(right: 6),
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 1.5,
+                          horizontal: AppSpacing.s8,
+                          vertical: 2,
                         ),
                         decoration: BoxDecoration(
                           color: const Color(0xFFF5EEFF),
-                          borderRadius: BorderRadius.circular(999),
+                          borderRadius: AppRadii.roundedPill,
                           border: Border.all(
                             color: const Color(0xFFD8B4FE),
                             width: 0.8,
                           ),
                         ),
-                        child: const Text(
+                        child: Text(
                           'ADMIN',
-                          style: TextStyle(
+                          style: AppTypography.labelSmall.copyWith(
                             fontFamily: AppTypography.primaryFontFamily,
-                            fontFamilyFallback: AppTypography.fontFallbacks,
-                            fontSize: 9,
                             fontWeight: FontWeight.w600,
-                            color: Color(0xFF7E22CE),
+                            color: const Color(0xFF7E22CE),
                             letterSpacing: 0.35,
                           ),
                         ),
@@ -1040,14 +1080,12 @@ class _NotificationGlassCapsuleCardState
                     widget.timeText,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontFamily: AppTypography.textFontFamily,
-                      fontFamilyFallback: AppTypography.fontFallbacks,
-                      fontSize: 10.5,
+                    style: AppTypography.labelSmall.copyWith(
+                      fontSize: 11,
                       fontWeight: FontWeight.w400,
                       letterSpacing: -0.05,
-                      height: 1.2,
-                      color: Color(0xFF949AA6),
+                      height: 1.3,
+                      color: const Color(0xFF949AA6),
                     ),
                   ),
                 ],

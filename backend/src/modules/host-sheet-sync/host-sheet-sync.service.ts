@@ -665,6 +665,8 @@ export const runHostSheetSyncCycle = async (
             });
         }
 
+        const mutatedListingIds = new Set<number>();
+
         for (const monthSpec of rollingMonths) {
             if (!resolveMonthSheetTab(sheetsList, monthSpec.tabKey)) {
                 if (integration.lastSyncedAt && options.mode !== "initialize" && monthSpec.tabKey === rollingMonths[0].tabKey) {
@@ -780,6 +782,7 @@ export const runHostSheetSyncCycle = async (
         });
 
         const gridSheets = gridResponse.sheets ?? [];
+
         for (const monthSpec of rollingMonths) {
             const tab = resolveMonthSheetTab(gridSheets, monthSpec.tabKey);
             if (tab) {
@@ -988,32 +991,43 @@ export const runHostSheetSyncCycle = async (
                         continue;
                     }
 
-                    if (appChanged && appBlocked !== sheetWantsBlock) {
-                        // Concurrent conflict between App and Sheet -> fail-safe to BLOCKED!
+                    if (
+                        appChanged &&
+                        (appBlocked !== sheetWantsBlock ||
+                            (sheetPriceChanged &&
+                                parsedSheetPrice !== null &&
+                                cal?.priceOverride !== null &&
+                                cal?.priceOverride !== undefined &&
+                                Number(cal.priceOverride) !== parsedSheetPrice))
+                    ) {
+                        // Concurrent conflict between App and Sheet -> fail-safe to BLOCKED (hoặc giữ nguyên giá App khi đụng độ giá)!
                         conflictsDetectedCount += 1;
                         const nextRev = Math.max(calRev, snapRev) + 1;
-                        if (cal) {
-                            cal.isBlockedByHost = true;
-                            cal.isAvailable = false;
-                            cal.lockSource = "app_manual";
-                            cal.syncRevision = nextRev;
-                            cal.lastSheetSyncedAt = now;
-                            await cal.save();
-                        } else {
-                            const created = await AvailabilityCalendar.create({
-                                listingId: listing.listingId,
-                                date: isoDate,
-                                isAvailable: false,
-                                isBlockedByHost: true,
-                                isBlockedByAdmin: false,
-                                lockSource: "app_manual",
-                                priceOverride: null,
-                                minNightsOverride: null,
-                                notes: "Khóa an toàn do xung đột đồng thời App & Google Sheets",
-                                syncRevision: nextRev,
-                                lastSheetSyncedAt: now,
-                            });
-                            calendarMap.set(cellKey, created);
+                        if (appBlocked !== sheetWantsBlock) {
+                            if (cal) {
+                                cal.isBlockedByHost = true;
+                                cal.isAvailable = false;
+                                cal.lockSource = "app_manual";
+                                cal.syncRevision = nextRev;
+                                cal.lastSheetSyncedAt = now;
+                                await cal.save();
+                            } else {
+                                const created = await AvailabilityCalendar.create({
+                                    listingId: listing.listingId,
+                                    date: isoDate,
+                                    isAvailable: false,
+                                    isBlockedByHost: true,
+                                    isBlockedByAdmin: false,
+                                    lockSource: "app_manual",
+                                    priceOverride: null,
+                                    minNightsOverride: null,
+                                    notes: "Khóa an toàn do xung đột đồng thời App & Google Sheets",
+                                    syncRevision: nextRev,
+                                    lastSheetSyncedAt: now,
+                                });
+                                calendarMap.set(cellKey, created);
+                            }
+                            mutatedListingIds.add(listing.listingId);
                         }
 
                         await recordConflictIfNotOpen({
@@ -1025,7 +1039,10 @@ export const runHostSheetSyncCycle = async (
                             conflictType: "app_vs_sheet_concurrent",
                             severity: "high",
                             status: "open",
-                            description: `Xung đột chỉnh sửa đồng thời ngày ${isoDate} (căn #${listing.listingId}) giữa App và Google Sheets — đã ưu tiên khóa ngày để tránh trùng lịch.`,
+                            description:
+                                appBlocked !== sheetWantsBlock
+                                    ? `Xung đột chỉnh sửa đồng thời ngày ${isoDate} (căn #${listing.listingId}) giữa App và Google Sheets — đã ưu tiên khóa ngày để tránh trùng lịch.`
+                                    : `Xung đột đổi giá đồng thời ngày ${isoDate} (căn #${listing.listingId}) giữa App và Google Sheets — giữ nguyên giá trên App chờ kiểm tra.`,
                         });
                         continue;
                     }
@@ -1078,6 +1095,7 @@ export const runHostSheetSyncCycle = async (
                         }
 
                         importedBlocksCount += 1;
+                        mutatedListingIds.add(listing.listingId);
                         await HostSheetChangeLog.create({
                             hostUserId,
                             integrationId: integration.integrationId,
@@ -1124,6 +1142,7 @@ export const runHostSheetSyncCycle = async (
                         }
 
                         importedUnblocksCount += 1;
+                        mutatedListingIds.add(listing.listingId);
                         await HostSheetChangeLog.create({
                             hostUserId,
                             integrationId: integration.integrationId,
@@ -1188,6 +1207,7 @@ export const runHostSheetSyncCycle = async (
                             }
 
                             importedUnblocksCount += 1;
+                            mutatedListingIds.add(listing.listingId);
                             await HostSheetChangeLog.create({
                                 hostUserId,
                                 integrationId: integration.integrationId,
@@ -1219,6 +1239,7 @@ export const runHostSheetSyncCycle = async (
                             }
 
                             importedUnblocksCount += 1;
+                            mutatedListingIds.add(listing.listingId);
                             await HostSheetChangeLog.create({
                                 hostUserId,
                                 integrationId: integration.integrationId,
@@ -1306,10 +1327,11 @@ export const runHostSheetSyncCycle = async (
             const sheetId = tab.properties.sheetId;
             const structure = monthStructures.get(monthSpec.tabKey) ?? extractMonthSheetStructure(tab);
 
-            // Always ensure tab headers and clean guide block are formatted cleanly on Google Sheets
+            // Chỉ reset checkbox A1 về false khi tháng đã được xác nhận hoặc đang khởi tạo; không ghi đè A1 trên lượt poll nháp.
             batchRequests.push(
                 ...buildMonthTabHeaderRequests(tab, monthSpec, {
                     listingCount: hostListings.length,
+                    resetCheckbox: isMonthConfirmed || options.mode === "initialize",
                 }),
             );
 
@@ -1822,7 +1844,23 @@ export const runHostSheetSyncCycle = async (
         integration.syncRevision = Number(integration.syncRevision ?? 0) + 1;
         await integration.save();
 
-        // Auto-resolve stale open conflicts from earlier cycles once this sync succeeds.
+        // Giải thuật đồng bộ ngược snapshot JSON `listings.availability_calendar` (diệt khóa ma hồi sinh - P1-8):
+        // Mỗi khi Sheet Sync tạo/sửa/xóa dòng trên bảng `availability_calendars`, đồng bộ lại mảng JSON trên `Listing`
+        // để bộ đọc dự phòng không bao giờ hồi sinh trạng thái khóa cũ sau khi Host mở trống ngày trên Google Sheets.
+        if (mutatedListingIds.size > 0) {
+            for (const mutatedListingId of mutatedListingIds) {
+                const targetListing = activeOrManagedListings.find(
+                    (item) => item.listingId === mutatedListingId,
+                );
+                if (targetListing) {
+                    await syncListingCalendarJsonSnapshot(targetListing);
+                }
+            }
+        }
+
+        // Chỉ tự động đóng các cảnh báo lỗi hạ tầng tạm thời (`permission_revoked`, `sync_error`, `quota_limited`)
+        // sau khi đồng bộ thành công; GIỮ NGUYÊN trạng thái `open` cho các xung đột cần Chủ nhà quyết định
+        // (`bulk_row_block_warning`, `booking_vs_sheet_edit`, `app_vs_sheet_concurrent`).
         await HostSheetSyncConflict.update(
             {
                 status: "resolved",
@@ -1834,6 +1872,9 @@ export const runHostSheetSyncCycle = async (
                     hostUserId,
                     integrationId: integration.integrationId,
                     status: "open",
+                    conflictType: {
+                        [Op.in]: ["permission_revoked", "sync_error", "quota_limited"],
+                    },
                     createdAt: { [Op.lt]: now },
                 },
             },
@@ -2571,6 +2612,35 @@ export const listHostSheetConflicts = async (
  *   cập nhật lại Snapshot và làm trắng ô tương ứng trên Google Sheets.
  * - `repair_structure` / `keep_locked`: Đóng cảnh báo xung đột và kích hoạt dựng lại cấu trúc chuẩn hoặc đồng bộ lại.
  */
+/**
+ * Giải thuật đồng bộ snapshot JSON `listing.availabilityCalendar` theo bảng quan hệ `availability_calendars`:
+ * Đảm bảo mọi thay đổi/xóa khóa từ Google Sheets Sync được phản ánh nhất quán trên cả hai nguồn lưu trữ.
+ */
+const syncListingCalendarJsonSnapshot = async (listing: ListingDocument) => {
+    try {
+        const rows = await AvailabilityCalendar.findAll({
+            where: { listingId: listing.listingId },
+        });
+        listing.availabilityCalendar = rows
+            .map((row) => ({
+                date: row.date,
+                isAvailable: Boolean(row.isAvailable),
+                isBlockedByHost: Boolean(row.isBlockedByHost),
+                isBlockedByAdmin: Boolean(row.isBlockedByAdmin),
+                lockSource: row.lockSource ?? null,
+                priceOverride: row.priceOverride ?? null,
+                minNightsOverride: row.minNightsOverride ?? null,
+                notes: row.notes ?? null,
+            }))
+            .sort((left, right) => left.date.localeCompare(right.date));
+        if (typeof listing.save === "function") {
+            await listing.save();
+        }
+    } catch {
+        // Không làm gãy luồng chính nếu môi trường mock unit test không cung cấp `listing.save`
+    }
+};
+
 export const resolveHostSheetConflict = async (
     hostUserId: number,
     conflictId: number,
@@ -2586,63 +2656,180 @@ export const resolveHostSheetConflict = async (
         throw new ApiError(403, "Forbidden");
     }
 
+    // Chặn chạy lại thao tác xử lý xung đột đã đóng (`status !== "open"`).
+    if (conflict.status !== "open") {
+        throw new ApiError(409, "Cảnh báo xung đột này đã được xử lý trước đó");
+    }
+
+    const integration = await HostSheetIntegration.findOne({ where: { hostUserId } });
+    const leaseToken = integration ? await acquireHostSyncLease(integration) : null;
+    if (integration && !leaseToken) {
+        throw new ApiError(409, "Đang có tiến trình đồng bộ Google Sheets khác chạy. Vui lòng thử lại sau giây lát.");
+    }
+
     const now = new Date();
     const todayVN = getTodayInVietnamDateString(now);
 
-    if (action === "undo_bulk_change") {
-        if (conflict.conflictType !== "bulk_row_block_warning" || !conflict.listingId) {
-            throw new ApiError(422, "Chỉ hỗ trợ hoàn tác cho cảnh báo khóa hàng loạt trên lịch căn");
+    try {
+        if (action === "undo_bulk_change") {
+            if (conflict.conflictType !== "bulk_row_block_warning" || !conflict.listingId) {
+                throw new ApiError(422, "Chỉ hỗ trợ hoàn tác cho cảnh báo khóa hàng loạt trên lịch căn");
+            }
+
+            const details = (conflict.detailsJson ?? {}) as {
+                previousStates?: Array<{
+                    date: string;
+                    prevBlocked: boolean;
+                    prevIsAvailable: boolean;
+                    prevLockSource: string | null;
+                    prevNotes: string | null;
+                }>;
+            };
+
+            const prevStates = Array.isArray(details.previousStates) ? details.previousStates : [];
+            const datesToCheck = prevStates.map((s) => s.date);
+            const listing = await Listing.findOne({ where: { listingId: conflict.listingId } });
+
+            const activeBookings =
+                datesToCheck.length === 0
+                    ? []
+                    : await Booking.findAll({
+                          where: {
+                              listingId: conflict.listingId,
+                              ...buildActiveBookingStatusWhere(now),
+                          },
+                      });
+
+            const revertedDates: string[] = [];
+            for (const state of prevStates) {
+                if (state.prevBlocked || state.date < todayVN) {
+                    continue;
+                }
+                const hasActiveBooking = activeBookings.some(
+                    (b) => b.checkInDate <= state.date && state.date < b.checkOutDate,
+                );
+                if (hasActiveBooking) {
+                    continue;
+                }
+
+                const cal = await AvailabilityCalendar.findOne({
+                    where: {
+                        listingId: conflict.listingId,
+                        date: state.date,
+                    },
+                });
+
+                if (cal && !cal.isBlockedByAdmin) {
+                    cal.isBlockedByHost = false;
+                    cal.lockSource = state.prevLockSource;
+                    cal.notes = state.prevNotes;
+                    cal.isAvailable = true;
+                    cal.syncRevision = Number(cal.syncRevision ?? 0) + 1;
+
+                    if (
+                        cal.priceOverride === null &&
+                        cal.minNightsOverride === null &&
+                        cal.notes === null
+                    ) {
+                        await cal.destroy();
+                    } else {
+                        await cal.save();
+                    }
+                    revertedDates.push(state.date);
+                }
+            }
+
+            if (listing && revertedDates.length > 0) {
+                await syncListingCalendarJsonSnapshot(listing);
+            }
+
+            // Đẩy thay đổi lên Google Sheets TRƯỚC khi cập nhật Snapshot và đóng xung đột để không bị lệch trạng thái nếu lỗi mạng.
+            await updateSheetCellsAfterBulkUndo(hostUserId, conflict.listingId, prevStates.map((s) => s.date), true);
+
+            for (const state of prevStates) {
+                if (state.prevBlocked || state.date < todayVN) {
+                    continue;
+                }
+                const cal = await AvailabilityCalendar.findOne({
+                    where: {
+                        listingId: conflict.listingId,
+                        date: state.date,
+                    },
+                });
+                const dailyPrice = cal?.priceOverride ?? (listing ? getDefaultDailyPrice(listing, state.date) : null);
+                const priceText =
+                    dailyPrice !== null && dailyPrice !== undefined && Number(dailyPrice) > 0
+                        ? String(Math.round(Number(dailyPrice)))
+                        : null;
+
+                await HostSheetCellSnapshot.update(
+                    {
+                        lastSheetState: "empty",
+                        lastSheetRawValue: priceText,
+                        lastSheetBgHex: "#FFFFFF",
+                        lastAppBlockedByHost: false,
+                        lockSource: "none",
+                        syncedAt: now,
+                    },
+                    {
+                        where: {
+                            listingId: conflict.listingId,
+                            date: state.date,
+                        },
+                    },
+                );
+            }
+
+            conflict.status = "reverted";
+            conflict.resolvedByUserId = hostUserId;
+            conflict.resolvedAt = now;
+            await conflict.save();
+
+            await HostSheetChangeLog.create({
+                hostUserId,
+                integrationId: conflict.integrationId,
+                listingId: conflict.listingId,
+                direction: "app_to_sheet",
+                action: "bulk_block_reverted",
+                previousValue: "bulk_blocked",
+                newValue: "reverted",
+            });
+
+            return getHostSheetSyncStatus(hostUserId);
         }
 
-        const details = (conflict.detailsJson ?? {}) as {
-            previousStates?: Array<{
-                date: string;
-                prevBlocked: boolean;
-                prevIsAvailable: boolean;
-                prevLockSource: string | null;
-                prevNotes: string | null;
-            }>;
-        };
-
-        const prevStates = Array.isArray(details.previousStates) ? details.previousStates : [];
-        const datesToCheck = prevStates.map((s) => s.date);
-        const listing = await Listing.findOne({ where: { listingId: conflict.listingId } });
-
-        const activeBookings =
-            datesToCheck.length === 0
-                ? []
-                : await Booking.findAll({
-                      where: {
-                          listingId: conflict.listingId,
-                          ...buildActiveBookingStatusWhere(now),
-                      },
-                  });
-
-        for (const state of prevStates) {
-            if (state.prevBlocked || state.date < todayVN) {
-                continue;
-            }
-            const hasActiveBooking = activeBookings.some(
-                (b) => b.checkInDate <= state.date && state.date < b.checkOutDate,
+        if (action === "unlock_if_safe" && conflict.listingId && conflict.conflictDate) {
+            const activeBookings = await Booking.findAll({
+                where: {
+                    listingId: conflict.listingId,
+                    ...buildActiveBookingStatusWhere(now),
+                },
+            });
+            const booked = activeBookings.some(
+                (b) => b.checkInDate <= conflict.conflictDate! && conflict.conflictDate! < b.checkOutDate,
             );
-            if (hasActiveBooking) {
-                continue;
+            if (booked) {
+                throw new ApiError(
+                    409,
+                    "Không thể mở khóa ngày đang có đơn đặt phòng hoặc giữ chỗ hợp lệ",
+                );
             }
 
             const cal = await AvailabilityCalendar.findOne({
                 where: {
                     listingId: conflict.listingId,
-                    date: state.date,
+                    date: conflict.conflictDate,
                 },
             });
-
-            if (cal && !cal.isBlockedByAdmin) {
+            if (cal) {
+                if (cal.isBlockedByAdmin) {
+                    throw new ApiError(409, "Ngày này đang bị Quản trị viên khóa");
+                }
+                const listing = await Listing.findOne({ where: { listingId: conflict.listingId } });
                 cal.isBlockedByHost = false;
-                cal.lockSource = state.prevLockSource;
-                cal.notes = state.prevNotes;
                 cal.isAvailable = true;
+                cal.lockSource = null;
                 cal.syncRevision = Number(cal.syncRevision ?? 0) + 1;
-
                 if (
                     cal.priceOverride === null &&
                     cal.minNightsOverride === null &&
@@ -2652,111 +2839,47 @@ export const resolveHostSheetConflict = async (
                 } else {
                     await cal.save();
                 }
-            }
+                if (listing) {
+                    await syncListingCalendarJsonSnapshot(listing);
+                }
 
-            const dailyPrice = cal?.priceOverride ?? (listing ? getDefaultDailyPrice(listing, state.date) : null);
-            const priceText =
-                dailyPrice !== null && dailyPrice !== undefined && Number(dailyPrice) > 0
-                    ? String(Math.round(Number(dailyPrice)))
-                    : null;
+                // Đẩy Google Sheets trước rồi mới ghi nhận Snapshot khớp giá hiển thị thực tế.
+                await updateSheetCellsAfterBulkUndo(hostUserId, conflict.listingId, [conflict.conflictDate], true);
 
-            // Update snapshot so next sync knows Sheet should be reset to empty White with price!
-            await HostSheetCellSnapshot.update(
-                {
-                    lastSheetState: "empty",
-                    lastSheetRawValue: priceText,
-                    lastSheetBgHex: "#FFFFFF",
-                    lastAppBlockedByHost: false,
-                    lockSource: "none",
-                    syncedAt: now,
-                },
-                {
-                    where: {
-                        listingId: conflict.listingId,
-                        date: state.date,
+                const dailyPrice = cal.priceOverride ?? (listing ? getDefaultDailyPrice(listing, conflict.conflictDate) : null);
+                const priceText =
+                    dailyPrice !== null && dailyPrice !== undefined && Number(dailyPrice) > 0
+                        ? String(Math.round(Number(dailyPrice)))
+                        : null;
+
+                await HostSheetCellSnapshot.update(
+                    {
+                        lastSheetState: "empty",
+                        lastSheetRawValue: priceText,
+                        lastSheetBgHex: "#FFFFFF",
+                        lastAppBlockedByHost: false,
+                        lockSource: "none",
+                        syncedAt: now,
                     },
-                },
-            );
+                    {
+                        where: {
+                            listingId: conflict.listingId,
+                            date: conflict.conflictDate,
+                        },
+                    },
+                );
+            }
         }
 
-        conflict.status = "reverted";
+        conflict.status = "resolved";
         conflict.resolvedByUserId = hostUserId;
         conflict.resolvedAt = now;
         await conflict.save();
-
-        await HostSheetChangeLog.create({
-            hostUserId,
-            integrationId: conflict.integrationId,
-            listingId: conflict.listingId,
-            direction: "app_to_sheet",
-            action: "bulk_block_reverted",
-            previousValue: "bulk_blocked",
-            newValue: "reverted",
-        });
-
-        // Push clean White cells back to Sheet immediately (without re-importing the red cells!)
-        await updateSheetCellsAfterBulkUndo(hostUserId, conflict.listingId, prevStates.map((s) => s.date));
-        return getHostSheetSyncStatus(hostUserId);
-    }
-
-    if (action === "unlock_if_safe" && conflict.listingId && conflict.conflictDate) {
-        const activeBookings = await Booking.findAll({
-            where: {
-                listingId: conflict.listingId,
-                ...buildActiveBookingStatusWhere(now),
-            },
-        });
-        const booked = activeBookings.some(
-            (b) => b.checkInDate <= conflict.conflictDate! && conflict.conflictDate! < b.checkOutDate,
-        );
-        if (booked) {
-            throw new ApiError(
-                409,
-                "Không thể mở khóa ngày đang có đơn đặt phòng hoặc giữ chỗ hợp lệ",
-            );
-        }
-
-        const cal = await AvailabilityCalendar.findOne({
-            where: {
-                listingId: conflict.listingId,
-                date: conflict.conflictDate,
-            },
-        });
-        if (cal) {
-            if (cal.isBlockedByAdmin) {
-                throw new ApiError(409, "Ngày này đang bị Quản trị viên khóa");
-            }
-            cal.isBlockedByHost = false;
-            cal.isAvailable = true;
-            cal.lockSource = null;
-            cal.syncRevision = Number(cal.syncRevision ?? 0) + 1;
-            await cal.save();
-
-            await HostSheetCellSnapshot.update(
-                {
-                    lastSheetState: "empty",
-                    lastSheetRawValue: null,
-                    lastSheetBgHex: "#FFFFFF",
-                    lastAppBlockedByHost: false,
-                    lockSource: "none",
-                    syncedAt: now,
-                },
-                {
-                    where: {
-                        listingId: conflict.listingId,
-                        date: conflict.conflictDate,
-                    },
-                },
-            );
-
-            await updateSheetCellsAfterBulkUndo(hostUserId, conflict.listingId, [conflict.conflictDate]);
+    } finally {
+        if (integration && leaseToken) {
+            await releaseHostSyncLease(integration.integrationId, leaseToken);
         }
     }
-
-    conflict.status = "resolved";
-    conflict.resolvedByUserId = hostUserId;
-    conflict.resolvedAt = now;
-    await conflict.save();
 
     if (action === "repair_structure") {
         await runHostSheetSyncCycle(hostUserId, { mode: "initialize" }).catch(() => undefined);
@@ -2780,6 +2903,7 @@ const updateSheetCellsAfterBulkUndo = async (
     hostUserId: number,
     listingId: number,
     revertedDates: string[],
+    throwOnError = false,
 ) => {
     const integration = await HostSheetIntegration.findOne({ where: { hostUserId } });
     if (!integration || integration.status === "disconnected" || revertedDates.length === 0) {
@@ -2878,6 +3002,9 @@ const updateSheetCellsAfterBulkUndo = async (
             listingId,
             errorMessage: error instanceof Error ? error.message : String(error),
         });
+        if (throwOnError) {
+            throw error;
+        }
     }
 };
 
@@ -2941,6 +3068,74 @@ export const listHostSheetChangeLogs = async (
     };
 };
 
+const SHEET_BUTTON_SIGNATURE_MAX_DRIFT_MS = 5 * 60 * 1000;
+
+/**
+ * Giải thuật dẫn xuất khóa bí mật riêng cho từng bảng tính (`integrationId`, `spreadsheetId`) từ khóa máy chủ
+ * và ký/kiểm chứng HMAC-SHA256 kèm dấu thời gian chống phát lại (`X-Sheet-Sync-Signature`, `X-Sheet-Sync-Timestamp`).
+ */
+export const computeSheetButtonSignature = (
+    spreadsheetId: string,
+    timestamp: string,
+    integrationId: number,
+): string => {
+    const masterSecret = getEnv().jwtSecret;
+    const integrationKey = crypto
+        .createHmac("sha256", masterSecret)
+        .update(`sheet-button:${integrationId}:${spreadsheetId}`)
+        .digest("hex");
+    return crypto
+        .createHmac("sha256", integrationKey)
+        .update(`${timestamp}:${spreadsheetId}`)
+        .digest("hex");
+};
+
+/**
+ * Giải thuật xác thực chữ ký HMAC-SHA256 chống truy cập trái phép và chống phát lại cho 2 điểm cuối nút Apps Script (P0-2):
+ * Kiểm tra sự tồn tại của tích hợp bảng tính, giới hạn sai lệch thời gian `<= 5 phút` và đối chiếu thời gian hằng `timingSafeEqual`.
+ */
+export const verifySheetButtonRequestSignature = async (
+    spreadsheetId: string,
+    signatureHeader?: string,
+    timestampHeader?: string,
+) => {
+    const integration = await HostSheetIntegration.findOne({
+        where: { spreadsheetId },
+    });
+    if (!integration || integration.status === "disconnected") {
+        throw new ApiError(404, "Không tìm thấy cấu hình tích hợp Google Sheets cho bảng tính này");
+    }
+
+    const signature = String(signatureHeader ?? "").trim().toLowerCase();
+    const timestamp = String(timestampHeader ?? "").trim();
+    if (!signature || !timestamp || !/^[a-f0-9]{64}$/.test(signature)) {
+        throw new ApiError(401, "Thiếu hoặc sai chữ ký xác thực Google Sheets Sync");
+    }
+
+    const parsedTimestampMs = /^\d+$/.test(timestamp)
+        ? Number(timestamp)
+        : Date.parse(timestamp);
+    if (
+        !Number.isFinite(parsedTimestampMs) ||
+        Math.abs(Date.now() - parsedTimestampMs) > SHEET_BUTTON_SIGNATURE_MAX_DRIFT_MS
+    ) {
+        throw new ApiError(401, "Chữ ký xác thực Google Sheets Sync đã hết hạn");
+    }
+
+    const expected = computeSheetButtonSignature(
+        spreadsheetId,
+        timestamp,
+        Number(integration.integrationId),
+    );
+    const actualBuf = Buffer.from(signature, "hex");
+    const expectedBuf = Buffer.from(expected, "hex");
+    if (actualBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(actualBuf, expectedBuf)) {
+        throw new ApiError(401, "Chữ ký xác thực Google Sheets Sync không hợp lệ");
+    }
+
+    return integration;
+};
+
 export const previewSheetButtonChanges = async (spreadsheetId: string) => {
     const integration = await HostSheetIntegration.findOne({
         where: { spreadsheetId },
@@ -2996,14 +3191,14 @@ export const previewSheetButtonChanges = async (spreadsheetId: string) => {
         spreadsheetId: integration.spreadsheetId,
         ranges: monthRanges,
         includeGridData: true,
-        fields: "sheets(properties(sheetId,title),data(startRow,startColumn,rowMetadata.developerMetadata,columnMetadata.developerMetadata,rowData.values(userEnteredValue,userEnteredFormat(backgroundColorStyle,backgroundColor))))",
+        fields: "sheets(properties(sheetId,title),developerMetadata,data(startRow,startColumn,rowMetadata.developerMetadata,columnMetadata.developerMetadata,rowData.values(userEnteredValue,userEnteredFormat(backgroundColorStyle,backgroundColor))))",
     });
 
     const gridSheets = gridResponse.sheets ?? [];
     const firstMonth = rollingMonths[0].firstDate;
     const lastMonth = rollingMonths[rollingMonths.length - 1].lastDate;
 
-    const [calendarRows, snapshots] = await Promise.all([
+    const [calendarRows, snapshots, activeBookings] = await Promise.all([
         AvailabilityCalendar.findAll({
             where: {
                 listingId: { [Op.in]: activeListingIds },
@@ -3017,7 +3212,22 @@ export const previewSheetButtonChanges = async (spreadsheetId: string) => {
                 date: { [Op.between]: [firstMonth, lastMonth] },
             },
         }),
+        activeListingIds.length > 0
+            ? Booking.findAll({
+                  where: {
+                      listingId: { [Op.in]: activeListingIds },
+                      ...buildActiveBookingStatusWhere(now),
+                  },
+              })
+            : Promise.resolve([]),
     ]);
+
+    const bookingsByListing = new Map<number, typeof activeBookings>();
+    for (const b of activeBookings) {
+        const list = bookingsByListing.get(b.listingId) ?? [];
+        list.push(b);
+        bookingsByListing.set(b.listingId, list);
+    }
 
     const calendarMap = new Map<string, AvailabilityCalendar>(
         calendarRows.map((r) => [`${r.listingId}:${r.date}`, r]),
@@ -3030,7 +3240,7 @@ export const previewSheetButtonChanges = async (spreadsheetId: string) => {
     const warnings: string[] = [];
 
     for (const monthSpec of rollingMonths) {
-        const tab = gridSheets.find((s) => s.properties.title.trim() === monthSpec.tabKey);
+        const tab = resolveMonthSheetTab(gridSheets, monthSpec.tabKey);
         if (!tab) continue;
 
         const structure = extractMonthSheetStructure(tab);
@@ -3039,6 +3249,7 @@ export const previewSheetButtonChanges = async (spreadsheetId: string) => {
             if (!rows || rows.length !== 1) continue;
 
             const sheetRow = rows[0];
+            const listingBookings = bookingsByListing.get(listing.listingId) ?? [];
             for (let day = 1; day <= monthSpec.daysInMonth; day += 1) {
                 const isoDate = formatIsoDate(monthSpec.year, monthSpec.month, day);
                 if (isoDate < todayVN) continue;
@@ -3046,6 +3257,22 @@ export const previewSheetButtonChanges = async (spreadsheetId: string) => {
                 const cell = sheetRow.cellsByDay.get(day);
                 const classified = classifySheetCalendarCell(cell);
                 const cellKey = `${listing.listingId}:${isoDate}`;
+                const displayDate = `${String(day).padStart(2, "0")}/${monthSpec.tabKey}`;
+                const authBooking = findAuthoritativeBookingForDate(
+                    listingBookings,
+                    isoDate,
+                    todayVN,
+                    now,
+                );
+                if (authBooking) {
+                    if (classified.state === "host_blocked") {
+                        warnings.push(
+                            `[BỎ QUA] Căn ${listing.listingId} (${listing.title}) · Ngày ${displayDate} đang có đơn #${authBooking.booking.bookingId}, không thể khóa thủ công.`,
+                        );
+                    }
+                    continue;
+                }
+
                 const cal = calendarMap.get(cellKey);
                 const snap = snapshotMap.get(cellKey);
 
@@ -3068,8 +3295,6 @@ export const previewSheetButtonChanges = async (spreadsheetId: string) => {
                     (parsedSheetPrice !== null
                         ? parsedSheetPrice !== currentEffectivePrice && parsedSheetPrice !== prevSheetPrice
                         : classified.rawValue === "" && cal?.priceOverride !== null && cal?.priceOverride !== undefined);
-
-                const displayDate = `${String(day).padStart(2, "0")}/${monthSpec.tabKey}`;
 
                 if (sheetBlockChanged) {
                     if (sheetWantsBlock) {

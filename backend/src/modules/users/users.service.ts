@@ -3,10 +3,11 @@ import { getEnv } from "../../config/env";
 import RefreshSession from "../../models/refresh-session";
 import { deactivateAllUserDeviceTokens } from "../../services/fcm-push.service";
 import { disconnectUserSockets } from "../../socket/socket";
-import { createAuditLog } from "../auth/auth.repository";
+import { createAuditLog, incrementUserTokenVersion } from "../auth/auth.repository";
 import { AuthenticatedUser, normalizeEmail, normalizePhone } from "../auth/auth.service";
 import {
     countActiveUsersWithRole,
+    deactivateHostListingsOnDisable,
     findUserByEmail,
     findUserById,
     findUserByPhone,
@@ -203,6 +204,12 @@ export const serializeUser = async (
     const email = options.maskContact ? maskEmail(user.email) : user.email;
     const phone = options.maskContact ? maskPhone(user.phone) : (user.phone ?? "");
 
+    const createdAtDate = user.createdAt ? new Date(user.createdAt) : null;
+    const joinedYear =
+        createdAtDate && !Number.isNaN(createdAtDate.getTime())
+            ? createdAtDate.getUTCFullYear()
+            : null;
+
     return {
         id: String(user._id),
         userId: String(user._id),
@@ -225,6 +232,12 @@ export const serializeUser = async (
         dreamDestination: profile?.dreamDestination ?? null,
         school: profile?.school ?? null,
         languages: parseStoredLanguages(profile?.languages),
+        isEmailVerified: Boolean(user.isEmailVerified),
+        isPhoneVerified: Boolean(user.isPhoneVerified),
+        isVerified: Boolean(user.isEmailVerified),
+        isHostVerified: Boolean(user.isHostVerified),
+        hostApplicationStatus: user.hostApplicationStatus ?? null,
+        joinedYear,
         status: user.status,
         roles,
         role: selectPrimaryRole(roles),
@@ -366,6 +379,7 @@ const assertDoesNotRemoveLastActiveAdmin = async (
     currentStatus: UserStatus,
     nextRoles?: UserRole[],
     nextStatus?: UserStatus,
+    transaction?: import("sequelize").Transaction,
 ) => {
     if (!currentRoles.includes("admin") || currentStatus !== "active") {
         return;
@@ -379,23 +393,26 @@ const assertDoesNotRemoveLastActiveAdmin = async (
         return;
     }
 
-    const activeAdminCount = await countActiveUsersWithRole("admin");
+    const activeAdminCount = await countActiveUsersWithRole("admin", transaction, {
+        lockForUpdate: Boolean(transaction),
+    });
 
     if (activeAdminCount <= 1) {
         throw new ApiError(409, "Cannot remove, disable, or demote the last active admin");
     }
 };
 
-const activeBookingStatuses = ["paid", "confirmed", "checked_in"] as const;
+const activeBookingStatuses = ["pending_payment", "paid", "confirmed", "checked_in"] as const;
 
 /**
  * Giải thuật kiểm tra ràng buộc nghĩa vụ lưu trú trước khi hạ quyền Chủ nhà (`host`) về Khách (`guest`):
- * Đếm số đơn đặt phòng thuộc Host đang ở trạng thái đã thanh toán, đã xác nhận hoặc khách đang lưu trú (`paid`, `confirmed`, `checked_in`); ném lỗi xung đột 409 nếu vẫn còn đơn hiệu lực.
+ * Chạy bên trong giao dịch để tránh tranh chấp TOCTOU và chặn hạ quyền nếu còn đơn giữ chỗ, đã thanh toán, đã xác nhận hoặc đang lưu trú.
  */
 const assertHostCanBeDowngraded = async (
     userId: string | number,
     currentRoles: UserRole[],
     nextRoles?: UserRole[],
+    transaction?: import("sequelize").Transaction,
 ) => {
     if (!currentRoles.includes("host")) {
         return;
@@ -405,10 +422,19 @@ const assertHostCanBeDowngraded = async (
         return;
     }
 
-    const activeBookingCount = await Booking.countDocuments({
-        hostUserId: Number(userId),
-        status: { $in: [...activeBookingStatuses] },
-    });
+    const activeBookingCount =
+        transaction && typeof Booking.count === "function"
+            ? await Booking.count({
+                  where: {
+                      hostUserId: Number(userId),
+                      status: [...activeBookingStatuses],
+                  },
+                  transaction,
+              })
+            : await Booking.countDocuments({
+                  hostUserId: Number(userId),
+                  status: { $in: [...activeBookingStatuses] },
+              });
 
     if (activeBookingCount > 0) {
         throw new ApiError(
@@ -419,11 +445,27 @@ const assertHostCanBeDowngraded = async (
 };
 
 /**
+ * Phân loại chuẩn hành động kiểm toán khi đổi trạng thái tài khoản (`users.account_locked`, `users.account_unlocked`, `users.account_deleted`, `users.status_changed`).
+ */
+const resolveStatusAuditAction = (previousStatus: UserStatus, nextStatus: UserStatus) => {
+    if (nextStatus === "deleted") {
+        return "users.account_deleted";
+    }
+    if (disablingStatuses.includes(nextStatus)) {
+        return "users.account_locked";
+    }
+    if (nextStatus === "active" && disablingStatuses.includes(previousStatus)) {
+        return "users.account_unlocked";
+    }
+    return "users.status_changed";
+};
+
+/**
  * Giải thuật thu hồi cưỡng bức toàn bộ phiên đăng nhập và kết nối thời gian thực khi tài khoản bị hạ quyền hoặc vô hiệu hóa:
  * Đánh dấu `revokedAt` cho mọi `RefreshSession` còn hiệu lực, hủy kích hoạt toàn bộ thiết bị nhận FCM Push và ngắt kết nối tất cả phiên Socket.IO của `userId`.
  */
 const revokeUserSessionsAndRealtime = async (userId: number) => {
-    if (getEnv().nodeEnv !== "test" || Object.prototype.hasOwnProperty.call(RefreshSession, "update")) {
+    if (typeof RefreshSession.update === "function") {
         try {
             await RefreshSession.update(
                 { revokedAt: new Date() },
@@ -434,6 +476,7 @@ const revokeUserSessionsAndRealtime = async (userId: number) => {
         }
     }
 
+    await incrementUserTokenVersion(userId);
     await deactivateAllUserDeviceTokens(userId);
     disconnectUserSockets(userId);
 };
@@ -520,17 +563,48 @@ export const updateUserForAdmin = async (
         email: input.email,
         phone: input.phone,
     });
-    await assertDoesNotRemoveLastActiveAdmin(oldRoles, previousStatus, nextRoles, input.status);
-    await assertHostCanBeDowngraded(user._id, oldRoles, nextRoles);
 
-    const updates = {
-        ...buildProfileUpdates(input, user.fullName),
-        ...(input.email !== undefined ? { email: normalizeEmail(input.email) } : {}),
-        ...(input.status !== undefined ? { status: input.status } : {}),
+    const normalizedNextEmail =
+        input.email !== undefined ? normalizeEmail(input.email) : undefined;
+    const emailChanged =
+        normalizedNextEmail !== undefined && normalizedNextEmail !== user.email;
+    const profileUpdates = buildProfileUpdates(input, user.fullName);
+    const phoneChanged =
+        profileUpdates.phone !== undefined && profileUpdates.phone !== (user.phone ?? null);
+
+    const updates: Parameters<typeof saveUserUpdates>[1] = {
+        ...profileUpdates,
+        ...(normalizedNextEmail !== undefined ? { email: normalizedNextEmail } : {}),
+        ...(emailChanged ? { isEmailVerified: false } : {}),
+        ...(phoneChanged ? { isPhoneVerified: false } : {}),
+        ...(input.status !== undefined
+            ? {
+                  status: input.status,
+                  deletedAt: input.status === "deleted" ? new Date() : null,
+              }
+            : {}),
     };
     const publicProfileUpdates = buildPublicProfileUpdates(input);
 
     await withTransaction(async (transaction) => {
+        await assertDoesNotRemoveLastActiveAdmin(
+            oldRoles,
+            previousStatus,
+            nextRoles,
+            input.status,
+            transaction,
+        );
+        // Chặn Admin tự hạ quyền hoặc tự vô hiệu hóa chính tài khoản mình (trả 409 Conflict).
+        if (String(actor.id) === String(user._id)) {
+            if (nextRoles && !nextRoles.includes("admin")) {
+                throw new ApiError(409, "Administrators cannot demote their own account");
+            }
+            if (input.status !== undefined && disablingStatuses.includes(input.status)) {
+                throw new ApiError(409, "Administrators cannot disable their own account");
+            }
+        }
+        await assertHostCanBeDowngraded(user._id, oldRoles, nextRoles, transaction);
+
         if (Object.keys(updates).length > 0) {
             await saveUserUpdates(user, updates, transaction);
         }
@@ -548,10 +622,12 @@ export const updateUserForAdmin = async (
             if (hadHostRole && !willHaveHostRole) {
                 await syncUserHostDemotion(user._id, actor.id, transaction);
             } else if (!hadHostRole && willHaveHostRole) {
-                await syncUserHostPromotion(user._id, transaction);
+                await syncUserHostPromotion(user._id, transaction, actor.id);
             }
 
-            if (oldRoles.join(",") !== nextRoles.join(",")) {
+            const sortedOld = [...oldRoles].sort().join(",");
+            const sortedNext = [...nextRoles].sort().join(",");
+            if (sortedOld !== sortedNext) {
                 await createAuditLog({
                     actorId: actor.id,
                     action: "users.role_changed",
@@ -569,14 +645,20 @@ export const updateUserForAdmin = async (
         }
 
         if (input.status !== undefined) {
+            if (
+                input.status !== previousStatus &&
+                oldRoles.includes("host") &&
+                disablingStatuses.includes(input.status)
+            ) {
+                await deactivateHostListingsOnDisable(user._id, transaction);
+            }
+            const statusAction =
+                input.status === previousStatus
+                    ? "users.status_changed"
+                    : resolveStatusAuditAction(previousStatus, input.status);
             await createAuditLog({
                 actorId: actor.id,
-                action:
-                    input.status === "blocked" || input.status === "inactive"
-                        ? "users.account_locked"
-                        : previousStatus === "blocked" || previousStatus === "inactive"
-                            ? "users.account_unlocked"
-                            : "users.status_changed",
+                action: statusAction,
                 targetType: "user",
                 targetId: user._id,
                 metadata: {
@@ -592,7 +674,7 @@ export const updateUserForAdmin = async (
 
     const roleWasRemoved = nextRoles ? oldRoles.some((role) => !nextRoles.includes(role)) : false;
     const statusWasDisabled = input.status !== undefined && input.status !== "active";
-    if (roleWasRemoved || statusWasDisabled) {
+    if (roleWasRemoved || statusWasDisabled || emailChanged) {
         await revokeUserSessionsAndRealtime(Number(user._id));
     }
 
@@ -651,7 +733,7 @@ export const updateUserStatusForAdmin = async (
     actor: AuthenticatedUser,
     userId: string,
     status: UserStatus,
-    context: RequestContext = {},
+    context: RequestContext & { reason?: string } = {},
 ) => {
     assertAdminActor(actor);
 
@@ -664,28 +746,38 @@ export const updateUserStatusForAdmin = async (
     const previousStatus = user.status;
     const roles = await getUserRoles(user._id);
 
-    await assertDoesNotRemoveLastActiveAdmin(roles, previousStatus, undefined, status);
-
     await withTransaction(async (transaction) => {
-        await saveUserUpdates(user, { status }, transaction);
-        await createAuditLog({
-            actorId: actor.id,
-            action:
-                status === "blocked" || status === "inactive"
-                    ? "users.account_locked"
-                    : previousStatus === "blocked" || previousStatus === "inactive"
-                        ? "users.account_unlocked"
-                        : "users.status_changed",
-            targetType: "user",
-            targetId: user._id,
-            metadata: {
-                before: previousStatus,
-                after: status,
+        await assertDoesNotRemoveLastActiveAdmin(roles, previousStatus, undefined, status, transaction);
+        if (String(actor.id) === String(user._id) && disablingStatuses.includes(status)) {
+            throw new ApiError(409, "Administrators cannot disable their own account");
+        }
+        await saveUserUpdates(
+            user,
+            {
+                status,
+                deletedAt: status === "deleted" ? new Date() : null,
             },
-            ipAddress: context.ipAddress ?? null,
-            userAgent: context.userAgent ?? null,
             transaction,
-        });
+        );
+        if (roles.includes("host") && disablingStatuses.includes(status)) {
+            await deactivateHostListingsOnDisable(user._id, transaction);
+        }
+        if (status !== previousStatus) {
+            await createAuditLog({
+                actorId: actor.id,
+                action: resolveStatusAuditAction(previousStatus, status),
+                targetType: "user",
+                targetId: user._id,
+                metadata: {
+                    before: previousStatus,
+                    after: status,
+                    ...(context.reason?.trim() ? { reason: context.reason.trim() } : {}),
+                },
+                ipAddress: context.ipAddress ?? null,
+                userAgent: context.userAgent ?? null,
+                transaction,
+            });
+        }
     });
 
     if (status !== "active") {

@@ -11,6 +11,7 @@ import {
     cancellationReasons,
 } from "./booking-display-status";
 import { transitionBookingStatus } from "./booking-state-machine";
+import { redeemBookingCouponIfNeeded } from "../coupons/coupon-redemption.helper";
 import {
     notifyPaymentExpired,
     notifyPaymentSuccess,
@@ -141,6 +142,11 @@ export async function expirePendingPaymentBookingInTransaction(params: {
                 currentBooking.paidAt = paidPayment.paidAt ?? now;
             },
         });
+        // Giải thuật đồng bộ tiêu thụ coupon khi nhánh quét cứu đơn thanh toán kịp hạn:
+        // Đảm bảo mã giảm giá của đơn được ghi nhận vào `coupon_redemptions` và tăng `used_count` nhất quán với webhook.
+        if (booking.couponId) {
+            await redeemBookingCouponIfNeeded(booking, transaction);
+        }
         await notifyPaymentSuccess(paidPayment.paymentId, transaction);
 
         return true;
@@ -152,6 +158,24 @@ export async function expirePendingPaymentBookingInTransaction(params: {
             payment: paidPayment,
             transaction,
         });
+
+        // Giải thuật gắn cờ hoàn tiền trên `providerPayload` của Payment đến muộn:
+        // Giúp API tra cứu thanh toán và UI xác định đúng trạng thái `refund_pending` thay vì hiển thị nhầm `paid`.
+        const currentPayload =
+            paidPayment.providerPayload && typeof paidPayment.providerPayload === "object"
+                ? (paidPayment.providerPayload as Record<string, unknown>)
+                : {};
+        paidPayment.providerPayload = {
+            ...currentPayload,
+            latePaymentAfterBookingExpired: true,
+            refundRequired: true,
+            refundStatus: currentPayload.refundStatus ?? "pending",
+            latePaymentReason: "late_payment_after_booking_expired",
+        };
+        if (typeof paidPayment.save === "function") {
+            const persistenceOptions = "sequelize" in transaction ? { transaction } : undefined;
+            await paidPayment.save(persistenceOptions);
+        }
 
         if (refund) {
             await notifyRefundCreated(refund.refundId, transaction);

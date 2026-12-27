@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../app/theme/app_colors.dart';
+import '../../app/theme/app_radii.dart';
+import '../../app/theme/app_spacing.dart';
 import '../../app/theme/app_typography.dart';
 
 import 'app_button.dart';
@@ -61,22 +63,30 @@ class AppErrorView extends StatelessWidget {
     return LucideIcons.circleAlert;
   }
 
-  /// Dựng thẻ thông báo lỗi căn giữa tối đa `344dp` kèm nút thử lại hình viên thuốc.
+  /// Dựng thẻ thông báo lỗi căn giữa tối đa `344dp` với vùng bao đổ bóng `E1/E2/E3` không bị cắt và bo góc đồng tâm.
   @override
   Widget build(BuildContext context) {
     final resolvedIcon = _resolveContextualIcon();
+    // Giải thuật bảo vệ vùng bao đổ bóng (Shadow Envelope E1=16, E2=24, E3=32 từ blur=24, offsetY=8):
+    // Giữ padding ngoài >= E2 hai bên (24dp) và >= E3 phía dưới (32dp) để SingleChildScrollView không cắt bóng.
+    final env = AppSpacing.shadowEnvelope(blurRadius: 24, offsetY: 8);
 
     return Center(
       child: SingleChildScrollView(
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 24.0),
+          padding: EdgeInsets.fromLTRB(
+            env.side,
+            AppSpacing.s24,
+            env.side,
+            env.bottom,
+          ),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 344),
             child: Container(
-              padding: const EdgeInsets.fromLTRB(22, 26, 22, 22),
+              padding: const EdgeInsets.all(AppSpacing.s24),
               decoration: BoxDecoration(
                 color: const Color(0xFFF8F9FB),
-                borderRadius: BorderRadius.circular(26),
+                borderRadius: AppRadii.roundedCard,
                 border: Border.all(
                   color: const Color(0xFFE7E9EE),
                   width: 1,
@@ -94,11 +104,11 @@ class AppErrorView extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Container(
-                    width: 48,
-                    height: 48,
+                    width: AppSpacing.touchTarget,
+                    height: AppSpacing.touchTarget,
                     decoration: BoxDecoration(
                       color: Colors.white,
-                      borderRadius: BorderRadius.circular(15),
+                      borderRadius: AppRadii.roundedControl,
                       border: Border.all(
                         color: const Color(0xFFE5E7EB),
                         width: 1,
@@ -114,55 +124,43 @@ class AppErrorView extends StatelessWidget {
                     child: Center(
                       child: Icon(
                         resolvedIcon,
-                        size: 21,
+                        size: 20,
                         color: AppColors.iconStrong,
                       ),
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: AppSpacing.s16),
                   Text(
                     title,
                     textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontFamily: AppTypography.primaryFontFamily,
-                      fontFamilyFallback: AppTypography.fontFallbacks,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: -0.35,
-                      height: 1.28,
-                      color: AppColors.textStrong,
-                    ),
+                    style: AppTypography.cardTitle,
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: AppSpacing.s8),
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 280),
                     child: Text(
                       message,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontFamily: AppTypography.primaryFontFamily,
-                        fontFamilyFallback: AppTypography.fontFallbacks,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w400,
-                        letterSpacing: -0.1,
-                        height: 1.48,
-                        color: AppColors.textMuted,
-                      ),
+                      style: AppTypography.bodyMuted,
                     ),
                   ),
                   if (onRetry != null) ...[
-                    const SizedBox(height: 20),
+                    const SizedBox(height: AppSpacing.s20),
                     ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 176),
                       child: FilledButtonTheme(
                         data: FilledButtonThemeData(
                           style: ButtonStyle(
-                            minimumSize:
-                                const WidgetStatePropertyAll(Size(48, 48)),
+                            minimumSize: const WidgetStatePropertyAll(
+                              Size(
+                                AppSpacing.touchTarget,
+                                AppSpacing.touchTarget,
+                              ),
+                            ),
                             padding: const WidgetStatePropertyAll(
                               EdgeInsets.symmetric(
-                                horizontal: 20,
-                                vertical: 11,
+                                horizontal: AppSpacing.s20,
+                                vertical: AppSpacing.s12,
                               ),
                             ),
                             shape:
@@ -181,24 +179,21 @@ class AppErrorView extends StatelessWidget {
                             overlayColor: const WidgetStatePropertyAll(
                               Colors.transparent,
                             ),
-                            textStyle: const WidgetStatePropertyAll(
-                              TextStyle(
-                                fontFamily: AppTypography.primaryFontFamily,
-                                fontFamilyFallback: AppTypography.fontFallbacks,
+                            textStyle: WidgetStatePropertyAll(
+                              AppTypography.buttonText.copyWith(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w500,
-                                letterSpacing: -0.15,
                               ),
                             ),
                           ),
                         ),
                         child: AppButton(
-                          height: 48,
+                          height: AppSpacing.touchTarget,
                           text: retryText,
                           onPressed: onRetry,
                           icon: const Icon(
                             LucideIcons.rotateCw,
-                            size: 15,
+                            size: 16,
                             color: Colors.white,
                           ),
                         ),

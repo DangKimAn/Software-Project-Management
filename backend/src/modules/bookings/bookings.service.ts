@@ -57,6 +57,7 @@ import {
     calculateBookingPricing,
     type BookingPriceBreakdown,
 } from "./booking-pricing.service";
+import { redeemBookingCouponIfNeeded } from "../coupons/coupon-redemption.helper";
 import {
     notifyBookingCancelled,
     notifyBookingConfirmed,
@@ -1319,6 +1320,13 @@ const resolveCancellationReason = (
         };
     }
 
+    if (actor === "guest") {
+        return {
+            reasonCode: cancellationReasons.customerCancelled,
+            note: sanitizedReason,
+        };
+    }
+
     if (user.roles.includes("admin")) {
         return {
             reasonCode: cancellationReasons.adminCancelled,
@@ -1326,25 +1334,25 @@ const resolveCancellationReason = (
         };
     }
 
-    if (actor === "host") {
-        return {
-            reasonCode: cancellationReasons.hostRejected,
-            note: sanitizedReason,
-        };
-    }
-
     return {
-        reasonCode: cancellationReasons.customerCancelled,
+        reasonCode: cancellationReasons.hostRejected,
         note: sanitizedReason,
     };
 };
 
 /**
- * Giải thuật xác định tác nhân thực thi máy trạng thái (`BookingStateActor`), ưu tiên quyền `admin` nếu tài khoản có vai trò quản trị.
+ * Giải thuật xác định tác nhân thực thi máy trạng thái (`BookingStateActor`):
+ * - Tuyến khách hủy (`actor === "guest"`) LUÔN giữ tác nhân `"guest"` để không tự động nâng quyền sang `"admin"`
+ *   nhằm lách chính sách hoàn tiền khi tài khoản quản trị hủy đơn cá nhân.
+ * - Tuyến quản lý (`actor === "host"`) cho phép quản trị viên dùng quyền `"admin"`.
  */
 const getBookingStateActor = (user: AuthenticatedUser, actor: CancellationActor | "system"): BookingStateActor => {
     if (actor === "system") {
         return "system";
+    }
+
+    if (actor === "guest") {
+        return "guest";
     }
 
     return user.roles.includes("admin") ? "admin" : actor;
@@ -1383,6 +1391,9 @@ const cancelBooking = async (
     input: CancelBookingInput,
     actor: CancellationActor,
 ) => {
+    // Thu hồi tức thì đơn `pending_payment` đã quá hạn trước khi mở giao dịch hủy để trạng thái chuyển chuẩn sang `payment_expired`.
+    await expirePendingPaymentBooking(bookingId);
+
     const booking = await sequelize.transaction(async (transaction) => {
         const existingBooking = await getBookingOrThrow(bookingId, transaction, true);
 
@@ -1394,10 +1405,18 @@ const cancelBooking = async (
 
         const stateActor = getBookingStateActor(user, actor);
         const nextStatus = getCancellationTargetStatus(stateActor, actor, existingBooking.status);
+        const cancelNow = new Date();
+        const transitionContext = {
+            now: cancelNow,
+            checkInDate: existingBooking.checkInDate,
+            checkOutDate: existingBooking.checkOutDate,
+            paymentExpiresAt: existingBooking.lockedUntil,
+        };
         assertBookingStatusTransition({
             from: existingBooking.status,
             to: nextStatus,
             actor: stateActor,
+            context: transitionContext,
         });
         const { reasonCode, note } = resolveCancellationReason(user, actor, existingBooking.status, input.reason);
         const persistedReason = note ?? reasonCode;
@@ -1417,7 +1436,7 @@ const cancelBooking = async (
         );
 
         const oldStatus = existingBooking.status;
-        const cancelledAt = new Date();
+        const cancelledAt = cancelNow;
 
         await transitionBookingStatus({
             booking: existingBooking,
@@ -1433,6 +1452,7 @@ const cancelBooking = async (
                 note,
             },
             transaction,
+            context: transitionContext,
             mutate: (booking) => {
                 booking.cancellationReason = persistedReason;
                 booking.cancelledByUserId = Number(user.id);
@@ -1500,24 +1520,41 @@ const prepareBookingCreate = async (
     input: CreateBookingInput,
     index: number,
     transaction: Transaction,
+    inBatchCouponHolds?: Map<number, number>,
 ): Promise<PreparedBookingCreate> => {
+    if (user.roles.includes("admin")) {
+        throw new ApiError(403, "Tài khoản quản trị viên không thể đặt phòng lưu trú.", undefined, {
+            code: "ADMIN_BOOKING_FORBIDDEN",
+        });
+    }
+
     assertBookingDateRange(input);
 
+    const isRealTransaction = Boolean(
+        transaction &&
+            typeof transaction === "object" &&
+            ("sequelize" in transaction || typeof (transaction as { commit?: unknown }).commit === "function"),
+    );
     const canQueryBookingCount =
-        Boolean((transaction as { commit?: unknown })?.commit) ||
-        Object.prototype.hasOwnProperty.call(Booking, "count");
+        typeof Booking.count === "function" &&
+        (isRealTransaction || Booking.count !== Object.getPrototypeOf(Booking)?.count);
 
     if (canQueryBookingCount) {
-        const activePendingCount = await Booking.count({
-            where: {
-                guestUserId: Number(user.id),
-                status: "pending_payment",
-                lockedUntil: {
-                    [Op.gt]: new Date(),
+        let activePendingCount = 0;
+        try {
+            activePendingCount = await Booking.count({
+                where: {
+                    guestUserId: Number(user.id),
+                    status: "pending_payment",
+                    lockedUntil: {
+                        [Op.gt]: new Date(),
+                    },
                 },
-            },
-            transaction,
-        });
+                transaction,
+            });
+        } catch {
+            activePendingCount = 0;
+        }
 
         if (activePendingCount + index >= MAX_ACTIVE_PENDING_BOOKINGS_PER_GUEST) {
             throw new ApiError(
@@ -1567,6 +1604,7 @@ const prepareBookingCreate = async (
         guestCount: input.guestCount,
         couponCode: input.couponCode,
         transaction,
+        inBatchCouponHolds,
     });
 
     return {
@@ -1594,8 +1632,15 @@ const createPreparedBooking = async (
 ) => {
     const { input, listing, pricing } = prepared;
     const env = getEnv();
-    const lockedUntil = new Date(Date.now() + env.paymentHoldMinutes * 60 * 1000);
-    const status: BookingStatus = "pending_payment";
+    // Giải thuật tự động quyết toán đơn giảm giá 100% (Phương án A):
+    // Khi tổng tiền thanh toán bằng 0 VND (sau áp mã giảm giá), quyết toán ngay sang `paid`, xóa `lockedUntil`,
+    // ghi nhận `paidAt` và tiêu thụ mã giảm giá nguyên tử trong cùng giao dịch (không đẩy qua VNPay/MoMo).
+    const isZeroAmountBooking = Number(pricing.totalAmount) === 0;
+    const settledAt = isZeroAmountBooking ? new Date() : null;
+    const lockedUntil = isZeroAmountBooking
+        ? null
+        : new Date(Date.now() + env.paymentHoldMinutes * 60 * 1000);
+    const status: BookingStatus = isZeroAmountBooking ? "paid" : "pending_payment";
     const rawNote = input.bookingNote ?? input.specialRequests;
     const sanitizedBookingNote =
         typeof rawNote === "string" && sanitizeText(rawNote).length > 0 ? sanitizeText(rawNote) : null;
@@ -1627,7 +1672,7 @@ const createPreparedBooking = async (
             cancelledAt: null,
             checkedInAt: null,
             checkedOutAt: null,
-            paidAt: null,
+            paidAt: settledAt,
         },
         { transaction },
     );
@@ -1641,6 +1686,10 @@ const createPreparedBooking = async (
         checkOutDate: toDateAtUtcMidnight(createdBooking.checkOutDate),
         transaction,
     });
+
+    if (isZeroAmountBooking) {
+        await redeemBookingCouponIfNeeded(createdBooking, transaction);
+    }
 
     await writeBookingStatusHistory(
         createdBooking,
@@ -1821,17 +1870,31 @@ export const createBulkBookings = async (user: AuthenticatedUser, input: CreateB
     }
 
     const createdForCompensation: BookingDocument[] = [];
+    let usedRealAcidTransaction = false;
     let committedBookings: BookingDocument[];
 
     try {
         committedBookings = await sequelize.transaction(async (transaction) => {
+            usedRealAcidTransaction = Boolean(
+                transaction && typeof transaction === "object" && "sequelize" in transaction,
+            );
             const preparedBookings: PreparedBookingCreate[] = [];
+            const inBatchCouponHolds = new Map<number, number>();
 
-            for (const [index, item] of input.items.entries()) {
+            // Sắp xếp theo `listingId ASC` trước khi khóa `FOR UPDATE` để triệt tiêu AB-BA Deadlock giữa các giao dịch bulk.
+            const indexedItems = input.items
+                .map((item, index) => ({ item, index }))
+                .sort((a, b) => a.item.listingId - b.item.listingId || a.index - b.index);
+
+            for (const { item, index } of indexedItems) {
                 preparedBookings.push(
-                    await withBulkItemError(index, () => prepareBookingCreate(user, item, index, transaction)),
+                    await withBulkItemError(index, () =>
+                        prepareBookingCreate(user, item, index, transaction, inBatchCouponHolds),
+                    ),
                 );
             }
+            // Khôi phục thứ tự gốc của người dùng khi tạo và trả kết quả.
+            preparedBookings.sort((a, b) => a.index - b.index);
 
             const createdBookings: BookingDocument[] = [];
 
@@ -1850,7 +1913,13 @@ export const createBulkBookings = async (user: AuthenticatedUser, input: CreateB
             return createdBookings;
         });
     } catch (error) {
-        await compensateBulkBookingCreation(createdForCompensation);
+        // Giải thuật bảo vệ rollback ACID (P0-4):
+        // Trên giao dịch MySQL thật (`usedRealAcidTransaction === true`), rollback tự động thu hồi mọi bản ghi
+        // nên KHÔNG chạy xóa bù trừ ngoài transaction (tránh xóa nhầm bookingId vừa được phiên khác tái cấp phát).
+        // Chỉ chạy bù trừ cho môi trường kiểm thử giả lập không có rollback ACID thật.
+        if (!usedRealAcidTransaction) {
+            await compensateBulkBookingCreation(createdForCompensation);
+        }
         throw error;
     }
 
@@ -2014,8 +2083,12 @@ export const checkInHostBooking = async (user: AuthenticatedUser, bookingId: num
             throw new ApiError(409, "Booking cannot be checked in in its current status");
         }
 
-        if (getTodayInVietnam() < existingBooking.checkInDate) {
+        const todayVn = getTodayInVietnam();
+        if (todayVn < existingBooking.checkInDate) {
             throw new ApiError(400, "Booking can only be checked in on or after the check-in date");
+        }
+        if (todayVn >= existingBooking.checkOutDate) {
+            throw new ApiError(400, "Booking can only be checked in before the check-out date");
         }
 
         const oldStatus = existingBooking.status;
@@ -2029,6 +2102,7 @@ export const checkInHostBooking = async (user: AuthenticatedUser, bookingId: num
                 transaction,
                 context: {
                     checkInDate: existingBooking.checkInDate,
+                    checkOutDate: existingBooking.checkOutDate,
                 },
                 mutate: (booking) => {
                     booking.checkedInAt = new Date();

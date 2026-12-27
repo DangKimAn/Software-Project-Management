@@ -146,6 +146,9 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     final lastName = split.lastName.isNotEmpty ? split.lastName : 'User';
 
     try {
+      // Đặt lại chế độ lưu phiên bền vững trước khi đăng ký nhằm tránh rò rỉ cờ
+      // `ephemeralOnly` từ màn hình Đăng nhập khi người dùng bỏ chọn "Ghi nhớ đăng nhập".
+      await ref.read(secureStorageProvider).setEphemeralOnly(false);
       final user = await ref.read(authNotifierProvider.notifier).register(
             email: _emailController.text.trim(),
             password: _passwordController.text,
@@ -176,6 +179,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     });
 
     try {
+      await ref.read(secureStorageProvider).setEphemeralOnly(false);
       final user =
           await ref.read(authNotifierProvider.notifier).signInWithGoogle();
       if (mounted) {
@@ -599,10 +603,12 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                               },
                               style: TextButton.styleFrom(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
+                                  horizontal: AppSpacing.s8,
                                 ),
-                                minimumSize: const Size(48, 48),
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                minimumSize: const Size(
+                                  AppSpacing.touchTarget,
+                                  AppSpacing.touchTarget,
+                                ),
                               ),
                               child: Text(
                                 activeL10n.authLoginTitle,

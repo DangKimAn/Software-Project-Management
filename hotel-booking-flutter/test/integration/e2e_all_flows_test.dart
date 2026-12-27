@@ -452,19 +452,21 @@ void main() {
           final repo = VillaRepositoryImpl(client);
 
           await tester.runAsync(() async {
+            final futureCheckIn = BookingDate.today().addDays(14);
+            final futureCheckOut = BookingDate.today().addDays(16);
             final listResult = await repo.getVillasPaginated(
               searchQuery: 'Bãi Sau',
               locationGroup: 'Bãi Sau',
               amenities: const ['Hồ bơi riêng', 'bbq'],
               minGuests: 8,
-              checkIn: const BookingDate(year: 2026, month: 12, day: 18),
-              checkOut: const BookingDate(year: 2026, month: 12, day: 20),
+              checkIn: futureCheckIn,
+              checkOut: futureCheckOut,
             );
             expect(listResult.items.length, 1);
             expect(capturedListQuery?['locationGroup'], 'Bãi Sau');
             expect(capturedListQuery?['amenities'], 'pool,bbq');
-            expect(capturedListQuery?['checkIn'], '2026-12-18');
-            expect(capturedListQuery?['checkOut'], '2026-12-20');
+            expect(capturedListQuery?['checkIn'], futureCheckIn.toIsoDate());
+            expect(capturedListQuery?['checkOut'], futureCheckOut.toIsoDate());
           });
 
           // Render SearchScreen widget

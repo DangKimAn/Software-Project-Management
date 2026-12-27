@@ -13,6 +13,7 @@ export type BookingTransitionCondition =
     | "payment_succeeded_before_expiration"
     | "successful_payment_exists"
     | "check_in_date_is_today"
+    | "check_in_date_within_stay"
     | "check_in_date_reached"
     | "check_out_date_reached"
     | "stay_checked_out"
@@ -45,6 +46,7 @@ export type BookingTransitionDefinition = {
 };
 
 export type BookingTransitionContext = {
+    fromStatus?: BookingStatus;
     now?: Date;
     hasSuccessfulPayment?: boolean;
     paymentPaidAt?: Date | null;
@@ -123,7 +125,7 @@ export const allowedBookingTransitions = [
         from: ["confirmed"],
         to: "checked_in",
         actors: ["host", "admin"],
-        condition: "check_in_date_is_today",
+        condition: "check_in_date_within_stay",
         sideEffects: ["mark_checked_in_at", "write_booking_status_history", "write_audit_log"],
     },
     {
@@ -236,11 +238,24 @@ export const allowedBookingTransitions = [
 const getVietnamTodayDateString = (now = new Date()) =>
     new Date(now.getTime() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
+const isWithinCheckInStayWindow = (context: BookingTransitionContext) => {
+
 /**
  * Tập hàm kiểm tra điều kiện gác (Guard Predicates) cho từng quy tắc chuyển trạng thái trong FSM:
  * - Ràng buộc bất biến thời hạn giữ chỗ (`paymentExpiresAt <= now`), thanh toán hợp lệ trước hạn (`paymentPaidAt <= paymentExpiresAt`),
  *   và bất biến trình tự thời gian lưu trú (`todayVN === checkInDate`, `todayVN >= checkInDate`, `todayVN >= checkOutDate`).
  */
+    const todayVn = getVietnamTodayDateString(context.now);
+    return Boolean(
+        context.checkInDate &&
+            todayVn >= context.checkInDate &&
+            (!context.checkOutDate || todayVn < context.checkOutDate),
+    );
+};
+
+const toVietnamStandardCheckInMs = (checkInDate: string) =>
+    Date.parse(`${checkInDate}T14:00:00+07:00`);
+
 const conditionChecks: Record<BookingTransitionCondition, (context: BookingTransitionContext) => boolean> = {
     none: () => true,
     payment_hold_expired: (context) =>
@@ -259,12 +274,28 @@ const conditionChecks: Record<BookingTransitionCondition, (context: BookingTrans
     successful_payment_exists: (context) => Boolean(context.hasSuccessfulPayment),
     check_in_date_is_today: (context) =>
         Boolean(context.checkInDate && context.checkInDate === getVietnamTodayDateString(context.now)),
+    // Giải thuật cho phép nhận phòng muộn trong khung lưu trú (`checkInDate <= todayVN < checkOutDate`):
+    // Khắc phục lỗi khóa check-in nếu khách tới trễ 1 ngày sau ngày nhận phòng dự kiến nhưng vẫn trong kỳ nghỉ.
+    check_in_date_within_stay: (context) => isWithinCheckInStayWindow(context),
     check_in_date_reached: (context) =>
         Boolean(context.checkInDate && getVietnamTodayDateString(context.now) >= context.checkInDate),
     check_out_date_reached: (context) =>
         Boolean(context.checkOutDate && getVietnamTodayDateString(context.now) >= context.checkOutDate),
     stay_checked_out: () => true,
-    cancellation_allowed_before_stay: () => true,
+    // Giải thuật kiểm định mốc hủy phòng trước giờ nhận phòng chuẩn (`14:00+07:00` ngày `checkInDate`):
+    // - Đơn `pending_payment` được phép hủy trước khi hết hạn giữ chỗ (`paymentExpiresAt > now`).
+    // - Đơn `paid`/`confirmed` chỉ được hủy trước mốc nhận phòng tiêu chuẩn (giữ tương thích nếu test không truyền `checkInDate`).
+    cancellation_allowed_before_stay: (context) => {
+        const nowMs = (context.now ?? new Date()).getTime();
+        if (context.fromStatus === "pending_payment") {
+            return !context.paymentExpiresAt || context.paymentExpiresAt.getTime() > nowMs;
+        }
+        if (!context.checkInDate) {
+            return true;
+        }
+        const checkInMs = toVietnamStandardCheckInMs(context.checkInDate);
+        return Number.isFinite(checkInMs) ? nowMs < checkInMs : true;
+    },
     admin_override: () => true,
     host_rejects_before_confirmation: () => true,
 };
@@ -303,7 +334,7 @@ export const assertBookingStatusTransition = (params: {
         throw new ApiError(409, `Invalid booking status transition: ${params.from} -> ${params.to}`);
     }
 
-    if (!conditionChecks[transition.condition](params.context ?? {})) {
+    if (!conditionChecks[transition.condition]({ fromStatus: params.from, ...(params.context ?? {}) })) {
         throw new ApiError(409, `Booking status transition condition failed: ${transition.condition}`);
     }
 

@@ -11,6 +11,7 @@ import '../l10n/generated/app_localizations.dart';
 import '../shared/widgets/app_header.dart';
 import 'di/providers.dart';
 import 'router/app_router.dart';
+import 'theme/app_motion.dart';
 import 'theme/app_theme.dart';
 
 /// Widget gốc của ứng dụng The Palm Villa quản lý định tuyến, đa ngôn ngữ và vòng đời toàn cục.
@@ -26,6 +27,8 @@ class ThePalmVillaApp extends ConsumerStatefulWidget {
 
 class _ThePalmVillaAppState extends ConsumerState<ThePalmVillaApp>
     with WidgetsBindingObserver {
+  final GlobalKey<ScaffoldMessengerState> _scaffoldMessengerKey =
+      GlobalKey<ScaffoldMessengerState>();
   StreamSubscription<PushNotificationTapEvent>? _pushTapSub;
   StreamSubscription<void>? _foregroundPushSub;
 
@@ -61,7 +64,10 @@ class _ThePalmVillaAppState extends ConsumerState<ThePalmVillaApp>
         }
         final currentUser = ref.read(authNotifierProvider).valueOrNull;
         if (currentUser != null) {
-          await pushService.syncAuthenticatedUser(currentUser.id);
+          await pushService.syncAuthenticatedUser(
+            currentUser.id,
+            isAdmin: currentUser.isAdmin,
+          );
         }
       }());
     });
@@ -75,15 +81,8 @@ class _ThePalmVillaAppState extends ConsumerState<ThePalmVillaApp>
       unawaited(ref.read(notificationsProvider.notifier).markAsRead(notifId));
     }
     if (event.route.isNotEmpty) {
-      final clean = event.route.split('?').first.toLowerCase();
-      final isTab = clean == '/' ||
-          clean == '/messages' ||
-          clean == '/tin-nhan' ||
-          clean == '/trips' ||
-          clean == '/account/trips' ||
-          clean == '/settings' ||
-          clean == '/account/profile';
-      if (isTab) {
+      // Dùng `go()` cho các tuyến cấp Shell/Tab/Portal nhằm tránh đẩy chồng `Page.key` trong `Navigator`.
+      if (RouteAccessPolicy.shouldUseGoInsteadOfPush(event.route)) {
         ref.read(appRouterProvider).go(event.route);
       } else {
         ref.read(appRouterProvider).push(event.route);
@@ -113,9 +112,10 @@ class _ThePalmVillaAppState extends ConsumerState<ThePalmVillaApp>
       final currentUser = ref.read(authNotifierProvider).valueOrNull;
       if (currentUser != null) {
         unawaited(
-          ref
-              .read(pushNotificationServiceProvider)
-              .syncAuthenticatedUser(currentUser.id),
+          ref.read(pushNotificationServiceProvider).syncAuthenticatedUser(
+                currentUser.id,
+                isAdmin: currentUser.isAdmin,
+              ),
         );
       }
     }
@@ -123,12 +123,20 @@ class _ThePalmVillaAppState extends ConsumerState<ThePalmVillaApp>
 
   @override
   Widget build(BuildContext context) {
-    ref.listen<AsyncValue<User?>>(authNotifierProvider, (_, next) {
+    ref.listen<AsyncValue<User?>>(authNotifierProvider, (prev, next) {
+      final prevId = prev?.valueOrNull?.id;
       final user = next.valueOrNull;
+      if (prevId != user?.id) {
+        // Giải thuật dọn sạch thông báo nổi (SnackBar Isolation across Auth Sessions):
+        // Xóa mọi SnackBar còn tồn đọng ngay khi người dùng đăng xuất hoặc chuyển vai trò
+        // để thông báo của phiên cũ không đè lên giao diện của phiên mới.
+        _scaffoldMessengerKey.currentState?.clearSnackBars();
+      }
       unawaited(
-        ref
-            .read(pushNotificationServiceProvider)
-            .syncAuthenticatedUser(user?.id),
+        ref.read(pushNotificationServiceProvider).syncAuthenticatedUser(
+              user?.id,
+              isAdmin: user?.isAdmin ?? false,
+            ),
       );
     });
 
@@ -136,9 +144,11 @@ class _ThePalmVillaAppState extends ConsumerState<ThePalmVillaApp>
     final currentLanguageCode = ref.watch(localeProvider);
 
     return MaterialApp.router(
+      scaffoldMessengerKey: _scaffoldMessengerKey,
       title: 'The Palm Villa',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
+      scrollBehavior: const AppleGlobalScrollBehavior(),
       routerConfig: router,
       locale: Locale(currentLanguageCode),
       supportedLocales: const [

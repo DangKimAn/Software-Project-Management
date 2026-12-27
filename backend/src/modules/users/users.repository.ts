@@ -132,55 +132,140 @@ export const replaceUserRoles = async (
 
 /**
  * Giải thuật đồng bộ trạng thái xác minh khi Quản trị viên hạ quyền từ Chủ nhà (`host`) về Khách (`guest`):
- * Đặt lại `is_host_verified = 0`, `host_application_status = 'rejected'` trên bảng `users` và chuyển các đơn `host_applications` đang `approved` sang `rejected` kèm lý do đối soát.
+ * 1. Đặt lại `is_host_verified = 0`, `host_application_status = 'rejected'` trên bảng `users`.
+ * 2. Chuyển đồng bộ `host_applications`, `host_verification`, `host_profiles` về trạng thái từ chối/thu hồi.
+ * 3. Tạm ẩn các chỗ nghỉ `active`/`pending_approval` thuộc tài khoản bị hạ quyền để khách không tiếp tục đặt phòng.
  */
 export const syncUserHostDemotion = async (
     userId: string | number,
     adminId: string | number,
     transaction?: Transaction,
 ) => {
+    const uid = Number(userId);
+    const aid = Number(adminId);
+    const reason = "Quyền Host đã được quản trị viên điều chỉnh về Guest.";
     await sequelize.query(
         "UPDATE users SET is_host_verified = 0, host_application_status = 'rejected' WHERE user_id = ?",
         {
-            replacements: [Number(userId)],
+            replacements: [uid],
             transaction,
         },
     );
     await sequelize.query(
         "UPDATE host_applications SET status = 'rejected', rejection_reason = ?, reviewed_at = NOW(), reviewed_by_user_id = ? WHERE user_id = ? AND status = 'approved'",
         {
-            replacements: [
-                "Quyền Host đã được quản trị viên điều chỉnh về Guest.",
-                Number(adminId),
-                Number(userId),
-            ],
+            replacements: [reason, aid, uid],
             transaction,
         },
     );
+    await sequelize.query(
+        "UPDATE host_verification SET status = 'rejected', rejection_reason = ?, reviewed_at = NOW(), reviewed_by_user_id = ? WHERE host_id = ? AND status = 'approved'",
+        {
+            replacements: [reason, aid, uid],
+            transaction,
+        },
+    ).catch(() => undefined);
+    await sequelize.query(
+        "UPDATE host_profiles SET verification_status = 'rejected', is_superhost = 0, updated_at = NOW() WHERE user_id = ?",
+        {
+            replacements: [uid],
+            transaction,
+        },
+    ).catch(() => undefined);
+    await sequelize.query(
+        "UPDATE listings SET status = 'inactive', updated_at = NOW() WHERE host_id = ? AND deleted_at IS NULL AND status IN ('active', 'pending_approval', 'approved', 'published')",
+        {
+            replacements: [uid],
+            transaction,
+        },
+    ).catch(() => undefined);
 };
 
 /**
- * Giải thuật đồng bộ trạng thái xác minh khi Quản trị viên thăng quyền trực tiếp lên Chủ nhà (`host`):
- * Bật cờ `is_host_verified = 1` và cập nhật `host_application_status = 'approved'` trên bảng `users` để cho phép đăng và xuất bản chỗ nghỉ.
+ * Giải thuật tạm ẩn tin đăng đang hoạt động khi Quản trị viên khóa/đình chỉ/xóa tài khoản Chủ nhà.
  */
-export const syncUserHostPromotion = async (
+export const deactivateHostListingsOnDisable = async (
     userId: string | number,
     transaction?: Transaction,
 ) => {
     await sequelize.query(
-        "UPDATE users SET is_host_verified = 1, host_application_status = 'approved' WHERE user_id = ?",
+        "UPDATE listings SET status = 'inactive', updated_at = NOW() WHERE host_id = ? AND deleted_at IS NULL AND status IN ('active', 'pending_approval', 'approved', 'published')",
         {
             replacements: [Number(userId)],
             transaction,
         },
-    );
+    ).catch(() => undefined);
 };
 
 /**
- * Giải thuật đếm số lượng tài khoản duy nhất (`COUNT(DISTINCT u.user_id)`) đang ở trạng thái `active` và mang vai trò chỉ định,
- * phục vụ kiểm tra bất biến bảo vệ Admin hoạt động cuối cùng của hệ thống.
+ * Giải thuật đồng bộ trạng thái xác minh khi Quản trị viên thăng quyền trực tiếp lên Chủ nhà (`host`):
+ * Bật cờ `is_host_verified = 1`, `host_application_status = 'approved'`, khởi tạo/cập nhật `host_profiles`,
+ * và duyệt hồ sơ `host_applications` đang ở trạng thái `pending` (nếu có) trong cùng giao dịch.
  */
-export const countActiveUsersWithRole = async (role: UserRole, transaction?: Transaction) => {
+export const syncUserHostPromotion = async (
+    userId: string | number,
+    transaction?: Transaction,
+    adminId?: string | number,
+) => {
+    const uid = Number(userId);
+    await sequelize.query(
+        "UPDATE users SET is_host_verified = 1, host_application_status = 'approved' WHERE user_id = ?",
+        {
+            replacements: [uid],
+            transaction,
+        },
+    );
+    await sequelize.query(
+        `
+        INSERT INTO host_profiles (user_id, verification_status, approved_by, approved_at, created_at, updated_at)
+        VALUES (?, 'approved', ?, NOW(), NOW(), NOW())
+        ON DUPLICATE KEY UPDATE verification_status = 'approved', approved_by = VALUES(approved_by), approved_at = NOW(), updated_at = NOW()
+        `,
+        {
+            replacements: [uid, adminId ? Number(adminId) : null],
+            transaction,
+        },
+    ).catch(() => undefined);
+    await sequelize.query(
+        "UPDATE host_applications SET status = 'approved', rejection_reason = NULL, reviewed_by_user_id = ?, reviewed_at = NOW() WHERE user_id = ? AND status = 'pending'",
+        {
+            replacements: [adminId ? Number(adminId) : null, uid],
+            transaction,
+        },
+    ).catch(() => undefined);
+};
+
+/**
+ * Giải thuật đếm số lượng tài khoản duy nhất (`COUNT(DISTINCT u.user_id)`) đang ở trạng thái `active` (chưa xóa mềm) và mang vai trò chỉ định;
+ * hỗ trợ khóa dòng bi quan (`FOR UPDATE` theo thứ tự `user_id ASC`) bên trong giao dịch để chống xóa đồng thời Admin hoạt động cuối cùng.
+ */
+export const countActiveUsersWithRole = async (
+    role: UserRole,
+    transaction?: Transaction,
+    options: { lockForUpdate?: boolean } = {},
+) => {
+    if (transaction && options.lockForUpdate) {
+        const lockedRows = await sequelize.query<{ userId: number }>(
+            `
+            SELECT DISTINCT u.user_id AS userId
+            FROM users u
+            INNER JOIN user_role ur ON ur.user_id = u.user_id
+            INNER JOIN roles r ON r.role_id = ur.role_id
+            WHERE r.code = ?
+              AND u.status = 'active'
+              AND u.deleted_at IS NULL
+            ORDER BY u.user_id ASC
+            FOR UPDATE
+            `,
+            {
+                replacements: [role],
+                type: QueryTypes.SELECT,
+                transaction,
+            },
+        );
+        return lockedRows.length;
+    }
+
     const rows = await sequelize.query<{ count: number }>(
         `
         SELECT COUNT(DISTINCT u.user_id) AS count
@@ -189,6 +274,7 @@ export const countActiveUsersWithRole = async (role: UserRole, transaction?: Tra
         INNER JOIN roles r ON r.role_id = ur.role_id
         WHERE r.code = ?
           AND u.status = 'active'
+          AND u.deleted_at IS NULL
         `,
         {
             replacements: [role],
@@ -204,6 +290,7 @@ export type UserUpdateAttributes = Partial<{
     username: string | null;
     email: string;
     phone: string | null;
+    isEmailVerified: boolean;
     isPhoneVerified: boolean;
     fullName: string;
     dateOfBirth: Date | null;
@@ -211,6 +298,7 @@ export type UserUpdateAttributes = Partial<{
     avatarUrl: string | null;
     avatarKey: string | null;
     status: UserStatus;
+    deletedAt: Date | null;
 }>;
 
 /**

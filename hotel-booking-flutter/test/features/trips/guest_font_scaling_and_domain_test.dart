@@ -18,7 +18,6 @@ import 'package:hotel_booking_flutter/features/villas/domain/entities/villa.dart
 import 'package:hotel_booking_flutter/features/villas/domain/entities/villa_specs.dart';
 import 'package:hotel_booking_flutter/features/villas/presentation/widgets/property_specs_row.dart';
 import 'package:hotel_booking_flutter/shared/widgets/app_notification_models.dart';
-import 'package:hotel_booking_flutter/shared/widgets/vung_tau_map_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _MockAdapter implements HttpClientAdapter {
@@ -138,8 +137,14 @@ void main() {
         'status': 'paid',
         'paymentStatus': 'paid',
       });
+      // Trước 12:00 trưa giờ Việt Nam ngày trả phòng (2026-10-12 01:00 ICT == 2026-10-11 18:00 UTC) -> giữ 'paid'
       expect(
         pastPaid.effectiveStatusAt(DateTime.utc(2026, 10, 11, 18, 0)),
+        'paid',
+      );
+      // Từ 12:00 trưa giờ Việt Nam ngày trả phòng (2026-10-12 12:00 ICT == 2026-10-12 05:00 UTC) -> tự động chuyển 'completed'
+      expect(
+        pastPaid.effectiveStatusAt(DateTime.utc(2026, 10, 12, 5, 0)),
         'completed',
       );
       expect(
@@ -322,8 +327,6 @@ void main() {
                           ),
                           const SizedBox(height: 16),
                           const MobileSpecSummary(specs: specs),
-                          const SizedBox(height: 16),
-                          const VungTauMapPicker(showPresetChips: true),
                           const SizedBox(height: 16),
                           BookingDateRangePicker(
                             initialCheckIn: const BookingDate(

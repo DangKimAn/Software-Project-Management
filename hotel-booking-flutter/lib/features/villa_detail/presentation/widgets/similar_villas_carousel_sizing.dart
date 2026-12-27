@@ -36,7 +36,7 @@ double computeSimilarVillasCarouselHeight(
     return count > prev ? count : prev;
   });
 
-  final baseTextPortion = 148.0 +
+  final baseTextPortion = 220.0 +
       (hasBadge ? 28.0 : 0.0) +
       (hasWeekendPrice ? 26.0 : 0.0) +
       (maxSpecItems >= 5 ? 26.0 : 0.0);

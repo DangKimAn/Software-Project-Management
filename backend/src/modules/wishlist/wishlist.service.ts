@@ -121,6 +121,12 @@ export const listMyWishlist = async (user: AuthenticatedUser) => {
 export const addListingToWishlist = async (user: AuthenticatedUser, listingId: number) => {
     const userId = Number(user.id);
     const listing = await getActiveListingOrThrow(listingId);
+
+    // Chặn Chủ nhà tự lưu chỗ nghỉ của chính mình vào mục Yêu thích.
+    if (listing.hostId !== undefined && listing.hostId !== null && Number(listing.hostId) === userId) {
+        throw new ApiError(403, "Chủ nhà không thể lưu chỗ nghỉ của chính mình vào mục yêu thích");
+    }
+
     const [wishlist] = await Wishlist.findOrCreate({
         where: {
             userId,

@@ -4219,7 +4219,7 @@ abstract class AppLocalizations {
   /// No description provided for @supportExploreVtEyebrow.
   ///
   /// In vi, this message translates to:
-  /// **'Bản đồ phân khu nghỉ dưỡng'**
+  /// **'Phân khu nghỉ dưỡng'**
   String get supportExploreVtEyebrow;
 
   /// No description provided for @supportExploreVtTitle.
@@ -4255,7 +4255,7 @@ abstract class AppLocalizations {
   /// No description provided for @supportExploreVtSecondaryAction.
   ///
   /// In vi, this message translates to:
-  /// **'Mở bản đồ tìm kiếm'**
+  /// **'Tìm chỗ nghỉ ngay'**
   String get supportExploreVtSecondaryAction;
 
   /// No description provided for @supportAddonEyebrow.
@@ -4659,18 +4659,6 @@ abstract class AppLocalizations {
   /// In vi, this message translates to:
   /// **'Bộ lọc ({count})'**
   String searchFilterActiveBtn(int count);
-
-  /// No description provided for @searchShowMapBtn.
-  ///
-  /// In vi, this message translates to:
-  /// **'Hiện bản đồ'**
-  String get searchShowMapBtn;
-
-  /// No description provided for @searchHideMapBtn.
-  ///
-  /// In vi, this message translates to:
-  /// **'Ẩn bản đồ'**
-  String get searchHideMapBtn;
 
   /// No description provided for @searchClearAllBtn.
   ///

@@ -331,12 +331,12 @@ const seed = async () => {
                 lastName: user.lastName,
                 location: "Vũng Tàu, Việt Nam",
                 country: "VN",
-                job: u.roleId === 2 ? "Chủ biệt thự nghỉ dưỡng" : "Khách du lịch",
+                job: u.roleId === hostRoleId ? "Chủ biệt thự nghỉ dưỡng" : "Khách du lịch",
             },
         });
 
         // Host profile if role is host
-        if (u.roleId === 2) {
+        if (u.roleId === hostRoleId) {
             await HostProfile.findOrCreate({
                 where: { userId: user.userId },
                 defaults: {
@@ -826,11 +826,30 @@ const seed = async () => {
         });
     }
 
-    // 6. Seed Sample Host KYC Applications (pending & rejected) phục vụ kiểm thử TC-071 và TC-090
+    // 6. Seed Sample Host KYC Applications (approved cho 2 Host mẫu, pending & rejected cho kiểm thử TC-071 & TC-090)
     console.info("6. Seeding Sample Host KYC Applications...");
     const kycPendingUser = userMap.get("kyc.pending@minhthanhvilla.com");
     const kycRejectedUser = userMap.get("kyc.rejected@minhthanhvilla.com");
     const adminPrimary = userMap.get("admin@minhthanhvilla.com");
+
+    for (const approvedHost of [hostThanh, hostLan].filter(Boolean)) {
+        await HostApplication.findOrCreate({
+            where: { userId: approvedHost.userId, status: "approved" },
+            defaults: {
+                userId: approvedHost.userId,
+                contactName: approvedHost.fullName,
+                contactEmail: approvedHost.email,
+                contactPhone: approvedHost.phone ?? "0901000000",
+                entityType: "individual",
+                businessAddress: "120 Trần Phú, Phường 5, Thành phố Vũng Tàu",
+                notes: "Hồ sơ Chủ nhà mẫu đã được xác minh hợp lệ.",
+                status: "approved",
+                reviewedByUserId: adminPrimary?.userId ?? null,
+                reviewedAt: new Date(),
+                rejectionReason: null,
+            },
+        });
+    }
 
     if (kycPendingUser) {
         const [pendingApp] = await HostApplication.findOrCreate({

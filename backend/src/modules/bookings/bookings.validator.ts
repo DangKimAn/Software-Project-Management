@@ -107,8 +107,8 @@ export const cancelBookingBodySchema = z.object({
     accountNumber: z
         .string()
         .trim()
-        .refine((val) => !val || /^\d{10,12}$/.test(val), {
-            message: "Account number must be 10 to 12 digits",
+        .refine((val) => !val || /^\d{6,20}$/.test(val), {
+            message: "Account number must be 6 to 20 digits",
         })
         .optional()
         .or(z.literal("")),

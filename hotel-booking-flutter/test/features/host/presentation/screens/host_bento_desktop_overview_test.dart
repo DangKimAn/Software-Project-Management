@@ -77,6 +77,26 @@ void main() {
     late _FakeFilePickerService fakePicker;
 
     setUp(() {
+      final messagesByConv = <String, List<Map<String, dynamic>>>{
+        'conv_101': [
+          {
+            'messageId': 'msg_101_1',
+            'content': 'Tôi muốn nhận phòng sớm lúc 12h...',
+            'senderRole': 'guest',
+            'isMe': false,
+            'createdAt': '2026-11-26T08:00:00.000Z',
+          },
+        ],
+        'conv_102': [
+          {
+            'messageId': 'msg_102_1',
+            'content': 'Cho mình xin vị trí đỗ xe 16 chỗ nhé',
+            'senderRole': 'guest',
+            'isMe': false,
+            'createdAt': '2026-11-26T09:00:00.000Z',
+          },
+        ],
+      };
       final dio = Dio()
         ..httpClientAdapter = _FakeAdapter(
           responder: (options) {
@@ -86,12 +106,24 @@ void main() {
                   {
                     'listingId': 1,
                     'title': 'Palm Riverside Villa',
-                    'status': 'published'
+                    'status': 'published',
+                    'basePrice': 3800000,
+                    'bedrooms': 4,
+                    'bathrooms': 4,
+                    'maxGuests': 10,
+                    'ward': 'Phường Thắng Tam',
+                    'city': 'Vũng Tàu',
                   },
                   {
                     'listingId': 2,
                     'title': 'Studio Biển Palm Oasis',
-                    'status': 'published'
+                    'status': 'published',
+                    'basePrice': 1250000,
+                    'bedrooms': 1,
+                    'bathrooms': 1,
+                    'maxGuests': 2,
+                    'ward': 'Phường 2',
+                    'city': 'Vũng Tàu',
                   },
                 ],
               });
@@ -101,10 +133,14 @@ void main() {
                 'items': [
                   {
                     'bookingId': 101,
+                    'bookingCode': 'PLM-101',
+                    'listingId': 1,
                     'listingTitle': 'Palm Riverside Villa',
                     'guestName': 'Lê Hoàng Long',
                     'checkInDate': '2026-11-26',
                     'checkOutDate': '2026-11-28',
+                    'nights': 2,
+                    'guestsCount': 8,
                     'totalPrice': 7600000,
                     'status': 'confirmed',
                     'paymentStatus': 'paid',
@@ -112,12 +148,62 @@ void main() {
                 ],
               });
             }
+            if (options.path == '/api/conversations') {
+              return _jsonResponse({
+                'items': [
+                  {
+                    'conversationId': 'conv_101',
+                    'guestName': 'Lê Hoàng Long',
+                    'bookingId': 101,
+                    'bookingCode': '#PLM-101',
+                    'listingTitle': 'Palm Riverside Villa',
+                    'lastMessageContent': 'Tôi muốn nhận phòng sớm lúc 12h...',
+                    'unreadCount': 1,
+                  },
+                  {
+                    'conversationId': 'conv_102',
+                    'guestName': 'Nguyễn Thu Hà',
+                    'bookingId': 101,
+                    'bookingCode': '#PLM-101',
+                    'listingTitle': 'Palm Riverside Villa',
+                    'lastMessageContent':
+                        'Cho mình xin vị trí đỗ xe 16 chỗ nhé',
+                    'unreadCount': 2,
+                  },
+                ],
+              });
+            }
+            if (options.path.startsWith('/api/conversations/') &&
+                options.path.endsWith('/messages')) {
+              final segments = options.path.split('/');
+              final convId = segments.length >= 4 ? segments[3] : 'conv_101';
+              final list = messagesByConv.putIfAbsent(convId, () => []);
+              if (options.method == 'POST') {
+                final body = options.data is Map
+                    ? Map<String, dynamic>.from(options.data as Map)
+                    : <String, dynamic>{};
+                final created = {
+                  'messageId': 'msg_${list.length + 1}',
+                  'content': body['content'] ?? body['body'] ?? '',
+                  'senderRole': 'host',
+                  'isMe': true,
+                  'createdAt': '2026-11-26T10:00:00.000Z',
+                };
+                list.add(created);
+                return _jsonResponse(created);
+              }
+              return _jsonResponse({'items': list});
+            }
             if (options.path == '/api/host/payout-accounts') {
               return _jsonResponse({'items': <dynamic>[]});
             }
             if (options.path == '/api/host/reports/revenue') {
               return _jsonResponse({
-                'totals': {'hostRevenue': 68880000},
+                'totals': {
+                  'grossRevenue': 76000000,
+                  'hostRevenue': 68880000,
+                  'bookingCount': 1,
+                },
               });
             }
             return _jsonResponse({'items': <dynamic>[]});
@@ -166,12 +252,15 @@ void main() {
         expect(find.byKey(const Key('host_sidebar_support')), findsOneWidget);
 
         // Header Action buttons
-        expect(find.byKey(const Key('host_bento_messages_btn')), findsOneWidget);
-        expect(find.byKey(const Key('host_bento_profile_menu_btn')), findsOneWidget);
+        expect(
+            find.byKey(const Key('host_bento_messages_btn')), findsOneWidget);
+        expect(find.byKey(const Key('host_bento_profile_menu_btn')),
+            findsOneWidget);
 
         // 3. Sub-bar: Realtime Vietnamese date & Interactive Search & Red Button + Thêm chỗ nghỉ
         expect(find.textContaining('Tháng'), findsOneWidget);
-        expect(find.byKey(const Key('host_bento_search_input')), findsOneWidget);
+        expect(
+            find.byKey(const Key('host_bento_search_input')), findsOneWidget);
         expect(find.byKey(const Key('host_bento_add_property_btn')),
             findsOneWidget);
         expect(find.text('+ Thêm chỗ nghỉ'), findsOneWidget);
@@ -186,10 +275,10 @@ void main() {
         expect(find.text('Chủ nhà'), findsNothing);
         expect(find.text('Khách thuê'), findsNothing);
 
-        // 5. Left KPI Column
+        // 5. Left KPI Column (real computed data, zero hardcoded mock numbers)
         expect(find.text('ĐƠN BÁN TUẦN NÀY'), findsOneWidget);
         expect(find.text('TỈ LỆ LẤP PHÒNG'), findsOneWidget);
-        expect(find.text('78.5%'), findsOneWidget);
+        expect(find.text('78.5%'), findsNothing);
         expect(find.text('Đơn hoàn tất'), findsOneWidget);
         expect(find.text('Doanh thu tổng'), findsOneWidget);
         expect(find.textContaining('68.880.000'), findsOneWidget);
@@ -204,7 +293,7 @@ void main() {
         );
         expect(heroImageFinder, findsOneWidget);
 
-        // 7. Bottom 3 Flat Cards (No nested cards, monochrome icons, no emoji)
+        // 7. Bottom 3 Flat Cards (real API-backed metrics and conversations)
         // Card 1: Revenue & Growth bar chart
         expect(
           find.byWidgetPredicate(
@@ -223,29 +312,28 @@ void main() {
           findsOneWidget,
         );
 
-        // Card 2: Business Efficiency
+        // Card 2: Business Efficiency (real revenue/nights/conversion rate)
         expect(find.text('Hiệu quả kinh doanh'), findsOneWidget);
         expect(find.text('Lợi nhuận ròng'), findsOneWidget);
-        expect(find.text('52.4Tr'), findsOneWidget);
-        expect(find.text('Lượt xem phòng'), findsOneWidget);
-        expect(find.text('2.45K'), findsOneWidget);
+        expect(find.text('Tổng đêm lưu trú'), findsOneWidget);
         expect(find.text('Tỉ lệ chốt đơn'), findsOneWidget);
-        expect(find.text('32.43%'), findsOneWidget);
+        expect(find.text('52.4Tr'), findsNothing);
+        expect(find.text('2.45K'), findsNothing);
 
-        // Card 3: Guest Messages
+        // Card 3: Guest Messages (from real /api/conversations)
         expect(find.text('Tin nhắn khách'), findsOneWidget);
         expect(find.text('Lê Hoàng Long'), findsOneWidget);
-        expect(find.text('Đặng Kim An'), findsOneWidget);
         expect(find.text('Nguyễn Thu Hà'), findsOneWidget);
-        expect(find.text('Trần Minh Quân'), findsOneWidget);
+        expect(find.text('Đặng Kim An'), findsNothing);
+        expect(find.text('Trần Minh Quân'), findsNothing);
 
-        // 8. Right Aside Listing Column
+        // 8. Right Aside Listing Column (from real /api/host/listings/mine)
         expect(find.text('Danh sách chỗ nghỉ'), findsOneWidget);
         expect(find.text('Mới đăng ⌄'), findsOneWidget);
-        expect(find.text('3.800.000 đ'), findsOneWidget);
-        expect(find.text('Palm Riverside Villa cao cấp'), findsOneWidget);
-        expect(find.text('1.250.000 đ'), findsOneWidget);
-        expect(find.text('Studio Biển Palm Oasis View đẹp'), findsOneWidget);
+        expect(find.text('Palm Riverside Villa'), findsOneWidget);
+        expect(find.text('Studio Biển Palm Oasis'), findsOneWidget);
+        expect(find.textContaining('3.800.000'), findsOneWidget);
+        expect(find.textContaining('1.250.000'), findsOneWidget);
 
         // 9. Synchronized Home, Logout, and NotificationBell exist
         expect(find.byType(NotificationBell), findsOneWidget);
@@ -319,7 +407,8 @@ void main() {
 
         // Verify that the edit form is loaded with listing 1
         expect(find.text('Chỉnh sửa chỗ nghỉ #1'), findsOneWidget);
-        expect(find.byKey(const Key('bento_new_property_back_btn')), findsOneWidget);
+        expect(find.byKey(const Key('bento_new_property_back_btn')),
+            findsOneWidget);
       },
     );
 
@@ -345,8 +434,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final detailBtn =
-            find.byKey(const Key('bento_booking_detail_btn_101'));
+        final detailBtn = find.byKey(const Key('bento_booking_detail_btn_101'));
         expect(detailBtn, findsOneWidget);
 
         await tester.tap(detailBtn);
@@ -355,7 +443,8 @@ void main() {
         expect(find.text('Chi tiết đơn đặt phòng #PLM-101'), findsOneWidget);
         expect(find.text('Tổng thanh toán'), findsOneWidget);
 
-        await tester.tap(find.byKey(const Key('bento_booking_detail_close_btn')));
+        await tester
+            .tap(find.byKey(const Key('bento_booking_detail_close_btn')));
         await tester.pumpAndSettle();
 
         expect(find.text('Chi tiết đơn đặt phòng #PLM-101'), findsNothing);
@@ -403,7 +492,8 @@ void main() {
         expect(find.text('Lịch lưu trú & Giá theo ngày'), findsNothing);
 
         // 3. Expand seamless villa accordion and verify option 2 + per-villa Xem chi tiết
-        await tester.tap(find.byKey(const Key('bento_calendar_selected_villa')));
+        await tester
+            .tap(find.byKey(const Key('bento_calendar_selected_villa')));
         await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('bento_calendar_option_villa_2')),
@@ -542,10 +632,11 @@ void main() {
         expect(900 - cardRect.bottom, 40);
         expect(cardRect.height, greaterThan(650));
 
-        // Switch conversation to Nguyễn Thu Hà
-        await tester.tap(find.byKey(const Key('bento_conv_item_demo_ha')));
+        // Switch conversation to Nguyễn Thu Hà (real conversation conv_102)
+        await tester.tap(find.byKey(const Key('bento_conv_item_conv_102')));
         await tester.pumpAndSettle();
-        expect(find.text('Đơn #PLM-092 • The Palm Villa Vũng Tàu'), findsOneWidget);
+        expect(
+            find.text('Đơn #PLM-101 • Palm Riverside Villa'), findsOneWidget);
 
         // Enter and send a message
         await tester.enterText(
@@ -556,12 +647,13 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Bãi đỗ xe ở cổng số 2 nhé bạn'), findsWidgets);
 
-        // Open Xem đơn dialog
+        // Open Xem đơn dialog (linked to real booking #PLM-101)
         await tester.tap(find.byKey(const Key('bento_chat_view_order_btn')));
         await tester.pumpAndSettle();
-        expect(find.text('Chi tiết đơn đặt phòng #PLM-092'), findsOneWidget);
+        expect(find.text('Chi tiết đơn đặt phòng #PLM-101'), findsOneWidget);
 
-        await tester.tap(find.byKey(const Key('bento_booking_detail_close_btn')));
+        await tester
+            .tap(find.byKey(const Key('bento_booking_detail_close_btn')));
         await tester.pumpAndSettle();
       },
     );

@@ -268,6 +268,8 @@ class BookingRepositoryImpl implements BookingRepository {
       final normalizedItems = items.map((raw) {
         final guests =
             raw['guestCount'] ?? raw['guestsCount'] ?? raw['guests'] ?? 2;
+        final specialRequests =
+            (raw['specialRequests'] ?? raw['bookingNote'])?.toString().trim();
         return <String, dynamic>{
           'listingId': raw['listingId'],
           'checkInDate': raw['checkInDate'] ?? raw['checkIn'],
@@ -276,6 +278,8 @@ class BookingRepositoryImpl implements BookingRepository {
           if (raw['couponCode'] != null &&
               raw['couponCode'].toString().trim().isNotEmpty)
             'couponCode': raw['couponCode'].toString().trim().toUpperCase(),
+          if (specialRequests != null && specialRequests.isNotEmpty)
+            'specialRequests': specialRequests,
         };
       }).toList();
 

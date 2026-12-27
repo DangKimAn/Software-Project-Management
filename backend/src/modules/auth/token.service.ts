@@ -35,11 +35,12 @@ export const hashRefreshToken = (token: string) =>
  * - Đóng gói định danh chủ thể `sub: userId`, vai trò `role`, nhãn phân loại `type: "access"`
  *   và thời hạn sống ngắn (`accessTokenTtlMinutes`) nhằm giới hạn cửa sổ rủi ro khi lộ token.
  */
-export const signAuthToken = (userId: string, role: UserRole) =>
+export const signAuthToken = (userId: string, role: UserRole, tokenVersion?: number) =>
     jwt.sign(
         {
             role,
             type: "access",
+            ...(typeof tokenVersion === "number" ? { tv: tokenVersion } : {}),
         },
         getEnv().jwtAccessSecret,
         {
@@ -99,6 +100,7 @@ export const verifyAuthToken = (token: string) => {
             userId: subject,
             role: role as UserRole,
             ...(typeof decoded.exp === "number" ? { exp: decoded.exp } : {}),
+            ...(typeof decoded.tv === "number" ? { tv: decoded.tv } : {}),
         };
     } catch {
         throw new ApiError(401, "Unauthorized");

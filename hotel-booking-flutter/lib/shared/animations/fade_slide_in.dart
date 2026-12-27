@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../app/theme/app_motion.dart';
 
 /// Hiệu ứng xuất hiện kết hợp mờ dần và trượt nhẹ với bộ hẹn giờ trễ có thể hủy an toàn
 /// cùng khả năng tự động bỏ qua chuyển động khi bật trợ năng giảm chuyển động.
@@ -39,12 +40,31 @@ class FadeSlideIn extends StatefulWidget {
 class _FadeSlideInState extends State<FadeSlideIn>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
+  late Animation<double> _opacityAnimation;
+  late Animation<Offset> _slideAnimation;
   Timer? _timer;
 
   @override
   void initState() {
     super.initState();
     _controller = AnimationController(vsync: this, duration: widget.duration);
+    _bindAnimations();
+  }
+
+  /// Giải thuật kết nối hoạt ảnh tổng hợp thuần GPU (`FadeTransition` + `SlideTransition`):
+  /// Thay thế hoàn toàn `AnimatedBuilder + Opacity(...)` vốn cấp phát bộ đệm `saveLayer` mỗi khung hình,
+  /// quy đổi độ lệch pixel sang vector tương đối `Offset` để RenderObject tự nội suy không rebuild cây widget con.
+  void _bindAnimations() {
+    final curved = CurvedAnimation(parent: _controller, curve: widget.curve);
+    _opacityAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(curved);
+    final normalizedSlide = Offset(
+      (widget.beginOffset.dx / 240.0).clamp(-0.25, 0.25),
+      (widget.beginOffset.dy / 240.0).clamp(-0.25, 0.25),
+    );
+    _slideAnimation = Tween<Offset>(
+      begin: normalizedSlide,
+      end: Offset.zero,
+    ).animate(curved);
   }
 
   /// Khởi chạy hoặc đặt lại hoạt ảnh xuất hiện có xét đến cờ giảm chuyển động.
@@ -53,13 +73,17 @@ class _FadeSlideInState extends State<FadeSlideIn>
     // Hủy Timer cũ trước khi đăng ký mới để tránh rò rỉ callback khi widget cập nhật hoặc hủy sớm;
     // nếu hệ thống yêu cầu tắt hoạt ảnh thì nhảy thẳng tới trạng thái đích (value = 1).
     _timer?.cancel();
-    if (MediaQuery.disableAnimationsOf(context)) {
+    if (AppMotion.isReduceMotionEnabled(context)) {
       _controller.stop();
       _controller.value = 1;
     } else if (!_controller.isCompleted && !_controller.isAnimating) {
-      _timer = Timer(widget.delay, () {
-        if (mounted) _controller.forward();
-      });
+      if (widget.delay == Duration.zero) {
+        _controller.forward();
+      } else {
+        _timer = Timer(widget.delay, () {
+          if (mounted) _controller.forward();
+        });
+      }
     }
   }
 
@@ -73,6 +97,10 @@ class _FadeSlideInState extends State<FadeSlideIn>
   void didUpdateWidget(covariant FadeSlideIn oldWidget) {
     super.didUpdateWidget(oldWidget);
     _controller.duration = widget.duration;
+    if (widget.curve != oldWidget.curve ||
+        widget.beginOffset != oldWidget.beginOffset) {
+      _bindAnimations();
+    }
     if (widget.delay != oldWidget.delay) _start();
   }
 
@@ -85,19 +113,13 @@ class _FadeSlideInState extends State<FadeSlideIn>
 
   @override
   Widget build(BuildContext context) {
-    if (MediaQuery.disableAnimationsOf(context)) return widget.child;
-    return AnimatedBuilder(
-        animation: _controller,
+    if (AppMotion.isReduceMotionEnabled(context)) return widget.child;
+    return FadeTransition(
+      opacity: _opacityAnimation,
+      child: SlideTransition(
+        position: _slideAnimation,
         child: widget.child,
-        builder: (context, child) {
-          // Giải thuật nội suy đồng thời độ mờ và dịch chuyển:
-          // Ánh xạ tiến độ tuyến tính qua đường cong phi tuyến t, kẹp miền [0, 1] cho Opacity
-          // để an toàn với các đường cong vượt biên, đồng thời suy giảm vector dịch chuyển theo (1 - t).
-          final t = widget.curve.transform(_controller.value);
-          return Opacity(
-              opacity: t.clamp(0, 1),
-              child: Transform.translate(
-                  offset: widget.beginOffset * (1 - t), child: child));
-        });
+      ),
+    );
   }
 }

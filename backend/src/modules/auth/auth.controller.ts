@@ -11,6 +11,8 @@ import { asyncHandler } from "../../common/async-handler";
 import { sendSuccess } from "../../common/http";
 import { assertValidRequest, getValidatedBody } from "../../common/validation";
 import { getEnv } from "../../config/env";
+import { logger } from "../../config/logger";
+import { unregisterUserDeviceToken } from "../../services/fcm-push.service";
 import { disconnectUserSockets } from "../../socket/socket";
 import { authenticateWithGoogleIdToken, authenticateWithGoogleToken } from "./google-auth.service";
 import {
@@ -24,6 +26,7 @@ import {
     issueAuthSession,
     isLoginTemporarilyLocked,
     recordFailedLoginAttempt,
+    recordSuccessfulLogin,
     refreshAuthSession,
     registerUser,
     resetPasswordWithOtp,
@@ -65,19 +68,23 @@ export const register: RequestHandler = asyncHandler(async (req, res) => {
 
     writeAuthCookies(res, session);
 
-    // Fire-and-forget: send email verification OTP without blocking the response
+    // Tạo đồng bộ bản ghi OTP xác minh email (để `authDebugOtp` hoạt động chính xác) và gửi SMTP bất đồng bộ không làm lỗi HTTP 201.
     let emailVerificationOtp: unknown = null;
-    issueAuthOtp(
-        {
-            identifier: user.email,
-            purpose: "verify_email",
-        },
-        authContextFromRequest(req),
-    ).then((result) => {
-        emailVerificationOtp = result;
-    }).catch(() => {
-        // Silently ignore — user is already registered, OTP can be re-requested later
-    });
+    try {
+        emailVerificationOtp = await issueAuthOtp(
+            {
+                identifier: user.email,
+                purpose: "verify_email",
+                nonBlockingDelivery: true,
+            },
+            authContextFromRequest(req),
+        );
+    } catch (error) {
+        logger.warn("Unable to issue initial email verification OTP after registration", {
+            userId: String(user._id),
+            error: error instanceof Error ? error.message : String(error),
+        });
+    }
 
     return sendSuccess(res, {
         statusCode: 201,
@@ -102,11 +109,12 @@ export const login: RequestHandler = asyncHandler(async (req, res) => {
     const lockMinutes = getEnv().authRateLimitWindowMinutes || 15;
     const lockoutMessage = `Tài khoản tạm thời bị khóa do đăng nhập sai nhiều lần. Vui lòng thử lại sau ${lockMinutes} phút.`;
 
-    if (await isLoginTemporarilyLocked(payload.identifier)) {
+    const user = await findUserForLogin(payload.identifier);
+
+    if (await isLoginTemporarilyLocked(payload.identifier, user)) {
         throw new ApiError(423, lockoutMessage);
     }
 
-    const user = await findUserForLogin(payload.identifier);
     const isPasswordValid = await comparePassword(payload.password, user?.passwordHash);
 
     if (!user || !isPasswordValid) {
@@ -120,6 +128,7 @@ export const login: RequestHandler = asyncHandler(async (req, res) => {
     }
 
     const session = await issueAuthSession(user, authContextFromRequest(req));
+    await recordSuccessfulLogin(user, payload.identifier, authContextFromRequest(req));
 
     writeAuthCookies(res, session);
 
@@ -143,22 +152,42 @@ export const logout: RequestHandler = asyncHandler(async (req, res) => {
 
     // Giải thuật thu hồi phiên kép khi đăng xuất (TC-065):
     // 1. Ưu tiên thu hồi phiên Refresh Token theo cookie/body hiện hành.
-    // 2. Nếu client không gửi kèm cookie Refresh Token (ví dụ mobile/SPA chỉ gửi Bearer Access Token),
-    //    giải mã an toàn Access Token để thu hồi các phiên Refresh Session đang mở và ngắt kênh Socket.IO.
+    // 2. Nếu không có Refresh Token hoặc cookie cũ không khớp dòng nào (`revokedCount === 0`),
+    //    fallback giải mã an toàn Access Token để thu hồi toàn bộ phiên đang mở và ngắt Socket.IO.
+    // 3. Nếu client gửi kèm `fcmToken`, vô hiệu hóa thiết bị nhận đẩy tương ứng.
+    let revokedCount = 0;
+    let resolvedUserId: number | null = null;
+
     if (refreshToken) {
-        await revokeRefreshSessionByToken(refreshToken);
+        revokedCount = (await revokeRefreshSessionByToken(refreshToken)) ?? 0;
         try {
             const refreshPayload = verifyRefreshToken(refreshToken);
+            resolvedUserId = Number(refreshPayload.userId);
             disconnectUserSockets(refreshPayload.userId);
         } catch {
             // Bỏ qua nếu chữ ký token giả lập hoặc đã hết hạn
         }
-    } else if (accessToken) {
+    }
+
+    if ((!refreshToken || revokedCount === 0) && accessToken) {
         try {
             const authPayload = verifyAuthToken(accessToken);
-            await revokeAllRefreshSessionsForUser(Number(authPayload.userId));
+            resolvedUserId = Number(authPayload.userId);
+            await revokeAllRefreshSessionsForUser(resolvedUserId);
         } catch {
             // Đảm bảo đăng xuất luôn bất biến (idempotent) ngay cả khi Access Token hết hạn
+        }
+    }
+
+    const rawFcmToken = typeof req.body?.fcmToken === "string" ? req.body.fcmToken.trim() : "";
+    if (rawFcmToken && resolvedUserId && Number.isInteger(resolvedUserId) && resolvedUserId > 0) {
+        try {
+            await unregisterUserDeviceToken({
+                userId: resolvedUserId,
+                token: rawFcmToken,
+            });
+        } catch {
+            // Không làm lỗi đăng xuất khi dọn FCM token thất bại
         }
     }
 

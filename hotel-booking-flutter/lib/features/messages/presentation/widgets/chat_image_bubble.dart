@@ -28,6 +28,8 @@ class ChatImageBubble extends StatefulWidget {
 
 class _ChatImageBubbleState extends State<ChatImageBubble> {
   bool? _isLandscape;
+  ImageStream? _imageStream;
+  ImageStreamListener? _imageStreamListener;
 
   @override
   void initState() {
@@ -42,6 +44,7 @@ class _ChatImageBubbleState extends State<ChatImageBubble> {
   void didUpdateWidget(covariant ChatImageBubble oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.imageUrl != widget.imageUrl) {
+      _detachImageStream();
       _isLandscape = ChatImageBubble._isLandscapeCache[widget.imageUrl];
       if (_isLandscape == null) {
         _resolveDimensions();
@@ -49,7 +52,25 @@ class _ChatImageBubbleState extends State<ChatImageBubble> {
     }
   }
 
+  // Giải thuật tháo gỡ listener khỏi `ImageStream` đang theo dõi để tránh rò rỉ bộ nhớ và `setState` sai ảnh khi widget bị hủy hoặc tái sử dụng.
+  void _detachImageStream() {
+    final stream = _imageStream;
+    final listener = _imageStreamListener;
+    if (stream != null && listener != null) {
+      stream.removeListener(listener);
+    }
+    _imageStream = null;
+    _imageStreamListener = null;
+  }
+
+  @override
+  void dispose() {
+    _detachImageStream();
+    super.dispose();
+  }
+
   void _resolveDimensions() {
+    _detachImageStream();
     final raw = widget.imageUrl.trim();
     if (raw.isEmpty) {
       _isLandscape = true;
@@ -62,30 +83,40 @@ class _ChatImageBubbleState extends State<ChatImageBubble> {
         : NetworkImage(AppImage.resolveNetworkUrl(raw)) as ImageProvider;
 
     final stream = provider.resolve(const ImageConfiguration());
-    ImageStreamListener? listener;
+    final targetUrl = widget.imageUrl;
+    late final ImageStreamListener listener;
     listener = ImageStreamListener(
       (ImageInfo info, bool synchronousCall) {
         final w = info.image.width;
         final h = info.image.height;
         final isLandscape = w >= h;
-        ChatImageBubble._isLandscapeCache[widget.imageUrl] = isLandscape;
-        if (mounted) {
+        ChatImageBubble._isLandscapeCache[targetUrl] = isLandscape;
+        stream.removeListener(listener);
+        if (_imageStreamListener == listener) {
+          _imageStream = null;
+          _imageStreamListener = null;
+        }
+        if (mounted && widget.imageUrl == targetUrl) {
           setState(() {
             _isLandscape = isLandscape;
           });
         }
-        if (listener != null) {
-          stream.removeListener(listener);
-        }
       },
       onError: (dynamic error, StackTrace? stackTrace) {
-        if (mounted) {
+        stream.removeListener(listener);
+        if (_imageStreamListener == listener) {
+          _imageStream = null;
+          _imageStreamListener = null;
+        }
+        if (mounted && widget.imageUrl == targetUrl) {
           setState(() {
             _isLandscape = true;
           });
         }
       },
     );
+    _imageStream = stream;
+    _imageStreamListener = listener;
     stream.addListener(listener);
   }
 

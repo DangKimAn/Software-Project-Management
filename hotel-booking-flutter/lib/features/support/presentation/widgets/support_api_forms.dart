@@ -370,6 +370,44 @@ class _MemberCouponCheckerCardState
     super.dispose();
   }
 
+  // Giải thuật bản địa hóa lý do từ chối mã ưu đãi trả về từ máy chủ sang ngôn ngữ hiện hành (`vi`/`en`/`ko`).
+  String _localizeCouponReason(
+    String rawReason,
+    String localeCode,
+    AppLocalizations l10n,
+  ) {
+    final trimmed = rawReason.trim();
+    if (trimmed.isEmpty) return l10n.supportCouponInvalidFallback;
+    final lower = trimmed.toLowerCase();
+    final isEn = localeCode.startsWith('en');
+    final isKo = localeCode.startsWith('ko');
+    if (lower.contains('not found') || lower.contains('invalid coupon')) {
+      return isEn
+          ? 'Coupon code does not exist or is invalid.'
+          : (isKo
+              ? '유효하지 않거나 존재하지 않는 쿠폰 코드입니다.'
+              : 'Mã ưu đãi không tồn tại hoặc không hợp lệ.');
+    }
+    if (lower.contains('expired')) {
+      return isEn
+          ? 'This coupon code has expired.'
+          : (isKo ? '만료된 쿠폰 코드입니다.' : 'Mã ưu đãi đã hết hạn sử dụng.');
+    }
+    if (lower.contains('minimum') || lower.contains('min_order')) {
+      return isEn
+          ? 'Booking amount does not meet the minimum order requirement.'
+          : (isKo
+              ? '예약 금액이 쿠폰 최소 주문 조건을 충족하지 않습니다.'
+              : 'Giá trị đơn hàng chưa đạt mức tối thiểu để áp dụng mã này.');
+    }
+    if (lower.contains('limit') || lower.contains('used')) {
+      return isEn
+          ? 'Coupon usage limit has been reached.'
+          : (isKo ? '쿠폰 사용 한도에 도달했습니다.' : 'Mã ưu đãi đã hết lượt sử dụng.');
+    }
+    return trimmed;
+  }
+
   Future<void> _checkCoupon() async {
     final l10n = context.l10n;
     final code = _codeCtrl.text.trim().toUpperCase();
@@ -378,6 +416,14 @@ class _MemberCouponCheckerCardState
       setState(() {
         _isValidResult = false;
         _statusText = l10n.supportCouponEmptyError;
+      });
+      return;
+    }
+    if (amount <= 0) {
+      setState(() {
+        _isValidResult = false;
+        _statusText =
+            'Vui lòng nhập giá trị đơn đặt phòng lớn hơn 0 VND để kiểm tra mã ưu đãi.';
       });
       return;
     }
@@ -393,6 +439,11 @@ class _MemberCouponCheckerCardState
           .validateMemberCoupon(code: code, bookingAmount: amount);
       if (!mounted) return;
       final formatter = ref.read(moneyFormatterProvider);
+      final localeCode = ref.read(localeProvider);
+      final localizedReason =
+          (res.message != null && res.message!.trim().isNotEmpty)
+              ? _localizeCouponReason(res.message!, localeCode, l10n)
+              : l10n.supportCouponInvalidFallback;
       setState(() {
         _isChecking = false;
         _isValidResult = res.valid;
@@ -401,7 +452,7 @@ class _MemberCouponCheckerCardState
                 res.code,
                 formatter.formatDiscount(res.discountAmount),
               )
-            : (res.message ?? l10n.supportCouponInvalidFallback);
+            : localizedReason;
       });
     } catch (err) {
       if (!mounted) return;

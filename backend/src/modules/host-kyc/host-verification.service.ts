@@ -145,7 +145,10 @@ const assertRejectionReason = (reason?: string | null) => {
 };
 
 const assertCanSubmitHostVerification = async (user: AuthenticatedUser) => {
-    if (user.roles.includes("host") || user.roles.includes("admin")) {
+    if (user.roles.includes("admin")) {
+        throw new ApiError(403, "Administrator accounts cannot submit host verification");
+    }
+    if (user.roles.includes("host")) {
         return;
     }
 
@@ -155,7 +158,7 @@ const assertCanSubmitHostVerification = async (user: AuthenticatedUser) => {
         throw new ApiError(403, "Host application is required before submitting verification");
     }
 
-    if (application.status === "rejected") {
+    if (application.status === "rejected" || application.status === "supplement_required") {
         throw new ApiError(403, "Host application must be pending or approved before submitting verification");
     }
 };
@@ -223,6 +226,16 @@ export const submitHostVerification = async (
 
     if (existingPending) {
         throw new ApiError(409, "Pending verification already exists");
+    }
+
+    const existingApproved = await HostVerification.findOne({
+        hostId,
+        verificationType: input.verificationType,
+        status: "approved",
+    });
+
+    if (existingApproved) {
+        throw new ApiError(409, "Verification for this type is already approved");
     }
 
     const verification = await HostVerification.create({
@@ -339,10 +352,15 @@ export const getAdminVerifications = async (
     };
 };
 
-const getVerificationOrThrow = async (verificationId: number, transaction?: Transaction) => {
+const getVerificationOrThrow = async (
+    verificationId: number,
+    transaction?: Transaction,
+    options: { lockForUpdate?: boolean } = {},
+) => {
     const verification = await HostVerification.findOne({
         where: { verificationId },
         transaction,
+        ...(transaction && options.lockForUpdate ? { lock: transaction.LOCK.UPDATE } : {}),
     });
 
     if (!verification) {
@@ -362,7 +380,13 @@ export const approveHostVerification = async (
     assertTextLength("notes", input.notes, 2000);
 
     return sequelize.transaction(async (transaction) => {
-        const verification = await getVerificationOrThrow(verificationId, transaction);
+        const verification = await getVerificationOrThrow(verificationId, transaction, {
+            lockForUpdate: true,
+        });
+
+        if (Number(verification.hostId) === Number(admin.id)) {
+            throw new ApiError(403, "Administrators cannot review their own host verification");
+        }
 
         if (verification.status !== "pending") {
             throw new ApiError(409, "Verification is not pending");
@@ -417,7 +441,13 @@ export const rejectHostVerification = async (
     assertRejectionReason(input.reason);
 
     return sequelize.transaction(async (transaction) => {
-        const verification = await getVerificationOrThrow(verificationId, transaction);
+        const verification = await getVerificationOrThrow(verificationId, transaction, {
+            lockForUpdate: true,
+        });
+
+        if (Number(verification.hostId) === Number(admin.id)) {
+            throw new ApiError(403, "Administrators cannot review their own host verification");
+        }
 
         if (verification.status !== "pending") {
             throw new ApiError(409, "Verification is not pending");

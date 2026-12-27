@@ -10,6 +10,7 @@ import Message from "../models/message";
 import User from "../models/user";
 import {
     assertUserCanAuthenticate,
+    getUserTokenVersion,
     toAuthenticatedUser,
     verifyAuthToken,
     type AuthenticatedUser,
@@ -19,6 +20,7 @@ type AuthenticatedSocket = Socket & {
     data: {
         user?: AuthenticatedUser;
         tokenExp?: number;
+        tokenVersion?: number;
     };
 };
 
@@ -68,6 +70,7 @@ let io: SocketIOServer | null = null;
 const SOCKET_MAX_HTTP_BUFFER_SIZE = 64 * 1024;
 const SOCKET_EVENT_WINDOW_MS = 10_000;
 const SOCKET_EVENT_MAX_PER_WINDOW = 60;
+const MAX_SAFE_TIMEOUT_MS = 2_147_483_647;
 
 const userRoom = (userId: string | number) => `user:${userId}`;
 const conversationRoom = (conversationId: string | number) => `conversation:${conversationId}`;
@@ -144,6 +147,7 @@ const authenticateSocket = async (socket: AuthenticatedSocket, next: (error?: Er
             userId: string;
             role: string;
             exp?: number;
+            tv?: number;
         };
         const user = await User.findById(payload.userId);
 
@@ -152,8 +156,15 @@ const authenticateSocket = async (socket: AuthenticatedSocket, next: (error?: Er
         }
 
         assertUserCanAuthenticate(user);
+        if (typeof payload.tv === "number") {
+            const currentTokenVersion = await getUserTokenVersion(user._id);
+            if (payload.tv !== currentTokenVersion) {
+                return next(new Error("Unauthorized"));
+            }
+        }
         socket.data.user = await toAuthenticatedUser(user);
         socket.data.tokenExp = typeof payload.exp === "number" ? payload.exp : undefined;
+        socket.data.tokenVersion = typeof payload.tv === "number" ? payload.tv : undefined;
 
         return next();
     } catch {
@@ -179,6 +190,12 @@ const assertSocketSessionStillActive = async (socket: AuthenticatedSocket, userI
             assertUserCanAuthenticate(currentUser);
         } catch {
             return false;
+        }
+        if (typeof socket.data.tokenVersion === "number") {
+            const currentTokenVersion = await getUserTokenVersion(currentUser._id);
+            if (socket.data.tokenVersion !== currentTokenVersion) {
+                return false;
+            }
         }
     }
 
@@ -274,6 +291,52 @@ export const initializeSocket = (server: HttpServer) => {
 
         authenticatedSocket.join(userRoom(user.id));
         debugSocket("[socket] connected user", user.id);
+
+        // Giải thuật hẹn giờ tự ngắt kết nối Socket thụ động khi JWT Access Token hết hạn (`tokenExp`):
+        // Chia nhỏ độ trễ theo trần 32-bit (`2_147_483_647ms`), dùng `.unref()` để không chặn thoát tiến trình và dọn timer ở sự kiện `disconnect`.
+        let expiryTimer: ReturnType<typeof setTimeout> | null = null;
+        const clearExpiryTimer = () => {
+            if (expiryTimer) {
+                clearTimeout(expiryTimer);
+                expiryTimer = null;
+            }
+        };
+
+        const scheduleTokenExpiryDisconnect = () => {
+            const tokenExp = authenticatedSocket.data.tokenExp;
+            if (typeof tokenExp !== "number" || !Number.isFinite(tokenExp)) {
+                return;
+            }
+            const remainingMs = tokenExp * 1000 - Date.now();
+            if (remainingMs <= 0) {
+                authenticatedSocket.emit("conversation:error", {
+                    message: "Unauthorized",
+                });
+                authenticatedSocket.disconnect(true);
+                return;
+            }
+            const delayMs = Math.min(remainingMs, MAX_SAFE_TIMEOUT_MS);
+            expiryTimer = setTimeout(() => {
+                expiryTimer = null;
+                if (!authenticatedSocket.connected) {
+                    return;
+                }
+                if (tokenExp * 1000 <= Date.now()) {
+                    authenticatedSocket.emit("conversation:error", {
+                        message: "Unauthorized",
+                    });
+                    authenticatedSocket.disconnect(true);
+                    return;
+                }
+                scheduleTokenExpiryDisconnect();
+            }, delayMs);
+            expiryTimer.unref?.();
+        };
+
+        scheduleTokenExpiryDisconnect();
+        authenticatedSocket.on("disconnect", () => {
+            clearExpiryTimer();
+        });
 
         authenticatedSocket.on("conversation:join", (payload?: unknown) => {
             if (!consumeEventQuota()) {
@@ -439,6 +502,26 @@ export const initializeSocket = (server: HttpServer) => {
 
 /** Trả về thể hiện máy chủ Socket.IO hiện hành (nếu đã khởi tạo). */
 export const getSocketServer = () => io;
+
+/**
+ * Giải thuật đóng máy chủ Socket.IO an toàn khi tắt hệ thống (Graceful Shutdown):
+ * Ngắt toàn bộ kết nối đang hoạt động và đóng bộ lắng nghe Socket.IO, trả về `true` nếu đã đóng máy chủ HTTP gắn kèm.
+ */
+export const closeSocketServer = async (): Promise<boolean> => {
+    const activeIo = io;
+    io = null;
+    if (!activeIo) {
+        return false;
+    }
+
+    activeIo.disconnectSockets(true);
+    await new Promise<void>((resolve) => {
+        activeIo.close(() => {
+            resolve();
+        });
+    });
+    return true;
+};
 
 /**
  * Giải thuật ngắt cưỡng bức toàn bộ kết nối Socket đang mở của một người dùng khi tài khoản bị thu hồi quyền hoặc khóa khẩn cấp.

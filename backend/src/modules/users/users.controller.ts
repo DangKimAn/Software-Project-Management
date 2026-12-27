@@ -136,12 +136,15 @@ export const updateAdminUserAvatar: RequestHandler = asyncHandler(async (req, re
  */
 export const updateUserStatus: RequestHandler = asyncHandler(async (req, res) => {
     const params = getValidatedParams<{ userId: string }>(req);
-    const payload = getValidatedBody<{ status: UserStatus }>(req);
+    const payload = getValidatedBody<{ status: UserStatus; reason?: string }>(req);
     const user = await updateUserStatusForAdmin(
         req.user!,
         params.userId,
         payload.status,
-        requestContext(req),
+        {
+            ...requestContext(req),
+            reason: payload.reason,
+        },
     );
 
     return sendSuccess(res, {

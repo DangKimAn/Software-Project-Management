@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { createWriteStream, promises as fs } from "node:fs";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
 
 import { getEnv } from "../config/env";
@@ -54,7 +55,10 @@ const runBackup = async () => {
         env.dbName,
     ];
 
-    await new Promise<void>((resolve, reject) => {
+    // Giải thuật đường ống sao lưu nguyên tử (`stream/promises.pipeline` + kiểm tra mã thoát tiến trình):
+    // Đồng thời chờ luồng ghi nén hoàn tất và `mysqldump` trả mã 0; nếu một trong hai thất bại, xóa ngay tệp dở dang
+    // và không bao giờ chạy `cleanupOldBackups()` để tránh mất các bản sao lưu hợp lệ trước đó.
+    try {
         const dump = spawn("mysqldump", args, {
             stdio: ["ignore", "pipe", "pipe"],
             env: {
@@ -67,24 +71,26 @@ const runBackup = async () => {
         const output = createWriteStream(outputFile, { mode: 0o600 });
 
         let stderr = "";
-
         dump.stderr.on("data", (chunk) => {
             stderr += String(chunk);
         });
 
-        dump.stdout.pipe(gzip).pipe(output);
-
-        dump.on("error", reject);
-
-        dump.on("close", (code) => {
-            if (code !== 0) {
-                reject(new Error(`mysqldump failed with code ${code}: ${stderr}`));
-            }
+        const dumpExitPromise = new Promise<void>((resolve, reject) => {
+            dump.once("error", reject);
+            dump.once("close", (code) => {
+                if (code !== 0) {
+                    reject(new Error(`mysqldump failed with code ${code}: ${stderr.trim()}`));
+                    return;
+                }
+                resolve();
+            });
         });
 
-        output.on("finish", resolve);
-        output.on("error", reject);
-    });
+        await Promise.all([pipeline(dump.stdout, gzip, output), dumpExitPromise]);
+    } catch (error) {
+        await fs.unlink(outputFile).catch(() => undefined);
+        throw error;
+    }
 
     await cleanupOldBackups(backupDir, env.backupRetentionDays);
 

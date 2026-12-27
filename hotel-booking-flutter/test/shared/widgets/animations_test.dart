@@ -25,7 +25,6 @@ void main() {
           const PressableScale(child: Text('Press')),
           AnimatedHeartButton(isFavorite: false, onToggle: () {}),
           const ShimmerLoading(child: Text('Skeleton')),
-          const MapMarkerPulse(),
         ]);
     await tester.pumpWidget(host(content()));
     await tester.pump(const Duration(milliseconds: 50));

@@ -56,6 +56,7 @@ class VillaDetailViewModel {
       'checkInDate': checkInDate,
       'checkOutDate': checkOutDate,
       'guestsCount': guestsCount,
+      'savedAt': DateTime.now().toUtc().toIso8601String(),
       if (couponCode != null && couponCode.trim().isNotEmpty)
         'couponCode': couponCode.trim(),
       if (specialRequests != null && specialRequests.trim().isNotEmpty)

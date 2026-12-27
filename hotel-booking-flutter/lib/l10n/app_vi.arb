@@ -1156,13 +1156,13 @@
   "supportAboutCtaDesc": "Khám phá các căn biệt thự đang mở lịch hoặc đăng ký trở thành đối tác Chủ nhà để quản lý lịch và doanh thu minh bạch.",
   "supportAboutPrimaryAction": "Khám phá nơi lưu trú",
   "supportAboutSecondaryAction": "Trở thành Host",
-  "supportExploreVtEyebrow": "Bản đồ phân khu nghỉ dưỡng",
+  "supportExploreVtEyebrow": "Phân khu nghỉ dưỡng",
   "supportExploreVtTitle": "Khám phá Vũng Tàu theo từng phân khu biển",
   "supportExploreVtSubtitle": "Mỗi phân khu tại Vũng Tàu mang một nét trải nghiệm riêng. Chọn khu vực phù hợp với lịch trình của đoàn để lọc ngay các căn biệt thự thực tế.",
   "supportExploreVtCtaTitle": "Kết hợp lịch trình ăn chơi & kinh nghiệm đi biển",
   "supportExploreVtCtaDesc": "Tham khảo thêm các bài viết cẩm nang du lịch địa phương để lên kế hoạch trọn vẹn cho kỳ nghỉ tại Vũng Tàu.",
   "supportExploreVtPrimaryAction": "Đọc Cẩm nang du lịch",
-  "supportExploreVtSecondaryAction": "Mở bản đồ tìm kiếm",
+  "supportExploreVtSecondaryAction": "Tìm chỗ nghỉ ngay",
   "supportAddonEyebrow": "Tiện nghi & Trải nghiệm",
   "supportAddonTitle": "Tiện ích biệt thự & Dịch vụ lưu trú đi kèm",
   "supportAddonSubtitle": "Tổng hợp các nhóm tiện nghi đặc trưng của biệt thự nguyên căn và cách trao đổi nhu cầu chuẩn bị tiệc BBQ, đậu xe đoàn cùng Chủ nhà.",
@@ -1271,8 +1271,6 @@
       }
     }
   },
-  "searchShowMapBtn": "Hiện bản đồ",
-  "searchHideMapBtn": "Ẩn bản đồ",
   "searchClearAllBtn": "Xóa tất cả",
   "searchFoundStaysCount": "Tìm thấy {count} chỗ nghỉ tại Vũng Tàu",
   "@searchFoundStaysCount": {

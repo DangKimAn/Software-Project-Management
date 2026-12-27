@@ -57,8 +57,27 @@ const userIdParamsSchema = z.object({
     userId: z.string().regex(/^\d+$/, "userId must be numeric"),
 });
 
+const strictUsernameSchema = z.preprocess(
+    (value) => (value === "" ? null : value),
+    z
+        .string()
+        .trim()
+        .min(3, "username must be at least 3 characters")
+        .max(30, "username must be at most 30 characters")
+        .regex(
+            /^[a-zA-Z0-9._-]+$/,
+            "username may only contain letters, numbers, dots, underscores, or hyphens",
+        )
+        .refine(
+            (value) => !value.includes("@") && !/^(0|\+84)[0-9]{9}$/.test(value),
+            "username cannot look like an email or phone number",
+        )
+        .nullable()
+        .optional(),
+);
+
 const baseProfileBodySchema = z.object({
-    username: nullableString(255),
+    username: strictUsernameSchema,
     fullName: z.string().trim().min(1).max(255).optional(),
     firstName: z.string().trim().min(1).max(120).optional(),
     lastName: z.string().trim().min(1).max(120).optional(),
@@ -118,6 +137,7 @@ export const adminUpdateUserBodySchema = baseProfileBodySchema
 export const updateUserStatusBodySchema = z
     .object({
         status: userStatusSchema,
+        reason: z.string().trim().max(500).optional(),
     })
     .strict();
 

@@ -394,7 +394,7 @@ class HostSheetSyncStatusPayload {
   const HostSheetSyncStatusPayload({
     this.connected = false,
     this.serviceAccountEmail,
-    this.defaultHostEditorEmail = 'athanhnee@gmail.com',
+    this.defaultHostEditorEmail = '',
     this.integration,
     this.stats = const HostSheetSyncStats(),
     this.listingsSummary = const [],
@@ -435,7 +435,7 @@ class HostSheetSyncStatusPayload {
       defaultHostEditorEmail:
           (defaultEditorRaw != null && defaultEditorRaw.isNotEmpty)
               ? defaultEditorRaw
-              : 'athanhnee@gmail.com',
+              : '',
       integration: integrationMap is Map<Object?, Object?>
           ? HostSheetIntegrationInfo.fromJson(_asMap(integrationMap))
           : null,

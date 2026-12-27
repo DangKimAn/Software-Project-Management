@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 import { ApiError, AppError } from "../../common/api-error";
 import { getEnv } from "../../config/env";
@@ -31,19 +31,52 @@ const requiredMomoConfigKeys = [
 ] as const;
 
 /**
- * Giải thuật chuẩn hóa số tiền giao dịch MoMo sang số nguyên dương VND:
+ * Định dạng số tiền VND phân tách hàng nghìn phục vụ thông báo lỗi hạn mức rõ ràng cho người dùng.
+ */
+const formatVndInteger = (amount: number) =>
+    Math.round(amount).toLocaleString("vi-VN");
+
+/**
+ * Giải thuật chuẩn hóa và kiểm tra hạn mức số tiền giao dịch MoMo (VND):
  * - Làm tròn số nguyên (`Math.round`), kiểm tra tính hữu hạn và giá trị lớn hơn 0,
  *   loại bỏ sai số dấu phẩy động trước khi ký số và gửi yêu cầu tới cổng MoMo.
+ * - Khi có truyền cặp hạn mức (`minAmountVnd`, `maxAmountVnd`), chặn sớm bằng `ApiError(400)`
+ *   trước khi gọi MoMo để tránh lỗi `resultCode: 22` / HTTP `502` từ cổng thanh toán.
  */
-const toMomoAmount = (value: unknown) => {
+const toMomoAmount = (
+    value: unknown,
+    limits?: { minAmountVnd: number; maxAmountVnd: number },
+) => {
     const amount = Math.round(Number(value));
 
     if (!Number.isFinite(amount) || amount <= 0) {
         throw new ApiError(400, "Invalid MoMo amount");
     }
 
+    if (limits && (amount < limits.minAmountVnd || amount > limits.maxAmountVnd)) {
+        throw new ApiError(
+            400,
+            `MoMo chỉ hỗ trợ giao dịch từ ${formatVndInteger(limits.minAmountVnd)} VND đến ${formatVndInteger(limits.maxAmountVnd)} VND. Với đơn hàng ngoài hạn mức này, vui lòng chọn VNPay.`,
+            [
+                {
+                    path: "amount",
+                    msg: `MoMo amount must be between ${limits.minAmountVnd} and ${limits.maxAmountVnd} VND`,
+                },
+            ],
+        );
+    }
+
     return amount;
 };
+
+/**
+ * Giải thuật sinh mã đơn hàng (`orderId`) duy nhất toàn cục cho cổng thanh toán MoMo:
+ * - Ghép tiền tố cố định `TPV`, `paymentId`, dấu thời gian mili-giây (`Date.now()`) và 3 byte ngẫu nhiên hex (`randomBytes(3)`),
+ *   giữ độ dài ~28-32 ký tự (trong giới hạn 50 ký tự của MoMo và cột `provider_txn_ref VARCHAR(100)`),
+ *   triệt tiêu va chạm `resultCode: 41` (duplicated orderId) trên môi trường sandbox dùng chung `MOMO`.
+ */
+export const buildMomoOrderId = (paymentId: number) =>
+    `TPV${paymentId}_${Date.now()}_${randomBytes(3).toString("hex")}`;
 
 /**
  * Giải thuật chuẩn hóa chuỗi thông tin đơn hàng (`orderInfo`) gửi MoMo:
@@ -59,10 +92,14 @@ const normalizeOrderInfo = (value: string) =>
 
 /**
  * Giải thuật đọc và đối soát đầy đủ bộ khóa cấu hình tích hợp cổng thanh toán MoMo từ biến môi trường,
- * thu thập danh sách các khóa còn thiếu (`missingKeys`) phục vụ chẩn đoán trạng thái sẵn sàng.
+ * giới hạn thời gian sống của liên kết thanh toán không vượt quá thời hạn giữ chỗ (`paymentHoldMinutes`),
+ * và thu thập danh sách các khóa còn thiếu (`missingKeys`) phục vụ chẩn đoán trạng thái sẵn sàng.
  */
 const readMomoConfig = () => {
     const env = getEnv();
+    const effectiveExpireMinutes = env.momoOrderExpireTimeMinutes
+        ? Math.min(env.momoOrderExpireTimeMinutes, env.paymentHoldMinutes)
+        : env.paymentHoldMinutes;
     const config = {
         partnerCode: env.momoPartnerCode,
         accessKey: env.momoAccessKey,
@@ -72,7 +109,9 @@ const readMomoConfig = () => {
         ipnUrl: env.momoIpnUrl,
         requestType: env.momoRequestType,
         lang: env.momoLang,
-        orderExpireTimeMinutes: env.paymentHoldMinutes,
+        orderExpireTimeMinutes: effectiveExpireMinutes,
+        minAmountVnd: env.momoMinAmountVnd,
+        maxAmountVnd: env.momoMaxAmountVnd,
     };
     const missingKeys: string[] = [];
 
@@ -91,15 +130,17 @@ const readMomoConfig = () => {
 };
 
 /**
- * Kiểm tra trạng thái sẵn sàng của phương thức thanh toán MoMo; ẩn danh sách tên biến môi trường thiếu
- * trên môi trường `production` để tránh rò rỉ cấu trúc cấu hình nội bộ.
+ * Kiểm tra trạng thái sẵn sàng của phương thức thanh toán MoMo kèm hạn mức số tiền hợp lệ;
+ * ẩn danh sách tên biến môi trường thiếu trên môi trường `production` để tránh rò rỉ cấu trúc cấu hình nội bộ.
  */
 export const getMomoAvailability = () => {
-    const { missingKeys, nodeEnv } = readMomoConfig();
+    const { config, missingKeys, nodeEnv } = readMomoConfig();
 
     return {
         available: missingKeys.length === 0,
         missingKeys: nodeEnv === "production" ? [] : missingKeys,
+        minAmount: config.minAmountVnd,
+        maxAmount: config.maxAmountVnd,
     };
 };
 
@@ -162,6 +203,8 @@ const assertMomoConfigured = () => {
         requestType: config.requestType,
         lang: config.lang,
         orderExpireTimeMinutes: config.orderExpireTimeMinutes,
+        minAmountVnd: config.minAmountVnd,
+        maxAmountVnd: config.maxAmountVnd,
     };
 };
 
@@ -217,8 +260,8 @@ export const normalizeMomoPayload = (input: Record<string, unknown>): MomoPayloa
 
 /**
  * Giải thuật khởi tạo phiên thanh toán MoMo v2 và ký số yêu cầu tạo đơn:
- * 1. Chuẩn hóa số tiền nguyên VND (`toMomoAmount`), gắn `orderId = String(payment.paymentId)`,
- *    sinh `requestId` duy nhất và mã hóa Base64 ngữ cảnh đối soát vào `extraData`.
+ * 1. Chuẩn hóa và đối kiểm hạn mức số tiền nguyên VND (`toMomoAmount`), sinh `orderId` duy nhất toàn cục
+ *    (`buildMomoOrderId`) chống lỗi trùng `resultCode: 41`, gắn `requestId` tương ứng và mã hóa Base64 ngữ cảnh đối soát vào `extraData`.
  * 2. Dựng tập tham số chuẩn tắc và ký `HMAC-SHA256` bằng `secretKey`.
  * 3. Gửi yêu cầu HTTP POST tới cổng MoMo với giới hạn thời gian chờ cứng 10 giây (`AbortSignal.timeout`),
  *    kiểm tra `resultCode === 0` và trích xuất URL thanh toán (`payUrl` / `shortLink` / `deeplink`).
@@ -231,9 +274,12 @@ export const buildMomoPaymentUrl = async ({
     payment: PaymentDocument;
 }) => {
     const config = assertMomoConfigured();
-    const amount = toMomoAmount(payment.amount);
-    const orderId = String(payment.paymentId);
-    const requestId = `${payment.paymentId}-${Date.now()}`;
+    const amount = toMomoAmount(payment.amount, {
+        minAmountVnd: config.minAmountVnd,
+        maxAmountVnd: config.maxAmountVnd,
+    });
+    const orderId = buildMomoOrderId(payment.paymentId);
+    const requestId = `${orderId}_REQ`;
 
     const extraData = Buffer.from(
         JSON.stringify({

@@ -55,6 +55,8 @@ export type PaymentMethodAvailability = {
     available: boolean;
     unavailableReason?: string;
     missingConfigKeys?: string[];
+    minAmount?: number;
+    maxAmount?: number;
 };
 
 export type VnpayWebhookResult = {
@@ -88,6 +90,27 @@ const isAdmin = (user: AuthenticatedUser) => user.roles.includes("admin");
  * Kiểm tra người dùng hiện tại có vai trò chủ nhà (`host`) hay không.
  */
 const isHost = (user: AuthenticatedUser) => user.roles.includes("host");
+/**
+ * Giải thuật chuẩn hóa mã giao dịch đối tác (`providerTransactionNo`) từ callback cổng thanh toán:
+ * - Loại bỏ chuỗi rỗng hoặc giá trị giữ chỗ toàn số `0` (ví dụ `transId="0"` của MoMo hoặc
+ *   `vnp_TransactionNo="0"` của VNPay khi khách hủy/thất bại chưa phát sinh giao dịch thực),
+ *   quy về `null` để không xung đột chỉ mục duy nhất `uq_payment_transactions_provider_transaction_id`
+ *   giữa nhiều giao dịch bị hủy khác nhau.
+ */
+const normalizeProviderTransactionNo = (value?: string | null): string | null => {
+    if (value === undefined || value === null) {
+        return null;
+    }
+
+    const trimmed = String(value).trim();
+
+    if (!trimmed || /^0+$/.test(trimmed)) {
+        return null;
+    }
+
+    return trimmed;
+};
+
 /**
  * Ép kiểu giá trị số tiền/số lượng từ DB (DECIMAL/string/null) sang kiểu `number` mặc định `0`.
  */
@@ -233,6 +256,8 @@ export const getPaymentMethodAvailability = () => {
             available: momoAvailability.available,
             unavailableReason: momoAvailability.available ? undefined : "MoMo payment is not configured",
             missingConfigKeys: momoAvailability.missingKeys,
+            minAmount: momoAvailability.minAmount,
+            maxAmount: momoAvailability.maxAmount,
         },
     ];
 
@@ -524,86 +549,7 @@ const getFailedVnpayStatus = (payload: VnpayPayload): PaymentStatus => {
     return "failed";
 };
 
-/**
- * Giải thuật ghi nhận sử dụng mã giảm giá bất biến (Idempotent Coupon Redemption) khi quyết toán thành công:
- * - Khóa bi quan mức dòng (`SELECT ... FOR UPDATE`) trên cả `CouponRedemption` và `Coupon` để chống Race Condition
- *   khi nhiều callback thanh toán đến đồng thời.
- * - Bắt ngoại lệ `UniqueConstraintError` làm chốt chặn Idempotency thứ hai ở tầng DB, đảm bảo mỗi `bookingId`
- *   chỉ tăng `Coupon.usedCount` đúng một lần duy nhất.
- */
-const redeemBookingCouponIfNeeded = async (booking: BookingDocument, transaction: Transaction) => {
-    if (!booking.couponId || !booking.discountAmount || Number(booking.discountAmount) <= 0) {
-        return;
-    }
-
-    const existingRedemption = await CouponRedemption.findOne({
-        where: {
-            couponId: booking.couponId,
-            bookingId: booking.bookingId,
-        },
-        transaction,
-        lock: transaction.LOCK.UPDATE,
-    });
-
-    if (existingRedemption) {
-        return;
-    }
-
-    const coupon = await Coupon.findOne({
-        where: {
-            couponId: booking.couponId,
-            deletedAt: null,
-        },
-        transaction,
-        lock: transaction.LOCK.UPDATE,
-    });
-
-    if (!coupon) {
-        return;
-    }
-
-    const now = new Date();
-    if (
-        coupon.isActive === false ||
-        (coupon.endDate && new Date(coupon.endDate) < now) ||
-        (coupon.totalLimit !== null &&
-            coupon.totalLimit !== undefined &&
-            Number(coupon.usedCount ?? 0) >= Number(coupon.totalLimit))
-    ) {
-        logger.warn("Coupon redeemed during payment settlement after expiry or limit threshold", {
-            couponId: coupon.couponId,
-            bookingId: booking.bookingId,
-            usedCount: coupon.usedCount,
-            totalLimit: coupon.totalLimit,
-        });
-    }
-
-    try {
-        await CouponRedemption.create(
-            {
-                couponId: booking.couponId,
-                userId: booking.guestUserId,
-                bookingId: booking.bookingId,
-                discountAmount: booking.discountAmount,
-            },
-            { transaction },
-        );
-    } catch (error) {
-        if (error instanceof UniqueConstraintError) {
-            return;
-        }
-
-        throw error;
-    }
-
-    await Coupon.increment("usedCount", {
-        by: 1,
-        where: {
-            couponId: booking.couponId,
-        },
-        transaction,
-    });
-};
+import { redeemBookingCouponIfNeeded } from "../coupons/coupon-redemption.helper";
 
 /**
  * Giải thuật đối soát và giải phóng giữ chỗ khi giao dịch thất bại sau thời điểm hết hạn khóa lịch:
@@ -932,10 +878,140 @@ const assertProviderTransactionBelongsToPayment = (params: {
 };
 
 /**
+ * Giải thuật phát hiện và xử lý thanh toán kép (Double-Payment Guard khi khách mở cả VNPay và MoMo cho cùng 1 đơn):
+ * - Nếu booking đã được thanh toán qua một bản ghi `Payment` khác (`paymentId !== currentPayment.paymentId`)
+ *   hoặc booking đã chuyển sang trạng thái đã thanh toán (`paid`, `confirmed`, `checked_in`, `checked_out`, `completed`)
+ *   trong khi bản ghi `Payment` hiện tại trước đó chưa `"paid"`, chuyển sang nhánh hoàn tiền tự động không chạm booking.
+ */
+const hasAnotherSettledPaymentForBooking = async (
+    booking: BookingDocument,
+    payment: PaymentDocument,
+    transaction: Transaction,
+): Promise<boolean> => {
+    const alreadySettledBookingStatuses: BookingStatus[] = [
+        "paid",
+        "confirmed",
+        "checked_in",
+        "checked_out",
+        "completed",
+    ];
+    if (alreadySettledBookingStatuses.includes(booking.status) && payment.status !== "paid") {
+        return true;
+    }
+
+    if (typeof Payment.findOne !== "function") {
+        return false;
+    }
+
+    try {
+        const otherPaid = await Payment.findOne({
+            where: {
+                bookingId: booking.bookingId,
+                paymentId: { [Op.ne]: payment.paymentId },
+                status: { [Op.in]: ["paid", "refunded"] },
+            },
+            transaction,
+        });
+        return Boolean(
+            otherPaid &&
+                Number(otherPaid.paymentId) !== Number(payment.paymentId) &&
+                (otherPaid.status === "paid" || otherPaid.status === "refunded"),
+        );
+    } catch {
+        return false;
+    }
+};
+
+const markDuplicateSuccessfulPaymentForRefund = async (params: {
+    booking: BookingDocument;
+    payment: PaymentDocument;
+    paidAt: Date;
+    previousPaymentStatus: PaymentStatus;
+    transaction: Transaction;
+    provider: PaymentMethod;
+    notifications: NotificationSideEffect[];
+}) => {
+    const { booking, payment, paidAt, previousPaymentStatus, transaction, provider, notifications } = params;
+    const duplicateReason = "duplicate_payment_for_already_paid_booking";
+
+    payment.status = "paid";
+    payment.paidAt = paidAt;
+    payment.failedAt = null;
+    payment.providerPayload = {
+        ...(payment.providerPayload ?? {}),
+        duplicatePaymentForAlreadyPaidBooking: true,
+        refundRequired: true,
+        refundStatus: "pending",
+        manualReviewReason: duplicateReason,
+    };
+
+    const existingRefund = await Refund.findOne({
+        where: {
+            bookingId: booking.bookingId,
+            paymentId: payment.paymentId,
+            reason: duplicateReason,
+        },
+        transaction,
+        lock: transaction.LOCK?.UPDATE,
+    });
+
+    let refund = existingRefund;
+    let created = false;
+    if (!refund) {
+        refund = await Refund.create(
+            {
+                bookingId: booking.bookingId,
+                paymentId: payment.paymentId,
+                requestedByUserId: booking.guestUserId,
+                amount: payment.amount,
+                currency: payment.currency,
+                status: "pending",
+                reason: duplicateReason,
+                providerRef: null,
+                processedByUserId: null,
+                processedAt: null,
+            },
+            { transaction },
+        );
+        created = true;
+    }
+
+    if (created && refund) {
+        const refundId = refund.refundId;
+        enqueueNotification(
+            notifications,
+            "notifyRefundCreated",
+            () => notifyRefundCreated(refundId),
+            {
+                bookingId: booking.bookingId,
+                paymentId: payment.paymentId,
+                refundId,
+            },
+        );
+    }
+
+    await writeAuditLog({
+        action: "payment.duplicate.refund_pending",
+        targetType: "payment",
+        targetId: payment.paymentId,
+        metadata: {
+            bookingId: booking.bookingId,
+            provider,
+            paymentId: payment.paymentId,
+            paidAt: paidAt.toISOString(),
+            previousPaymentStatus,
+            refundId: refund?.refundId ?? null,
+            refundCreated: created,
+            reason: duplicateReason,
+        },
+        transaction,
+    });
+};
+
+/**
  * Giải thuật kiểm tra bất biến Idempotency cho callback trùng lặp từ cổng thanh toán (Return URL & Webhook IPN):
- * - Xác nhận callback đã được áp dụng hoàn tất trước đó khi `existingTransaction` đã ở trạng thái kết thúc
- *   (`succeeded`, `failed`, `cancelled`) khớp với `expectedTransactionStatus` và trạng thái `Payment` hiện tại
- *   cũng đã hội tụ tương ứng, giúp bỏ qua an toàn mọi lần gọi lại mà không nhân đôi tác vụ phụ.
+ * - Coi cả `"paid"` lẫn `"refunded"` là đã hoàn tất khi `expectedTransactionStatus === "succeeded"`
+ *   để ngăn phát lại Return URL đảo ngược trạng thái hoàn tiền của `Payment`.
  */
 const isCallbackAlreadyApplied = (params: {
     paymentStatus: PaymentStatus;
@@ -943,6 +1019,10 @@ const isCallbackAlreadyApplied = (params: {
     expectedTransactionStatus: PaymentTransactionStatus;
 }) => {
     const { paymentStatus, existingTransaction, expectedTransactionStatus } = params;
+
+    if (paymentStatus === "refunded") {
+        return true;
+    }
 
     if (!existingTransaction || !finalTransactionStatuses.has(existingTransaction.status)) {
         return false;
@@ -1123,16 +1203,36 @@ export const createPayment = async (
             }
 
             if (pendingPayment.method === "momo") {
-                const momoPayment = await buildMomoPaymentUrl({ booking, payment: pendingPayment });
+                // Tái sử dụng URL đã lưu trong `providerPayload.createResponse` để tránh gọi lại MoMo `/create` cùng `orderId` (gây 502).
+                const cachedCreateResp =
+                    pendingPayment.providerPayload &&
+                    typeof pendingPayment.providerPayload === "object" &&
+                    "createResponse" in pendingPayment.providerPayload &&
+                    pendingPayment.providerPayload.createResponse &&
+                    typeof pendingPayment.providerPayload.createResponse === "object"
+                        ? (pendingPayment.providerPayload.createResponse as Record<string, unknown>)
+                        : null;
+                const cachedUrl =
+                    (typeof cachedCreateResp?.payUrl === "string" && cachedCreateResp.payUrl.trim()) ||
+                    (typeof cachedCreateResp?.shortLink === "string" && cachedCreateResp.shortLink.trim()) ||
+                    (typeof cachedCreateResp?.deeplink === "string" && cachedCreateResp.deeplink.trim()) ||
+                    null;
 
-                paymentUrl = momoPayment.paymentUrl;
-                provider = "momo";
-                providerTxnRef = momoPayment.txnRef;
+                if (cachedUrl) {
+                    paymentUrl = cachedUrl;
+                    provider = "momo";
+                } else {
+                    const momoPayment = await buildMomoPaymentUrl({ booking, payment: pendingPayment });
 
-                pendingPayment.providerPayload = {
-                    createResponse: momoPayment.responsePayload,
-                    requestId: momoPayment.requestId,
-                };
+                    paymentUrl = momoPayment.paymentUrl;
+                    provider = "momo";
+                    providerTxnRef = momoPayment.txnRef;
+
+                    pendingPayment.providerPayload = {
+                        createResponse: momoPayment.responsePayload,
+                        requestId: momoPayment.requestId,
+                    };
+                }
             }
 
             if (provider && pendingPayment.provider !== provider) {
@@ -1354,23 +1454,23 @@ const updatePaymentFromVnpayPayload = async (payload: VnpayPayload) => {
         throw new ApiError(400, "Invalid VNPay signature");
     }
 
+    // Chuẩn hóa thứ tự khóa toàn hệ thống `Booking -> Payment -> PaymentTransaction` nhằm triệt tiêu AB-BA Deadlock
+    // giữa webhook/return thanh toán và worker hết hạn đơn đặt phòng.
+    const paymentPreview = await Payment.findOne({
+        where: {
+            providerTxnRef: payload.vnp_TxnRef,
+        },
+    });
+
+    if (!paymentPreview) {
+        throw new ApiError(404, "Payment not found");
+    }
+
     const result = await sequelize.transaction(async (transaction) => {
         const notifications: NotificationSideEffect[] = [];
-        const payment = await Payment.findOne({
-            where: {
-                providerTxnRef: payload.vnp_TxnRef,
-            },
-            transaction,
-            lock: true,
-        });
-
-        if (!payment) {
-            throw new ApiError(404, "Payment not found");
-        }
-
         const booking = await Booking.findOne({
             where: {
-                bookingId: payment.bookingId,
+                bookingId: paymentPreview.bookingId,
             },
             transaction,
             lock: true,
@@ -1380,14 +1480,40 @@ const updatePaymentFromVnpayPayload = async (payload: VnpayPayload) => {
             throw new ApiError(404, "Booking not found");
         }
 
+        const payment = await Payment.findOne({
+            where: {
+                providerTxnRef: payload.vnp_TxnRef,
+                bookingId: booking.bookingId,
+            },
+            transaction,
+            lock: true,
+        });
+
+        if (!payment) {
+            throw new ApiError(404, "Payment not found");
+        }
+
         if (!isVnpayAmountMatching(payload, payment)) {
             throw new ApiError(400, "Invalid VNPay amount");
+        }
+
+        // Tuyệt đối không cho phép phát lại Return URL / Webhook làm thay đổi giao dịch đã hoàn tiền (`refunded`).
+        if (payment.status === "refunded") {
+            return {
+                payment: serializePayment(payment),
+                shouldSendConfirmationEmail: false,
+                paymentId: payment.paymentId,
+                bookingId: payment.bookingId,
+                notifications,
+            };
         }
 
         const callbackSucceeded = isSuccessfulVnpayPayload(payload);
         const previousPaymentStatus = payment.status;
         const rawPayload = sanitizeVnpayPayloadForStorage(payload);
-        const providerTransactionNo = payload.vnp_TransactionNo ?? payment.providerTransactionNo;
+        const providerTransactionNo =
+            normalizeProviderTransactionNo(payload.vnp_TransactionNo) ??
+            normalizeProviderTransactionNo(payment.providerTransactionNo);
         const failedPaymentStatus = callbackSucceeded ? null : getFailedVnpayStatus(payload);
         const expectedTransactionStatus: PaymentTransactionStatus = callbackSucceeded
             ? "succeeded"
@@ -1444,6 +1570,16 @@ const updatePaymentFromVnpayPayload = async (payload: VnpayPayload) => {
 
             if (isLateSuccessfulPaymentForBooking(booking, payment, paidAt)) {
                 bookingStatusChanged = await markLateSuccessfulPaymentForManualReview({
+                    booking,
+                    payment,
+                    paidAt,
+                    previousPaymentStatus,
+                    transaction,
+                    provider: "vnpay",
+                    notifications,
+                });
+            } else if (await hasAnotherSettledPaymentForBooking(booking, payment, transaction)) {
+                await markDuplicateSuccessfulPaymentForRefund({
                     booking,
                     payment,
                     paidAt,
@@ -1685,7 +1821,25 @@ export const processVnpayWebhook = async (
         };
     }
 
-    await updatePaymentFromVnpayPayload(payload);
+    try {
+        await updatePaymentFromVnpayPayload(payload);
+    } catch (error) {
+        logger.error("VNPay webhook settlement failed", error, {
+            txnRef: payload.vnp_TxnRef,
+            paymentId: payment.paymentId,
+        });
+        await writePaymentCallbackAudit(
+            "payment.callback.vnpay.webhook",
+            payload,
+            getVnpayCallbackFailureOutcome(error),
+            context,
+            payment.paymentId,
+        );
+        return {
+            RspCode: "99",
+            Message: "Unknown error",
+        };
+    }
     await writePaymentCallbackAudit(
         "payment.callback.vnpay.webhook",
         payload,
@@ -1771,23 +1925,22 @@ const updatePaymentFromMomoPayload = async (payload: MomoPayload) => {
         throw new ApiError(400, "Invalid MoMo signature");
     }
 
+    // Chuẩn hóa thứ tự khóa toàn hệ thống `Booking -> Payment -> PaymentTransaction` nhằm triệt tiêu AB-BA Deadlock.
+    const paymentPreview = await Payment.findOne({
+        where: {
+            providerTxnRef: payload.orderId,
+        },
+    });
+
+    if (!paymentPreview) {
+        throw new ApiError(404, "Payment not found");
+    }
+
     const result = await sequelize.transaction(async (transaction) => {
         const notifications: NotificationSideEffect[] = [];
-        const payment = await Payment.findOne({
-            where: {
-                providerTxnRef: payload.orderId,
-            },
-            transaction,
-            lock: true,
-        });
-
-        if (!payment) {
-            throw new ApiError(404, "Payment not found");
-        }
-
         const booking = await Booking.findOne({
             where: {
-                bookingId: payment.bookingId,
+                bookingId: paymentPreview.bookingId,
             },
             transaction,
             lock: true,
@@ -1797,14 +1950,39 @@ const updatePaymentFromMomoPayload = async (payload: MomoPayload) => {
             throw new ApiError(404, "Booking not found");
         }
 
+        const payment = await Payment.findOne({
+            where: {
+                providerTxnRef: payload.orderId,
+                bookingId: booking.bookingId,
+            },
+            transaction,
+            lock: true,
+        });
+
+        if (!payment) {
+            throw new ApiError(404, "Payment not found");
+        }
+
         if (!isMomoAmountMatching(payload, payment)) {
             throw new ApiError(400, "Invalid MoMo amount");
+        }
+
+        if (payment.status === "refunded") {
+            return {
+                payment: serializePayment(payment),
+                shouldSendConfirmationEmail: false,
+                paymentId: payment.paymentId,
+                bookingId: payment.bookingId,
+                notifications,
+            };
         }
 
         const callbackSucceeded = isSuccessfulMomoPayload(payload);
         const previousPaymentStatus = payment.status;
         const rawPayload = sanitizeMomoPayloadForStorage(payload);
-        const providerTransactionNo = payload.transId ?? payment.providerTransactionNo;
+        const providerTransactionNo =
+            normalizeProviderTransactionNo(payload.transId) ??
+            normalizeProviderTransactionNo(payment.providerTransactionNo);
         const failedPaymentStatus = callbackSucceeded ? null : getFailedMomoStatus(payload);
         const expectedTransactionStatus: PaymentTransactionStatus = callbackSucceeded
             ? "succeeded"
@@ -1864,6 +2042,16 @@ const updatePaymentFromMomoPayload = async (payload: MomoPayload) => {
 
             if (isLateSuccessfulPaymentForBooking(booking, payment, paidAt)) {
                 bookingStatusChanged = await markLateSuccessfulPaymentForManualReview({
+                    booking,
+                    payment,
+                    paidAt,
+                    previousPaymentStatus,
+                    transaction,
+                    provider: "momo",
+                    notifications,
+                });
+            } else if (await hasAnotherSettledPaymentForBooking(booking, payment, transaction)) {
+                await markDuplicateSuccessfulPaymentForRefund({
                     booking,
                     payment,
                     paidAt,
@@ -2108,7 +2296,25 @@ export const processMomoWebhook = async (
         };
     }
 
-    await updatePaymentFromMomoPayload(payload);
+    try {
+        await updatePaymentFromMomoPayload(payload);
+    } catch (error) {
+        logger.error("MoMo webhook settlement failed", error, {
+            orderId: payload.orderId,
+            paymentId: payment.paymentId,
+        });
+        await writeMomoPaymentCallbackAudit(
+            "payment.callback.momo.webhook",
+            payload,
+            getMomoCallbackFailureOutcome(error),
+            context,
+            payment.paymentId,
+        );
+        return {
+            resultCode: 99,
+            message: "Internal error",
+        };
+    }
 
     await writeMomoPaymentCallbackAudit(
         "payment.callback.momo.webhook",

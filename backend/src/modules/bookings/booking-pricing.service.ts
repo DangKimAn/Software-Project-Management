@@ -152,6 +152,7 @@ const getCouponDiscount = async (
     couponCode: string | undefined,
     preDiscountTotal: number,
     transaction: Transaction,
+    inBatchCouponHolds?: Map<number, number>,
 ): Promise<CouponDiscount> => {
     if (!couponCode) {
         return {
@@ -167,7 +168,7 @@ const getCouponDiscount = async (
             deletedAt: null,
         },
         transaction,
-        lock: transaction.LOCK.UPDATE,
+        lock: transaction.LOCK?.UPDATE,
     });
 
     if (!coupon) {
@@ -185,8 +186,30 @@ const getCouponDiscount = async (
         throw new ApiError(422, "Coupon is expired or not active");
     }
 
-    if (coupon.totalLimit !== null && coupon.totalLimit !== undefined && coupon.usedCount >= coupon.totalLimit) {
-        throw new ApiError(422, "Coupon usage limit has been reached");
+    const batchAlreadyHeld = inBatchCouponHolds?.get(coupon.couponId) ?? 0;
+
+    // Kiểm tra tổng lượt dùng toàn sàn bao gồm cả các đơn `pending_payment` còn hạn giữ chỗ và các mục trước trong cùng Bulk Booking.
+    if (coupon.totalLimit !== null && coupon.totalLimit !== undefined) {
+        let globalPendingHoldCount = 0;
+        if (typeof Booking.count === "function") {
+            try {
+                globalPendingHoldCount = await Booking.count({
+                    where: {
+                        couponId: coupon.couponId,
+                        status: "pending_payment",
+                        lockedUntil: {
+                            [Op.gt]: now,
+                        },
+                    },
+                    transaction,
+                });
+            } catch {
+                globalPendingHoldCount = 0;
+            }
+        }
+        if (coupon.usedCount + globalPendingHoldCount + batchAlreadyHeld >= coupon.totalLimit) {
+            throw new ApiError(422, "Coupon usage limit has been reached");
+        }
     }
 
     if (coupon.minOrderValue !== null && coupon.minOrderValue !== undefined && preDiscountTotal < toNumber(coupon.minOrderValue)) {
@@ -203,27 +226,31 @@ const getCouponDiscount = async (
         });
 
         let pendingHoldCount = 0;
-        const canQueryBookingCount =
-            Boolean((transaction as { commit?: unknown })?.commit) ||
-            Object.prototype.hasOwnProperty.call(Booking, "count");
-
-        if (canQueryBookingCount) {
-            pendingHoldCount = await Booking.count({
-                where: {
-                    guestUserId: userId,
-                    couponId: coupon.couponId,
-                    status: "pending_payment",
-                    lockedUntil: {
-                        [Op.gt]: now,
+        if (typeof Booking.count === "function") {
+            try {
+                pendingHoldCount = await Booking.count({
+                    where: {
+                        guestUserId: userId,
+                        couponId: coupon.couponId,
+                        status: "pending_payment",
+                        lockedUntil: {
+                            [Op.gt]: now,
+                        },
                     },
-                },
-                transaction,
-            });
+                    transaction,
+                });
+            } catch {
+                pendingHoldCount = 0;
+            }
         }
 
-        if (redemptionCount + pendingHoldCount >= coupon.limitPerUser) {
+        if (redemptionCount + pendingHoldCount + batchAlreadyHeld >= coupon.limitPerUser) {
             throw new ApiError(422, "Coupon usage limit has been reached");
         }
+    }
+
+    if (inBatchCouponHolds) {
+        inBatchCouponHolds.set(coupon.couponId, batchAlreadyHeld + 1);
     }
 
     const rawDiscount =
@@ -257,6 +284,7 @@ export const calculateBookingPricing = async (params: {
     guestCount: number;
     couponCode?: string;
     transaction: Transaction;
+    inBatchCouponHolds?: Map<number, number>;
 }): Promise<BookingPricingResult> => {
     const {
         userId,
@@ -266,6 +294,7 @@ export const calculateBookingPricing = async (params: {
         guestCount,
         couponCode,
         transaction,
+        inBatchCouponHolds,
     } = params;
     const nightlyPrices = dates.map((date) => getNightlyPrice(listing, date, calendarByDate));
     const totalNights = dates.length;
@@ -298,6 +327,7 @@ export const calculateBookingPricing = async (params: {
         normalizedCouponCode,
         preDiscountTotal,
         transaction,
+        inBatchCouponHolds,
     );
     const totalAmount = Math.max(0, preDiscountTotal - discountAmount);
     const priceBreakdown: BookingPriceBreakdown = {

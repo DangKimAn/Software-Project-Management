@@ -99,10 +99,15 @@ Future<bool> showCreateAdminPayoutBatchDialog({
         Future<void> submit() async {
           final hostId = int.tryParse(hostIdCtrl.text.trim()) ?? 0;
           final accountId = int.tryParse(payoutAccountCtrl.text.trim()) ?? 0;
-          final amount = int.tryParse(
-                amountCtrl.text.replaceAll(RegExp(r'[^0-9]'), ''),
-              ) ??
-              0;
+          // Giải thuật kiểm tra số tiền chi trả nguyên dương chặt chẽ:
+          // Từ chối mọi chuỗi có dấu âm, số thập phân hoặc ký tự lạ thay vì lặng lẽ lọc ký tự số.
+          final rawAmount = amountCtrl.text.trim();
+          final normalizedAmount = rawAmount.replaceAll(
+              RegExp(r'[\s.,]+(?=\d{3}(?:\b|[\s.,]))'), '');
+          final isStrictPositiveInt =
+              RegExp(r'^\d+$').hasMatch(normalizedAmount);
+          final amount =
+              isStrictPositiveInt ? (int.tryParse(normalizedAmount) ?? 0) : 0;
           final bookingIds = bookingIdsCtrl.text
               .split(RegExp(r'[,\s]+'))
               .map((s) => int.tryParse(s.trim()) ?? 0)
@@ -110,13 +115,18 @@ Future<bool> showCreateAdminPayoutBatchDialog({
               .toSet()
               .toList();
 
-          if (hostId <= 0 ||
-              accountId <= 0 ||
-              amount <= 0 ||
-              bookingIds.isEmpty) {
+          if (!isStrictPositiveInt || amount <= 0) {
             setModalState(() {
               fieldError =
-                  'Vui lòng nhập đầy đủ Host ID, mã tài khoản nhận, mã booking và số tiền hợp lệ.';
+                  'Số tiền chi trả phải là số nguyên dương (VND), không âm và không chứa số thập phân.';
+            });
+            return;
+          }
+
+          if (hostId <= 0 || accountId <= 0 || bookingIds.isEmpty) {
+            setModalState(() {
+              fieldError =
+                  'Vui lòng nhập đầy đủ Host ID, mã tài khoản nhận và danh sách Booking ID hợp lệ.';
             });
             return;
           }

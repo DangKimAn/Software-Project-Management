@@ -144,6 +144,20 @@ void main() {
         final cancelled = AdminStatusHelper.classifyReviewStatus('cancelled');
         expect(cancelled.kind, AdminReviewStatusKind.closed);
         expect(cancelled.canApproveOrReject, isFalse);
+
+        final supplement =
+            AdminStatusHelper.classifyReviewStatus('supplement_required');
+        expect(supplement.kind, AdminReviewStatusKind.supplementRequired);
+        expect(supplement.badgeLabel, 'Yêu cầu bổ sung');
+        expect(supplement.canApproveOrReject, isFalse);
+        expect(AdminStatusHelper.canReviewSubmission('supplement_required'),
+            isFalse);
+
+        final revoked = AdminStatusHelper.classifyReviewStatus('revoked');
+        expect(revoked.kind, AdminReviewStatusKind.revoked);
+        expect(revoked.badgeLabel, 'Đã thu hồi');
+        expect(revoked.canApproveOrReject, isFalse);
+        expect(AdminStatusHelper.canReviewSubmission('revoked'), isFalse);
       },
     );
 

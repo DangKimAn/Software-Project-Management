@@ -868,14 +868,19 @@ class AdminRepository {
 
   Future<Map<String, dynamic>> updateAdminUserStatus(
     String userId,
-    String status,
-  ) async {
+    String status, {
+    String? reason,
+  }) async {
     // CONFLICT-RESOLVED: Chuẩn hóa các trạng thái khóa ('blocked', 'locked') về 'suspended' trước khi gửi API.
     final normalizedStatus =
         AdminStatusHelper.normalizeOutboundUserStatus(status);
+    final trimmedReason = reason?.trim() ?? '';
     final res = await _dio.patch<dynamic>(
       '/api/users/$userId/status',
-      data: {'status': normalizedStatus},
+      data: <String, dynamic>{
+        'status': normalizedStatus,
+        if (trimmedReason.isNotEmpty) 'reason': trimmedReason,
+      },
     );
     return _unwrapMap(res.data);
   }
@@ -1186,22 +1191,41 @@ class AdminRepository {
   // Payouts & Refunds Disbursement Management (Napas 24/7 Engine)
   // ===========================================================================
 
-  Future<List<Map<String, dynamic>>> getAdminHostPayouts({
+  Future<AdminPaginatedResult<Map<String, dynamic>>>
+      getAdminHostPayoutsPaginated({
     String? status,
     int page = 1,
-    int limit = 50,
+    int limit = 20,
   }) async {
+    final safePage = page < 1 ? 1 : page;
+    final safeLimit = limit.clamp(1, 100);
     final response = await _dio.get<dynamic>(
       '/api/admin/host-payouts',
       queryParameters: {
         if (status != null && status.isNotEmpty && status != 'all')
           'status': status,
-        'page': page,
-        'limit': limit,
+        'page': safePage,
+        'limit': safeLimit,
       },
     );
-    final raw = _extractItems(response.data);
-    return raw;
+    return _extractPaginated(
+      response.data,
+      fallbackPage: safePage,
+      fallbackLimit: safeLimit,
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> getAdminHostPayouts({
+    String? status,
+    int page = 1,
+    int limit = 50,
+  }) async {
+    final paginated = await getAdminHostPayoutsPaginated(
+      status: status,
+      page: page,
+      limit: limit,
+    );
+    return paginated.items;
   }
 
   /// Lấy số dư quỹ tiền mặt thực tế hệ thống đang giữ (`tiền thu - hoàn khách - chi trả Host`).
@@ -1277,27 +1301,59 @@ class AdminRepository {
     return map;
   }
 
-  Future<List<Map<String, dynamic>>> getAdminRefunds({
+  Future<AdminPaginatedResult<Map<String, dynamic>>> getAdminRefundsPaginated({
     String? status,
     int page = 1,
-    int limit = 50,
+    int limit = 20,
   }) async {
+    final safePage = page < 1 ? 1 : page;
+    final safeLimit = limit.clamp(1, 100);
     final response = await _dio.get<dynamic>(
       '/api/admin/refunds',
       queryParameters: {
         if (status != null && status.isNotEmpty && status != 'all')
           'status': status,
-        'page': page,
-        'limit': limit,
+        'page': safePage,
+        'limit': safeLimit,
       },
     );
-    final raw = _extractItems(response.data);
-    return raw;
+    return _extractPaginated(
+      response.data,
+      fallbackPage: safePage,
+      fallbackLimit: safeLimit,
+    );
   }
 
-  Future<Map<String, dynamic>> approveRefund(String refundId) async {
+  Future<List<Map<String, dynamic>>> getAdminRefunds({
+    String? status,
+    int page = 1,
+    int limit = 50,
+  }) async {
+    final paginated = await getAdminRefundsPaginated(
+      status: status,
+      page: page,
+      limit: limit,
+    );
+    return paginated.items;
+  }
+
+  Future<Map<String, dynamic>> approveRefund(
+    String refundId, {
+    String? bankName,
+    String? accountNumber,
+    String? accountName,
+  }) async {
+    final payload = <String, dynamic>{
+      if (bankName != null && bankName.trim().isNotEmpty)
+        'bankName': bankName.trim(),
+      if (accountNumber != null && accountNumber.trim().isNotEmpty)
+        'accountNumber': accountNumber.trim(),
+      if (accountName != null && accountName.trim().isNotEmpty)
+        'accountName': accountName.trim(),
+    };
     final response = await _dio.post<dynamic>(
       '/api/admin/refunds/$refundId/approve',
+      data: payload.isEmpty ? null : payload,
     );
     final map = _unwrapMap(response.data);
     return map;

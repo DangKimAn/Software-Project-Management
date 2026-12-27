@@ -43,24 +43,20 @@ const signedPaymentCallbackPrefixes = [
     "/api/payments/momo/return",
 ];
 
-const htmlEscapeMap: Record<string, string> = {
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;",
-};
+const scriptBlockPattern = /<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi;
+const dangerousHtmlTagPattern = /<\/?(?:script|iframe|object|embed|svg|math|style|link|meta|form)\b[^>]*>/gi;
 
 /**
- * Giải thuật làm sạch chuỗi văn bản đầu vào chống XSS và tiêm ký tự điều khiển:
+ * Giải thuật làm sạch chuỗi văn bản đầu vào cho API JSON (chống tiêm ký tự điều khiển & thẻ thực thi mã độc):
  * - Loại bỏ các ký tự điều khiển ASCII không in được (`\u0000-\u0008`, `\u000B`, `\u000C`, `\u000E-\u001F`, `\u007F`),
- *   giữ nguyên tab/xuống dòng hợp lệ.
- * - Mã hóa thực thể HTML cho các ký tự đặc biệt (`&`, `<`, `>`, `"`, `'`) để vô hiệu hóa kịch bản chèn mã độc.
+ *   giữ nguyên tab/xuống dòng hợp lệ và các ký tự văn bản tự nhiên (`&`, `'`, `"`) để không gây hiển thị lỗi thực thể HTML
+ *   trên ứng dụng Flutter/Mobile; đồng thời gỡ bỏ khối `<script>` và các thẻ HTML thực thi nguy hiểm.
  */
 export const sanitizeText = (value: string) =>
     value
         .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
-        .replace(/[&<>"']/g, (character) => htmlEscapeMap[character] ?? character);
+        .replace(scriptBlockPattern, "")
+        .replace(dangerousHtmlTagPattern, "");
 
 /**
  * Kiểm tra giá trị là bản ghi đối tượng thuần (khác `null` và không phải mảng) phục vụ duyệt đệ quy.
@@ -142,7 +138,15 @@ export const sanitizeInput: RequestHandler = (req, _res, next) => {
         }
 
         if (isRecord(req.query)) {
-            sanitizeRecordInPlace(req.query);
+            // Express 5 định nghĩa `req.query` dưới dạng getter trả đối tượng mới ở mỗi lần đọc,
+            // nên cần gán lại bằng `Object.defineProperty` thay vì sửa tại chỗ trên bản sao tạm.
+            const sanitizedQuery = sanitizePayload(req.query) as Record<string, unknown>;
+            Object.defineProperty(req, "query", {
+                value: sanitizedQuery,
+                writable: true,
+                configurable: true,
+                enumerable: true,
+            });
         }
 
         if (isRecord(req.params)) {

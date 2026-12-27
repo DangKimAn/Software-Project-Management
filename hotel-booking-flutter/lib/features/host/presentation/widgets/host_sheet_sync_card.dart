@@ -497,7 +497,8 @@ class HostSheetSyncCard extends ConsumerWidget {
                   message: viewState.actionSuccessMessage!,
                 ),
               ],
-              if (!compactBentoMode && viewState.actionErrorMessage != null) ...[
+              if (!compactBentoMode &&
+                  viewState.actionErrorMessage != null) ...[
                 const SizedBox(height: 10),
                 _buildFeedbackBanner(
                   icon: LucideIcons.triangleAlert,
@@ -573,7 +574,8 @@ class HostSheetSyncCard extends ConsumerWidget {
                   message: viewState.actionSuccessMessage!,
                 ),
               ],
-              if (!compactBentoMode && viewState.actionErrorMessage != null) ...[
+              if (!compactBentoMode &&
+                  viewState.actionErrorMessage != null) ...[
                 const SizedBox(height: 12),
                 _buildFeedbackBanner(
                   icon: LucideIcons.triangleAlert,
@@ -999,7 +1001,8 @@ class HostSheetSyncCard extends ConsumerWidget {
                     Expanded(
                       child: InkWell(
                         onTap: items[i].isAlert
-                            ? () => _showSyncErrorsDetailDialog(context, payload)
+                            ? () =>
+                                _showSyncErrorsDetailDialog(context, payload)
                             : null,
                         child: Container(
                           key: items[i].key,
@@ -2384,7 +2387,7 @@ class _HostSheetConnectModalState
                           ),
                           validator: validateOptionalEditorEmail,
                           decoration: _buildInputDecoration(
-                            hintText: 'athanhnee@gmail.com',
+                            hintText: 'host@domain.com',
                             prefixIcon: LucideIcons.mail,
                           ),
                         ),

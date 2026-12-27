@@ -35,6 +35,9 @@ class BookingActionBar extends StatelessWidget {
   /// Hàm gọi lại dự phòng khi liên hệ qua tổng đài điện thoại.
   final VoidCallback? onCallHotline;
 
+  /// Cho phép hiển thị nút nhắn tin trực tiếp với chủ nhà hay không (ẩn với chính chủ nhà hoặc Quản trị viên).
+  final bool showMessageHost;
+
   /// Vô hiệu hóa nút đặt phòng chính (ví dụ đang gửi đơn hoặc chủ nhà xem căn của chính mình).
   final bool isDisabled;
 
@@ -51,6 +54,7 @@ class BookingActionBar extends StatelessWidget {
     this.onInquireZalo,
     this.onMessageHost,
     this.onCallHotline,
+    this.showMessageHost = true,
     this.isDisabled = false,
     this.disabledLabel,
   });
@@ -98,17 +102,19 @@ class BookingActionBar extends StatelessWidget {
                 ),
               ),
 
-              const SizedBox(width: 8),
+              if (showMessageHost) ...[
+                const SizedBox(width: 8),
 
-              // Message host icon button (replaces phone hotline icon)
-              AppIconButton(
-                icon: const Icon(AppSemanticIcons.messageHost, size: 18),
-                iconColor: AppColors.iconStrong,
-                tooltip: context.l10n.villaDetailMessageHostTooltip,
-                onPressed: onMessageHost ??
-                    onCallHotline ??
-                    () => context.push('/villa/${villa.id}/nhan-tin-host'),
-              ),
+                // Message host icon button (replaces phone hotline icon)
+                AppIconButton(
+                  icon: const Icon(AppSemanticIcons.messageHost, size: 18),
+                  iconColor: AppColors.iconStrong,
+                  tooltip: context.l10n.villaDetailMessageHostTooltip,
+                  onPressed: onMessageHost ??
+                      onCallHotline ??
+                      () => context.push('/villa/${villa.id}/nhan-tin-host'),
+                ),
+              ],
 
               const SizedBox(width: 8),
 

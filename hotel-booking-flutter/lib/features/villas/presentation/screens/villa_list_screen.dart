@@ -1,22 +1,23 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../app/di/providers.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_motion.dart';
+import '../../../../app/theme/app_spacing.dart';
 import '../../../../app/theme/app_typography.dart';
 import '../../../../l10n/l10n.dart';
-import '../../../../shared/animations/fade_slide_in.dart';
 import '../../../../shared/animations/shimmer_loading.dart';
 import '../../../../shared/animations/source_animations.dart';
 import '../../../../shared/widgets/app_empty_view.dart';
 import '../../../../shared/widgets/app_error_view.dart';
 import '../../../../shared/widgets/app_header.dart';
-import '../../../../shared/widgets/vung_tau_map_picker.dart';
 import '../../../search/presentation/widgets/source_search_bar.dart';
 import '../widgets/property_card.dart';
 
-/// Màn hình danh sách tìm kiếm và khám phá biệt thự tích hợp thanh lọc, bản đồ Vũng Tàu trực tiếp và phân trang.
+/// Màn hình danh sách tìm kiếm và khám phá biệt thự tích hợp thanh lọc theo khu vực Vũng Tàu và phân trang.
 ///
 /// Complete port of `Source goc/frontend/src/views/pages/Search/SearchPage.tsx`.
 class VillaListScreen extends ConsumerStatefulWidget {
@@ -36,8 +37,9 @@ class VillaListScreen extends ConsumerStatefulWidget {
 class _VillaListScreenState extends ConsumerState<VillaListScreen> {
   final ScrollController _scrollController = ScrollController();
   late final ScrollVisibilityTracker _scrollTracker;
-  bool _isHeaderVisible = true;
-  bool _showInlineMap = false;
+  // Giải thuật cô lập ẩn/hiện Header bằng `ValueNotifier` để không rebuild cả trang khi cuộn:
+  final ValueNotifier<bool> _isHeaderVisibleNotifier =
+      ValueNotifier<bool>(true);
   bool _hydratedFromUrl = false;
 
   @override
@@ -45,26 +47,26 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
     super.initState();
     _scrollTracker = ScrollVisibilityTracker(
       onChanged: (isVisible, _) {
-        if (mounted && _isHeaderVisible != isVisible) {
-          setState(() => _isHeaderVisible = isVisible);
+        if (mounted && _isHeaderVisibleNotifier.value != isVisible) {
+          _isHeaderVisibleNotifier.value = isVisible;
         }
       },
     );
     _scrollController.addListener(_onScroll);
-    if (widget.initialQueryParameters.isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || _hydratedFromUrl) return;
-        _hydratedFromUrl = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _hydratedFromUrl) return;
+      _hydratedFromUrl = true;
+      if (widget.initialQueryParameters.isNotEmpty) {
+        // Hydrate từ trạng thái bộ lọc sạch `const VillaFilterState()` để deep link không dính bộ lọc cũ của phiên trước.
         final next = VillaFilterState.fromQueryParameters(
           widget.initialQueryParameters,
-          base: ref.read(villaFilterProvider),
+          base: const VillaFilterState(),
         );
         ref.read(villaFilterProvider.notifier).state = next;
-        if (next.lat != null && next.lng != null) {
-          setState(() => _showInlineMap = true);
-        }
-      });
-    }
+      } else {
+        _syncFilterToUrl(ref.read(villaFilterProvider));
+      }
+    });
   }
 
   /// Giải thuật đồng bộ hai chiều trạng thái bộ lọc với thanh địa chỉ trình duyệt (`URL Query Sync`):
@@ -100,6 +102,7 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
   @override
   void dispose() {
     _scrollController.removeListener(_onScroll);
+    _isHeaderVisibleNotifier.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -113,7 +116,6 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
     });
     final paginatedAsync = ref.watch(villaPaginatedProvider);
     final filter = ref.watch(villaFilterProvider);
-    final favorites = ref.watch(favoritesProvider);
     final activeL10n =
         lookupAppLocalizations(Locale(ref.watch(localeProvider)));
 
@@ -121,12 +123,23 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
       backgroundColor: AppColors.surfaceBase,
       body: Column(
         children: [
-          AnimatedSize(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            child: _isHeaderVisible
-                ? const AppTopHeader(currentPath: '/search')
-                : const SizedBox.shrink(),
+          ValueListenableBuilder<bool>(
+            valueListenable: _isHeaderVisibleNotifier,
+            builder: (context, isVisible, headerChild) {
+              return ClipRect(
+                child: AnimatedAlign(
+                  alignment: Alignment.bottomCenter,
+                  heightFactor: isVisible ? 1.0 : 0.0,
+                  duration: AppMotion.resolveDuration(
+                    context,
+                    AppMotion.fast,
+                  ),
+                  curve: AppMotion.appleEaseOut,
+                  child: headerChild,
+                ),
+              );
+            },
+            child: const AppTopHeader(currentPath: '/search'),
           ),
           Expanded(
             child: RefreshIndicator(
@@ -134,6 +147,9 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
               onRefresh: () async => ref.invalidate(villaPaginatedProvider),
               child: CustomScrollView(
                 controller: _scrollController,
+                scrollCacheExtent: const ScrollCacheExtent.pixels(
+                  AppMotion.defaultListCacheExtent,
+                ),
                 slivers: [
                   // Search Bar & Filter Controls Header
                   SliverToBoxAdapter(
@@ -172,26 +188,14 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
                                           : activeL10n.searchFilterBtn,
                                     ),
                                   ),
-                                  OutlinedButton.icon(
-                                    onPressed: () => setState(
-                                      () => _showInlineMap = !_showInlineMap,
-                                    ),
-                                    icon: const Icon(
-                                      LucideIcons.map,
-                                      size: 16,
-                                      color: AppColors.iconStrong,
-                                    ),
-                                    label: Text(
-                                      _showInlineMap
-                                          ? activeL10n.searchHideMapBtn
-                                          : activeL10n.searchShowMapBtn,
-                                    ),
-                                  ),
                                   if (filter.searchQuery.isNotEmpty ||
                                       filter.locationGroup != null ||
-                                      filter.lat != null ||
                                       filter.activeFilterCount > 0 ||
-                                      filter.effectiveGuests > 0)
+                                      filter.effectiveGuests > 0 ||
+                                      filter.checkIn != null ||
+                                      filter.checkOut != null ||
+                                      filter.pets > 0 ||
+                                      filter.infants > 0)
                                     TextButton(
                                       onPressed: () {
                                         ref
@@ -208,48 +212,6 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
                                     ),
                                 ],
                               ),
-                              if (_showInlineMap) ...[
-                                const SizedBox(height: 14),
-                                VungTauMapPicker(
-                                  initialLat: filter.lat ??
-                                      VungTauMapConstants.defaultLat,
-                                  initialLng: filter.lng ??
-                                      VungTauMapConstants.defaultLng,
-                                  radiusMeters: filter.radius ??
-                                      VungTauMapConstants.defaultRadiusMeters,
-                                  height: 280,
-                                  onLocationChanged: (lat, lng, label) {
-                                    ref
-                                        .read(villaFilterProvider.notifier)
-                                        .update(
-                                          (s) => s.copyWith(
-                                            lat: lat,
-                                            lng: lng,
-                                            radius: s.radius ??
-                                                VungTauMapConstants
-                                                    .defaultRadiusMeters,
-                                            clearLocationGroup: true,
-                                            page: 1,
-                                          ),
-                                        );
-                                  },
-                                  onRadiusChanged: (radius) {
-                                    ref
-                                        .read(villaFilterProvider.notifier)
-                                        .update(
-                                          (s) => s.copyWith(
-                                            lat: s.lat ??
-                                                VungTauMapConstants.defaultLat,
-                                            lng: s.lng ??
-                                                VungTauMapConstants.defaultLng,
-                                            radius: radius,
-                                            clearLocationGroup: true,
-                                            page: 1,
-                                          ),
-                                        );
-                                  },
-                                ),
-                              ],
                             ],
                           ),
                         ),
@@ -323,41 +285,13 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
                                           villas.length,
                                           (index) {
                                             final villa = villas[index];
-                                            final isFav =
-                                                favorites.contains(villa.id);
                                             return SizedBox(
                                               width: cardW,
-                                              child: FadeSlideIn(
-                                                delay: Duration(
-                                                  milliseconds:
-                                                      (index % 8) * 50,
-                                                ),
-                                                child: PropertyCard(
-                                                  villa: villa,
-                                                  isFavorite: isFav,
-                                                  onFavoriteToggle: () async {
-                                                    final err = await ref
-                                                        .read(
-                                                          favoritesProvider
-                                                              .notifier,
-                                                        )
-                                                        .toggleFavorite(
-                                                          villa.id,
-                                                        );
-                                                    if (err != null &&
-                                                        context.mounted) {
-                                                      ScaffoldMessenger.of(
-                                                        context,
-                                                      ).showSnackBar(
-                                                        SnackBar(
-                                                          content: Text(err),
-                                                        ),
-                                                      );
-                                                    }
-                                                  },
-                                                  onTap: () => context.push(
-                                                    '/villa/${villa.id}',
-                                                  ),
+                                              child: PropertyCard(
+                                                villa: villa,
+                                                onTap: () => context.push(
+                                                  '/villa/${villa.id}',
+                                                  extra: villa,
                                                 ),
                                               ),
                                             );
@@ -367,18 +301,21 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
                                     },
                                   ),
                                   if (pagination.totalPages > 1) ...[
-                                    const SizedBox(height: 28),
+                                    const SizedBox(height: AppSpacing.s24),
                                     Center(
                                       child: Wrap(
-                                        spacing: 14,
-                                        runSpacing: 8,
+                                        spacing: AppSpacing.s12,
+                                        runSpacing: AppSpacing.s8,
                                         alignment: WrapAlignment.center,
                                         crossAxisAlignment:
                                             WrapCrossAlignment.center,
                                         children: [
                                           OutlinedButton(
                                             style: OutlinedButton.styleFrom(
-                                              minimumSize: const Size(40, 40),
+                                              minimumSize: const Size(
+                                                AppSpacing.touchTarget,
+                                                AppSpacing.touchTarget,
+                                              ),
                                               padding: EdgeInsets.zero,
                                               shape: const CircleBorder(),
                                               side: const BorderSide(
@@ -406,13 +343,17 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
                                               pagination.page,
                                               pagination.totalPages,
                                             ),
-                                            style: const TextStyle(
+                                            style: AppTypography.bodyMedium
+                                                .copyWith(
                                               fontWeight: FontWeight.w700,
                                             ),
                                           ),
                                           OutlinedButton(
                                             style: OutlinedButton.styleFrom(
-                                              minimumSize: const Size(40, 40),
+                                              minimumSize: const Size(
+                                                AppSpacing.touchTarget,
+                                                AppSpacing.touchTarget,
+                                              ),
                                               padding: EdgeInsets.zero,
                                               shape: const CircleBorder(),
                                               side: const BorderSide(

@@ -2466,7 +2466,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get supportExploreVtPrimaryAction => 'Read Travel Guide';
 
   @override
-  String get supportExploreVtSecondaryAction => 'Open search map';
+  String get supportExploreVtSecondaryAction => 'Browse stays';
 
   @override
   String get supportAddonEyebrow => 'Amenities & Experiences';
@@ -2702,12 +2702,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String searchFilterActiveBtn(int count) {
     return 'Filters ($count)';
   }
-
-  @override
-  String get searchShowMapBtn => 'Show map';
-
-  @override
-  String get searchHideMapBtn => 'Hide map';
 
   @override
   String get searchClearAllBtn => 'Clear all';

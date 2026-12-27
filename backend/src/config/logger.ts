@@ -17,24 +17,50 @@ const maskString = (value: string) =>
     );
 
 /**
- * Giải thuật đệ quy duyệt cây đối tượng siêu dữ liệu nhật ký để biên tập (`[REDACTED]`) mọi khóa và giá trị nhạy cảm trước khi xuất JSON.
+ * Giải thuật đệ quy duyệt cây đối tượng siêu dữ liệu nhật ký để biên tập (`[REDACTED]`) mọi khóa và giá trị nhạy cảm trước khi xuất JSON:
+ * - Giữ nguyên định dạng ISO cho `Date` và tuần tự hóa đầy đủ đối tượng `Error` lồng nhau.
+ * - Theo dõi tập tổ tiên (`ancestors`) để phá vỡ tham chiếu vòng (`[Circular]`) tránh tràn ngăn xếp mà không đánh dấu sai đối tượng dùng chung dạng DAG.
  */
-const maskValue = (value: unknown): unknown => {
+export const maskValue = (value: unknown, ancestors: Set<object> = new Set()): unknown => {
     if (typeof value === "string") {
         return maskString(value);
     }
 
+    if (value instanceof Date) {
+        return Number.isNaN(value.getTime()) ? "Invalid Date" : value.toISOString();
+    }
+
+    if (value instanceof Error) {
+        return serializeError(value);
+    }
+
     if (Array.isArray(value)) {
-        return value.map(maskValue);
+        if (ancestors.has(value)) {
+            return "[Circular]";
+        }
+        ancestors.add(value);
+        try {
+            return value.map((item) => maskValue(item, ancestors));
+        } finally {
+            ancestors.delete(value);
+        }
     }
 
     if (value && typeof value === "object") {
-        return Object.fromEntries(
-            Object.entries(value as Record<string, unknown>).map(([key, nestedValue]) => [
-                key,
-                sensitiveKeyPattern.test(key) ? "[REDACTED]" : maskValue(nestedValue),
-            ]),
-        );
+        if (ancestors.has(value)) {
+            return "[Circular]";
+        }
+        ancestors.add(value);
+        try {
+            return Object.fromEntries(
+                Object.entries(value as Record<string, unknown>).map(([key, nestedValue]) => [
+                    key,
+                    sensitiveKeyPattern.test(key) ? "[REDACTED]" : maskValue(nestedValue, ancestors),
+                ]),
+            );
+        } finally {
+            ancestors.delete(value);
+        }
     }
 
     return value;

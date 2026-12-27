@@ -4,6 +4,7 @@
  */
 
 import { z } from "zod";
+import { parseVietnamDateBoundary } from "../../common/date-time";
 
 const decimalStringSchema = z
     .union([z.string(), z.number()])
@@ -59,11 +60,19 @@ const couponWritableFields = {
     isActive: z.boolean().optional(),
 };
 
+const toValidationDateBoundary = (raw: string, boundary: "start" | "end") => {
+    const trimmed = raw.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+        return parseVietnamDateBoundary(trimmed, boundary);
+    }
+    return new Date(trimmed);
+};
+
 const validateCouponShape = <T extends z.ZodRawShape>(schema: z.ZodObject<T>) =>
     schema.superRefine((value, context) => {
-        if ("startDate" in value && "endDate" in value) {
-            const startDate = new Date(String(value.startDate));
-            const endDate = new Date(String(value.endDate));
+        if ("startDate" in value && "endDate" in value && value.startDate && value.endDate) {
+            const startDate = toValidationDateBoundary(String(value.startDate), "start");
+            const endDate = toValidationDateBoundary(String(value.endDate), "end");
 
             if (startDate >= endDate) {
                 context.addIssue({

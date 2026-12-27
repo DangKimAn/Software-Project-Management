@@ -58,6 +58,16 @@ abstract final class AppTypography {
     height: 1.32,
   );
 
+  static const TextStyle titleLarge = TextStyle(
+    fontFamily: primaryFontFamily,
+    fontSize: 18,
+    fontWeight: FontWeight.w600,
+    letterSpacing: -0.3,
+    color: AppColors.textStrong,
+    fontFamilyFallback: fontFallbacks,
+    height: 1.32,
+  );
+
   static const TextStyle cardTitle = TextStyle(
     fontFamily: primaryFontFamily,
     fontSize: 17,
@@ -66,6 +76,16 @@ abstract final class AppTypography {
     color: AppColors.textStrong,
     fontFamilyFallback: fontFallbacks,
     height: 1.35,
+  );
+
+  static const TextStyle titleSmall = TextStyle(
+    fontFamily: textFontFamily,
+    fontSize: 14,
+    fontWeight: FontWeight.w600,
+    letterSpacing: -0.1,
+    color: AppColors.textStrong,
+    fontFamilyFallback: fontFallbacks,
+    height: 1.4,
   );
 
   static const TextStyle bodyLarge = TextStyle(
@@ -105,6 +125,27 @@ abstract final class AppTypography {
     letterSpacing: -0.1,
     color: Colors.white,
     fontFamilyFallback: fontFallbacks,
+    height: 1.25,
+  );
+
+  static const TextStyle labelMedium = TextStyle(
+    fontFamily: textFontFamily,
+    fontSize: 12,
+    fontWeight: FontWeight.w600,
+    letterSpacing: 0.0,
+    color: AppColors.textStrong,
+    fontFamilyFallback: fontFallbacks,
+    height: 1.35,
+  );
+
+  static const TextStyle labelSmall = TextStyle(
+    fontFamily: textFontFamily,
+    fontSize: 11,
+    fontWeight: FontWeight.w500,
+    letterSpacing: 0.0,
+    color: AppColors.textMuted,
+    fontFamilyFallback: fontFallbacks,
+    height: 1.3,
   );
 
   static const TextStyle caption = TextStyle(
@@ -124,5 +165,6 @@ abstract final class AppTypography {
     letterSpacing: -0.3,
     color: AppColors.textStrong,
     fontFamilyFallback: fontFallbacks,
+    height: 1.3,
   );
 }

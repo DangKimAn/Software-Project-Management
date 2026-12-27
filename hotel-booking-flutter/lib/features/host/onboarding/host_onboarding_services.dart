@@ -1070,7 +1070,13 @@ class DefaultHostOnboardingDraftService implements HostOnboardingDraftService {
     }
   }
 
+  /// Kiểm tra định danh người dùng hợp lệ để cô lập tuyệt đối bản nháp KYC theo từng tài khoản.
+  bool get _hasScopedUser => (_userId ?? '').isNotEmpty;
+
   String? _readRawString() {
+    if (!_hasScopedUser && _prefs != null) {
+      return null;
+    }
     final prefs = _prefs;
     if (prefs != null) {
       return prefs.getString(effectiveStorageKey);
@@ -1079,6 +1085,9 @@ class DefaultHostOnboardingDraftService implements HostOnboardingDraftService {
   }
 
   Future<void> _writeRawString(String value) async {
+    if (!_hasScopedUser && _prefs != null) {
+      return;
+    }
     final prefs = _prefs;
     if (prefs != null) {
       await prefs.setString(effectiveStorageKey, value);
@@ -1240,14 +1249,21 @@ class DefaultHostOnboardingDraftService implements HostOnboardingDraftService {
   }
 }
 
-/// Riverpod provider cung cấp `HostOnboardingDraftService` gắn với tài khoản đang đăng nhập.
+/// Riverpod provider cung cấp `HostOnboardingDraftService` gắn với tài khoản đang đăng nhập và lưu bền vững trên `SharedPreferences`.
 final hostOnboardingDraftServiceProvider =
     Provider<HostOnboardingDraftService>((ref) {
   String? userId;
+  SharedPreferences? sharedPrefs;
   try {
     userId = ref.watch(authNotifierProvider.select((s) => s.valueOrNull?.id));
   } catch (_) {}
-  return DefaultHostOnboardingDraftService(userId: userId);
+  try {
+    sharedPrefs = ref.watch(preferencesServiceProvider).rawSharedPreferences;
+  } catch (_) {}
+  return DefaultHostOnboardingDraftService(
+    prefs: sharedPrefs,
+    userId: userId,
+  );
 });
 
 /// Lưu tạm bản ghi hồ sơ vừa nộp trong phiên làm việc hiện tại để màn hình `/tro-thanh-host/trang-thai` hiển thị tức thời trạng thái chờ duyệt trong lúc tải lại dữ liệu chuẩn từ `GET /api/host/applications/me`.

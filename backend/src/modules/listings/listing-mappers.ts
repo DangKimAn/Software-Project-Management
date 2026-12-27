@@ -207,6 +207,7 @@ export const serializeListingDetail = (listing: ListingDocument) => ({
     basePrice: listing.basePrice,
     weekendPrice: listing.weekendPrice ?? null,
     cleaningFee: listing.cleaningFee ?? null,
+    surchargeAmount: listing.surchargeAmount ?? null,
     serviceFeePct: listing.serviceFeePct ?? null,
     extraGuestFee: listing.extraGuestFee ?? null,
     currency: listing.currency,

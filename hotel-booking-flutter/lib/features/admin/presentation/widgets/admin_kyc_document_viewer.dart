@@ -4,13 +4,16 @@ import 'package:flutter/material.dart';
 import 'package:hotel_booking_flutter/features/admin/presentation/view_models/admin_portal_view_model.dart';
 import 'package:hotel_booking_flutter/features/admin/presentation/theme/admin_studio_tokens.dart';
 import 'package:hotel_booking_flutter/features/admin/presentation/widgets/admin_studio_widgets.dart';
+import 'package:hotel_booking_flutter/features/host/presentation/utils/excel_export_helper.dart';
 import 'package:hotel_booking_flutter/shared/widgets/app_image.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 /// Giải thuật hiển thị chứng từ định danh KYC bảo mật cho Quản trị viên:
 /// 1. Tải dữ liệu nhị phân (`Uint8List`) qua kênh xác thực Header (`Authorization` + `X-Document-Stream-Token`),
 ///    không nhúng token vào URL query string hay mở trình duyệt ngoài làm lộ phiên xem tài liệu.
-/// 2. Hiển thị ảnh trực tiếp trong bộ nhớ (`Image.memory`) và hỗ trợ phóng to nội bộ bằng `InteractiveViewer`.
+/// 2. Hiển thị ảnh trực tiếp trong bộ nhớ (`Image.memory`), hỗ trợ phóng to bằng `InteractiveViewer`,
+///    và hỗ trợ tải xuống tệp PDF Giấy phép KD đã xác thực bằng luồng byte an toàn.
+/// 3. Đồng bộ lại dữ liệu khi `applicationId` hoặc `document['id']` thay đổi trong `didUpdateWidget`.
 class AdminKycDocumentViewer extends StatefulWidget {
   /// Khởi tạo khung xem chứng từ định danh KYC bảo mật cho hồ sơ `applicationId`.
   const AdminKycDocumentViewer({
@@ -32,7 +35,9 @@ class AdminKycDocumentViewer extends StatefulWidget {
 class _AdminKycDocumentViewerState extends State<AdminKycDocumentViewer> {
   Uint8List? _bytes;
   bool _loading = false;
+  bool _downloadingPdf = false;
   String? _errorMessage;
+  String? _pdfStatusMessage;
 
   String get _documentId => '${widget.document['id'] ?? ''}'.trim();
   String get _mimeType =>
@@ -57,30 +62,113 @@ class _AdminKycDocumentViewerState extends State<AdminKycDocumentViewer> {
     }
   }
 
+  @override
+  void didUpdateWidget(covariant AdminKycDocumentViewer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldDocId = '${oldWidget.document['id'] ?? ''}'.trim();
+    final oldStreamToken = '${oldWidget.document['streamToken'] ?? ''}'.trim();
+    if (oldWidget.applicationId != widget.applicationId ||
+        oldDocId != _documentId ||
+        oldStreamToken != _streamToken) {
+      setState(() {
+        _bytes = null;
+        _errorMessage = null;
+        _pdfStatusMessage = null;
+        _loading = false;
+        _downloadingPdf = false;
+      });
+      if (!_isPdf &&
+          _documentId.isNotEmpty &&
+          widget.applicationId.isNotEmpty) {
+        _loadBytes();
+      }
+    }
+  }
+
   Future<void> _loadBytes() async {
     if (_loading) return;
+    final requestedAppId = widget.applicationId;
+    final requestedDocId = _documentId;
     setState(() {
       _loading = true;
       _errorMessage = null;
     });
     try {
       final data = await widget.viewModel.fetchAdminHostDocumentBytes(
-        widget.applicationId,
-        _documentId,
+        requestedAppId,
+        requestedDocId,
         streamToken: _streamToken,
       );
-      if (!mounted) return;
+      if (!mounted ||
+          widget.applicationId != requestedAppId ||
+          _documentId != requestedDocId) {
+        return;
+      }
       setState(() {
         _bytes = data;
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted ||
+          widget.applicationId != requestedAppId ||
+          _documentId != requestedDocId) {
+        return;
+      }
       setState(() {
         _loading = false;
         _errorMessage = AdminPortalViewModel.extractErrorMessage(
           e,
           'Không thể tải ảnh chứng từ KYC.',
+        );
+      });
+    }
+  }
+
+  // Giải thuật tải tệp PDF Giấy phép KD qua kênh xác thực Header (Authorization + X-Document-Stream-Token):
+  // Tuyệt đối không chèn token lên URL query string; nhận Uint8List rồi kích hoạt tải Blob an toàn.
+  Future<void> _downloadProtectedPdf() async {
+    if (_downloadingPdf ||
+        _documentId.isEmpty ||
+        widget.applicationId.isEmpty) {
+      return;
+    }
+    setState(() {
+      _downloadingPdf = true;
+      _errorMessage = null;
+      _pdfStatusMessage = null;
+    });
+    try {
+      final bytes = _bytes ??
+          await widget.viewModel.fetchAdminHostDocumentBytes(
+            widget.applicationId,
+            _documentId,
+            streamToken: _streamToken,
+          );
+      if (!mounted) return;
+      _bytes = bytes;
+      final rawName = '${widget.document['originalFilename'] ?? ''}'.trim();
+      final safeName =
+          rawName.isNotEmpty && rawName.toLowerCase().endsWith('.pdf')
+              ? rawName
+              : 'kyc-${widget.applicationId}-$_documentId.pdf';
+      final downloaded = await exportPdfBytesFile(
+        bytes: bytes,
+        fileName: safeName,
+      );
+      if (!mounted) return;
+      setState(() {
+        _downloadingPdf = false;
+        _pdfStatusMessage = downloaded
+            ? 'Đã tải xuống tài liệu PDF ($safeName).'
+            : 'Đã tải dữ liệu PDF (${(bytes.length / 1024).toStringAsFixed(1)} KB) qua kênh xác thực.';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _downloadingPdf = false;
+        _errorMessage = AdminPortalViewModel.extractErrorMessage(
+          e,
+          'Không thể tải tệp PDF chứng từ KYC.',
         );
       });
     }
@@ -155,12 +243,50 @@ class _AdminKycDocumentViewerState extends State<AdminKycDocumentViewer> {
             Text(filename, style: AdminStudioTokens.cardSubtitle),
           ],
           const SizedBox(height: 8),
-          if (_isPdf)
+          if (_isPdf) ...[
             const Text(
               'Chứng từ định dạng PDF đã lưu trữ an toàn trên kho KYC riêng tư.',
               style: AdminStudioTokens.bodyRegular,
-            )
-          else if (_loading)
+            ),
+            if (_errorMessage != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                _errorMessage!,
+                style: AdminStudioTokens.bodyRegular.copyWith(
+                  color: AdminStudioTokens.dangerInk,
+                ),
+              ),
+            ],
+            if (_pdfStatusMessage != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                _pdfStatusMessage!,
+                style: AdminStudioTokens.metaCaption.copyWith(
+                  color: AdminStudioTokens.bentoSolidEmerald,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+            if (_documentId.isNotEmpty && widget.applicationId.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                key: Key('admin_kyc_download_pdf_$_documentId'),
+                onPressed: _downloadingPdf ? null : _downloadProtectedPdf,
+                icon: _downloadingPdf
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(LucideIcons.fileDown, size: 16),
+                label: Text(
+                  _downloadingPdf
+                      ? 'Đang tải tài liệu PDF...'
+                      : 'Tải / Xem Giấy phép PDF',
+                ),
+              ),
+            ],
+          ] else if (_loading)
             const SizedBox(
               height: 140,
               child: Center(child: CircularProgressIndicator(strokeWidth: 2)),

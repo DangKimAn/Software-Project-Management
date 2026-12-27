@@ -14,6 +14,7 @@ export type AppEnv = {
     jwtRefreshSecret: string;
     tokenHashSecret: string;
     otpHashSecret: string;
+    piiEncryptionKey?: string;
     cookieSecret?: string;
     googleClientId?: string;
     vnpayTmnCode?: string;
@@ -30,6 +31,9 @@ export type AppEnv = {
     momoRequestType: string;
     momoLang: string;
     momoOrderExpireTimeMinutes?: number;
+    momoMinAmountVnd: number;
+    momoMaxAmountVnd: number;
+    clientDeepLinkScheme: string;
     disbursementMode: "mock" | "payos";
     payosClientId?: string;
     payosApiKey?: string;
@@ -153,6 +157,21 @@ const parseOptionalPositiveInteger = (name: string, value: string | undefined) =
     return parsed;
 };
 
+/**
+ * Giải thuật kiểm định lược đồ URL Deep Link (`CLIENT_DEEP_LINK_SCHEME`) cho ứng dụng di động:
+ * - Chuẩn hóa chữ thường và ràng buộc cú pháp RFC 3986 (`^[a-z][a-z0-9+.-]*$`),
+ *   ngăn tiêm giao thức nguy hiểm (`javascript:`, `data:`, ký tự điều khiển) vào liên kết chuyển hướng.
+ */
+const parseDeepLinkScheme = (value: string | undefined, fallback: string) => {
+    const candidate = (value?.trim() || fallback).toLowerCase();
+
+    if (!/^[a-z][a-z0-9+.-]*$/.test(candidate) || ["javascript", "data", "vbscript", "file"].includes(candidate)) {
+        throw new Error(`Environment variable CLIENT_DEEP_LINK_SCHEME has an invalid URL scheme: ${candidate}`);
+    }
+
+    return candidate;
+};
+
 const parseTrustProxy = (value: string | undefined): AppEnv["trustProxy"] => {
     if (value === undefined || value === "" || value === "false") {
         return false;
@@ -269,7 +288,10 @@ const readEnv = (...names: string[]) => {
         const value = process.env[name];
 
         if (value !== undefined) {
-            return value.trim();
+            const trimmed = value.trim();
+            if (trimmed !== "") {
+                return trimmed;
+            }
         }
     }
 
@@ -407,6 +429,13 @@ export const getEnv = (): AppEnv => {
         }
     }
 
+    const rawPiiEncryptionKey = readEnv("PII_ENCRYPTION_KEY");
+    const piiEncryptionKey = rawPiiEncryptionKey
+        ? assertProductionValue("PII_ENCRYPTION_KEY", rawPiiEncryptionKey, nodeEnv, {
+            secret: true,
+            minLength: 16,
+        })
+        : undefined;
     const cookieSecret = assertProductionValue(
         "COOKIE_SECRET",
         process.env.COOKIE_SECRET ?? (nodeEnv === "production" ? undefined : "dev_cookie_secret_at_least_32_chars_long"),
@@ -425,6 +454,25 @@ export const getEnv = (): AppEnv => {
             process.env.MOMO_ENDPOINT ?? (nodeEnv === "production" ? undefined : "https://test-payment.momo.vn/v2/gateway/api/create"),
             nodeEnv,
         ) ?? "https://test-payment.momo.vn/v2/gateway/api/create";
+    const momoMinAmountVnd = parsePositiveInteger(
+        "MOMO_MIN_AMOUNT_VND",
+        process.env.MOMO_MIN_AMOUNT_VND,
+        1000,
+    );
+    const momoMaxAmountVnd = parsePositiveInteger(
+        "MOMO_MAX_AMOUNT_VND",
+        process.env.MOMO_MAX_AMOUNT_VND,
+        50_000_000,
+    );
+
+    if (momoMaxAmountVnd < momoMinAmountVnd) {
+        throw new Error("MOMO_MAX_AMOUNT_VND must be greater than or equal to MOMO_MIN_AMOUNT_VND");
+    }
+
+    const clientDeepLinkScheme = parseDeepLinkScheme(
+        process.env.CLIENT_DEEP_LINK_SCHEME,
+        "minhthanhvilla",
+    );
     const refreshCookieSecure =
         process.env.REFRESH_TOKEN_COOKIE_SECURE === "true" ||
         process.env.REFRESH_COOKIE_SECURE === "true" ||
@@ -490,13 +538,14 @@ export const getEnv = (): AppEnv => {
                 secret: true,
             }) ??
             `${jwtSecret}-otp-hash`,
+        piiEncryptionKey,
         cookieSecret,
         googleClientId: assertResolvedEnv("GOOGLE_CLIENT_ID", process.env.GOOGLE_CLIENT_ID),
         vnpayTmnCode: assertProductionValue("VNPAY_TMN_CODE", readEnv("VNPAY_TMN_CODE"), nodeEnv),
         vnpayHashSecret: assertProductionValue("VNPAY_HASH_SECRET", readEnv("VNPAY_HASH_SECRET"), nodeEnv, {
             secret: true,
         }),
-        vnpayPaymentUrl: readEnv("VNPAY_PAYMENT_URL") ?? "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html",
+        vnpayPaymentUrl,
         vnpayReturnUrl: assertProductionValue("VNPAY_RETURN_URL", readEnv("VNPAY_RETURN_URL"), nodeEnv),
         vnpayLocale: readEnv("VNPAY_LOCALE") ?? "vn",
         accessTokenTtlMinutes,
@@ -600,6 +649,9 @@ export const getEnv = (): AppEnv => {
             "MOMO_ORDER_EXPIRE_TIME_MINUTES",
             process.env.MOMO_ORDER_EXPIRE_TIME_MINUTES,
         ),
+        momoMinAmountVnd,
+        momoMaxAmountVnd,
+        clientDeepLinkScheme,
         disbursementMode: (process.env.DISBURSEMENT_MODE === "payos" ? "payos" : "mock") as "mock" | "payos",
         payosClientId: process.env.PAYOS_CLIENT_ID,
         payosApiKey: process.env.PAYOS_API_KEY,

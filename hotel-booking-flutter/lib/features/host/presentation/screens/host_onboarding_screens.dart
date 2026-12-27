@@ -144,11 +144,19 @@ class _TroThanhHostLandingScreenState
   Widget build(BuildContext context) {
     final authUser = ref.watch(authNotifierProvider).valueOrNull;
     final isAuthenticated = _isAuthenticated;
+    final isAdmin = authUser?.isAdmin == true;
+    final isHostByRole =
+        authUser != null && authUser.isHost && !authUser.isAdmin;
     final isRevokedToGuest = authUser != null &&
         !authUser.isHost &&
         !authUser.roles.contains('host');
-    final isActuallyHost = !isRevokedToGuest;
     final status = _existingRecord?.status ?? HostApplicationStatus.none;
+    // Giải thuật nhận diện Chủ nhà đã duyệt chuẩn xác cho cả Host seed/Admin nâng quyền (không có bản ghi `host_applications`):
+    // Ưu tiên vai trò thực tế `isHostByRole`; giữ nhánh tương thích cho widget test cô lập khi `authUser == null`.
+    final isActuallyHost = isHostByRole ||
+        (status == HostApplicationStatus.approved &&
+            !isRevokedToGuest &&
+            !isAdmin);
     final screenWidth = MediaQuery.sizeOf(context).width;
     final horizontalPad = screenWidth < 360 ? AppSpacing.s12 : AppSpacing.s20;
 
@@ -200,6 +208,7 @@ class _TroThanhHostLandingScreenState
                     isAuthenticated,
                     status,
                     isActuallyHost: isActuallyHost,
+                    isAdmin: isAdmin,
                   ),
                   if (_loadingStatus) ...[
                     const SizedBox(height: AppSpacing.s16),
@@ -366,9 +375,9 @@ class _TroThanhHostLandingScreenState
     bool isAuthenticated,
     HostApplicationStatus status, {
     bool isActuallyHost = false,
+    bool isAdmin = false,
   }) {
-    final isAlreadyHost =
-        status == HostApplicationStatus.approved && isActuallyHost;
+    final isAlreadyHost = isActuallyHost && !isAdmin;
 
     final Widget primaryCta;
     if (!isAuthenticated) {
@@ -380,6 +389,13 @@ class _TroThanhHostLandingScreenState
           context,
           '/dang-nhap?redirectTo=%2Ftro-thanh-host%2Fdang-ky',
         ),
+      );
+    } else if (isAdmin) {
+      primaryCta = _PillCtaButton.primary(
+        key: const Key('host_landing_admin_portal_btn'),
+        icon: AppSemanticIcons.adminPortal,
+        label: 'Về Cổng Quản trị (Admin)',
+        onPressed: () => _navigateToRoute(context, '/admin', replace: true),
       );
     } else if (isAlreadyHost) {
       primaryCta = _PillCtaButton.primary(
@@ -897,8 +913,11 @@ class _DangKyHostScreenState extends ConsumerState<DangKyHostScreen> {
   HostIdentityAiResult? _aiBackResult;
   String? _aiFrontError;
   String? _aiBackError;
+  String? _aiFrontServiceWarning;
+  String? _aiBackServiceWarning;
   bool _analyzingFront = false;
   bool _analyzingBack = false;
+  int _aiRequestEpoch = 0;
 
   HostIdentityAiResult? get _aiIdentityResult => _aiFrontResult;
   bool get _analyzingAi => _analyzingFront || _analyzingBack;
@@ -915,6 +934,10 @@ class _DangKyHostScreenState extends ConsumerState<DangKyHostScreen> {
     try {
       final authUser = ref.read(authNotifierProvider).valueOrNull;
       if (authUser != null) {
+        if (authUser.firstName.trim().isNotEmpty ||
+            authUser.lastName.trim().isNotEmpty) {
+          _nameController.text = authUser.fullName;
+        }
         if (authUser.email.isNotEmpty) {
           _emailController.text = authUser.email;
         }
@@ -978,14 +1001,15 @@ class _DangKyHostScreenState extends ConsumerState<DangKyHostScreen> {
           _noteController.text = draft.note;
         }
         // Strictly restore contact PII only when explicit user consent was given
+        // Không ghi đè Email/SĐT cố định theo tài khoản đã khóa chỉ đọc.
         if (draft.consentToSaveContactPii) {
           if (draft.contactName.isNotEmpty) {
             _nameController.text = draft.contactName;
           }
-          if (draft.contactEmail.isNotEmpty) {
+          if (!_isEmailReadOnly && draft.contactEmail.isNotEmpty) {
             _emailController.text = draft.contactEmail;
           }
-          if (draft.phone.isNotEmpty) {
+          if (!_isPhoneReadOnly && draft.phone.isNotEmpty) {
             _phoneController.text = draft.phone;
           }
           if (draft.businessAddress.isNotEmpty) {
@@ -1031,6 +1055,11 @@ class _DangKyHostScreenState extends ConsumerState<DangKyHostScreen> {
 
       final authUser = ref.read(authNotifierProvider).valueOrNull;
       if (authUser != null) {
+        if (_nameController.text.trim().isEmpty &&
+            (authUser.firstName.trim().isNotEmpty ||
+                authUser.lastName.trim().isNotEmpty)) {
+          _nameController.text = authUser.fullName;
+        }
         if (_emailController.text.trim().isEmpty && authUser.email.isNotEmpty) {
           _emailController.text = authUser.email;
         }
@@ -1111,16 +1140,19 @@ class _DangKyHostScreenState extends ConsumerState<DangKyHostScreen> {
         _identityFront = file;
         _aiFrontResult = null;
         _aiFrontError = null;
+        _aiFrontServiceWarning = null;
         break;
       case 'identityBack':
         _identityBack = file;
         _aiBackResult = null;
         _aiBackError = null;
+        _aiBackServiceWarning = null;
         break;
       case 'identitySingle':
         _identitySingle = file;
         _aiFrontResult = null;
         _aiFrontError = null;
+        _aiFrontServiceWarning = null;
         break;
       case 'businessLicense':
         _businessLicense = file;
@@ -1148,13 +1180,16 @@ class _DangKyHostScreenState extends ConsumerState<DangKyHostScreen> {
         _aiBackError == null) {
       return;
     }
+    final reqEpoch = ++_aiRequestEpoch;
     setState(() {
       if (isFront) {
         _analyzingFront = true;
         _aiFrontError = null;
+        _aiFrontServiceWarning = null;
       } else {
         _analyzingBack = true;
         _aiBackError = null;
+        _aiBackServiceWarning = null;
       }
     });
 
@@ -1166,7 +1201,7 @@ class _DangKyHostScreenState extends ConsumerState<DangKyHostScreen> {
                 mimeType: file.mimeType,
               );
 
-      if (!mounted) return;
+      if (!mounted || reqEpoch != _aiRequestEpoch) return;
 
       if (!result.isDocumentValid || result.documentType == 'unknown') {
         final reason = result.warnings.isNotEmpty
@@ -1320,23 +1355,29 @@ class _DangKyHostScreenState extends ConsumerState<DangKyHostScreen> {
 
       await _persistDraftSafely();
     } catch (e) {
-      if (!mounted) return;
-      final errText = isFront
-          ? 'Không thể phân tích AI từ ảnh này. Vui lòng thử lại với ảnh rõ nét hơn.'
-          : 'Không thể phân tích AI mặt sau. Vui lòng thử lại với ảnh rõ nét hơn.';
+      if (!mounted || reqEpoch != _aiRequestEpoch) return;
+      // Giải thuật suy thoái an toàn (Graceful Degradation) đồng bộ với Backend:
+      // Khi dịch vụ AI Vision bị gián đoạn (timeout/5xx/mất mạng), lưu cảnh báo mềm thay vì lỗi chặn cứng
+      // để người dùng vẫn tải mặt sau và gửi hồ sơ cho Admin thẩm định thủ công.
+      const warnText =
+          'Không thể phân tích AI từ ảnh này. Vui lòng thử lại với ảnh rõ nét hơn.';
       setState(() {
         if (isFront) {
           _analyzingFront = false;
-          _aiFrontError = errText;
+          _aiFrontError = null;
+          _aiFrontServiceWarning = warnText;
         } else {
           _analyzingBack = false;
-          _aiBackError = errText;
+          _aiBackError = null;
+          _aiBackServiceWarning = warnText;
         }
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Lỗi: $errText'),
-          backgroundColor: AppColors.error,
+        const SnackBar(
+          content: Text(
+            'AI tạm thời gián đoạn — bạn vẫn có thể nộp hồ sơ để Admin xét duyệt thủ công.',
+          ),
+          backgroundColor: AppColors.textStrong,
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -1564,10 +1605,19 @@ class _DangKyHostScreenState extends ConsumerState<DangKyHostScreen> {
 
   void _handleDocumentTypeChanged(HostDocumentType? nextType) {
     if (nextType == null || nextType == _documentType) return;
+    _aiRequestEpoch++;
     setState(() {
       _documentType = nextType;
       _errorMessage = null;
       _slotErrors.clear();
+      _aiFrontResult = null;
+      _aiBackResult = null;
+      _aiFrontError = null;
+      _aiBackError = null;
+      _aiFrontServiceWarning = null;
+      _aiBackServiceWarning = null;
+      _analyzingFront = false;
+      _analyzingBack = false;
       if (nextType == HostDocumentType.passport) {
         _identityFront = null;
         _identityBack = null;
@@ -1645,6 +1695,28 @@ class _DangKyHostScreenState extends ConsumerState<DangKyHostScreen> {
   Future<void> _submitApplication() async {
     if (_submitting) return;
 
+    final authUser = ref.read(authNotifierProvider).valueOrNull;
+    if (authUser != null && authUser.isAdmin) {
+      setState(() {
+        _errorMessage =
+            'Tài khoản Quản trị viên không thể đăng ký làm Chủ nhà.';
+      });
+      return;
+    }
+    if (authUser != null && authUser.isHost && !authUser.isAdmin) {
+      setState(() {
+        _errorMessage =
+            'Tài khoản của bạn đã có quyền Chủ nhà (Host) đang hoạt động.';
+      });
+      return;
+    }
+    if (_existingApplication?.status == HostApplicationStatus.pending) {
+      setState(() {
+        _errorMessage =
+            'Bạn đang có hồ sơ đăng ký Host chờ xét duyệt. Vui lòng theo dõi tại trang Trạng thái hồ sơ.';
+      });
+      return;
+    }
     if (_existingApplication?.status == HostApplicationStatus.revoked) {
       setState(() {
         _errorMessage =
@@ -1687,16 +1759,19 @@ class _DangKyHostScreenState extends ConsumerState<DangKyHostScreen> {
     }
 
     // Tier 1 Guard: Reject invalid identity document identified by AI
+    final primarySlotKey = _documentType == HostDocumentType.passport
+        ? 'identitySingle'
+        : 'identityFront';
     if (_aiFrontError != null) {
       setState(() {
         _errorMessage = _aiFrontError;
-        _slotErrors['identityFront'] = _aiFrontError!;
+        _slotErrors[primarySlotKey] = _aiFrontError!;
       });
       await _persistDraftSafely();
       return;
     }
 
-    if (_aiBackError != null) {
+    if (_documentType != HostDocumentType.passport && _aiBackError != null) {
       setState(() {
         _errorMessage = _aiBackError;
         _slotErrors['identityBack'] = _aiBackError!;
@@ -1711,14 +1786,15 @@ class _DangKyHostScreenState extends ConsumerState<DangKyHostScreen> {
       setState(() {
         _errorMessage =
             'Tệp tải lên không phải là CCCD/Hộ chiếu hợp lệ. Vui lòng tải lên ảnh chụp giấy tờ tùy thân gốc.';
-        _slotErrors['identityFront'] =
+        _slotErrors[primarySlotKey] =
             'Tệp tải lên không phải là CCCD/Hộ chiếu hợp lệ.';
       });
       await _persistDraftSafely();
       return;
     }
 
-    if (_aiBackResult != null &&
+    if (_documentType != HostDocumentType.passport &&
+        _aiBackResult != null &&
         (!_aiBackResult!.isDocumentValid ||
             _aiBackResult!.documentType == 'unknown')) {
       setState(() {
@@ -1730,7 +1806,8 @@ class _DangKyHostScreenState extends ConsumerState<DangKyHostScreen> {
       return;
     }
 
-    if (_aiFrontResult != null &&
+    if (_documentType != HostDocumentType.passport &&
+        _aiFrontResult != null &&
         _aiBackResult != null &&
         _aiFrontResult!.isDocumentValid &&
         _aiBackResult!.isDocumentValid) {
@@ -2099,6 +2176,12 @@ class _DangKyHostScreenState extends ConsumerState<DangKyHostScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final authUser = ref.watch(authNotifierProvider).valueOrNull;
+    final isAdmin = authUser?.isAdmin == true;
+    final isAlreadyHost =
+        authUser != null && authUser.isHost && !authUser.isAdmin;
+    final hasPendingApplication =
+        _existingApplication?.status == HostApplicationStatus.pending;
     final screenWidth = MediaQuery.sizeOf(context).width;
     final horizontalPad = screenWidth < 360 ? AppSpacing.s12 : AppSpacing.s20;
 
@@ -2129,242 +2212,330 @@ class _DangKyHostScreenState extends ConsumerState<DangKyHostScreen> {
             ? const Center(
                 child: CircularProgressIndicator(color: AppColors.primary),
               )
-            : SingleChildScrollView(
-                controller: _scrollController,
-                padding: EdgeInsets.only(
-                  left: horizontalPad,
-                  right: horizontalPad,
-                  top: AppSpacing.s16,
-                  bottom:
-                      MediaQuery.viewInsetsOf(context).bottom + AppSpacing.s32,
-                ),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 760),
-                    child: Form(
-                      key: _formKey,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _buildStepProgressHeader(),
-                          const SizedBox(height: AppSpacing.s16),
-                          if (_initialLoadError != null) ...[
-                            _buildAlertBanner(
-                              key: const Key('kyc_initial_load_error_banner'),
-                              message: _initialLoadError!,
-                              borderColor: AppColors.border,
-                              bgColor: AppColors.surfaceBase,
-                              textColor: AppColors.textStrong,
-                              icon: LucideIcons.circleAlert,
-                              retryKey: const Key('kyc_initial_load_retry_btn'),
-                              onRetry: _initializeOnboardingForm,
-                            ),
-                            const SizedBox(height: AppSpacing.s16),
-                          ],
-                          if (_existingApplication != null &&
-                              _existingApplication!.status ==
-                                  HostApplicationStatus.revoked) ...[
-                            _buildAlertBanner(
-                              key: const Key('kyc_revoked_banner'),
-                              message:
-                                  'Quyền Host đã bị thu hồi (${_existingApplication!.status.labelVi}). ${_existingApplication!.rejectReason ?? ''}',
-                              borderColor: AppColors.border,
-                              bgColor: AppColors.errorSoft,
-                              textColor: AppColors.textStrong,
-                              icon: LucideIcons.shieldAlert,
-                            ),
-                            const SizedBox(height: AppSpacing.s12),
-                          ] else if (_existingApplication != null &&
-                              _existingApplication!.status ==
-                                  HostApplicationStatus.pending) ...[
-                            _buildAlertBanner(
-                              key: const Key('kyc_existing_status_banner'),
-                              message:
-                                  'Hồ sơ hiện tại: ${_existingApplication!.status.labelVi} (chờ Admin duyệt).',
-                              borderColor: AppColors.border,
-                              bgColor: AppColors.surfaceBase,
-                              textColor: AppColors.textStrong,
-                              icon: LucideIcons.clock,
-                            ),
-                            const SizedBox(height: AppSpacing.s12),
-                          ],
-                          if (_draftRestoredNotice) ...[
-                            _buildAlertBanner(
-                              key: const Key('kyc_draft_restored_banner'),
-                              message: 'Đã khôi phục bản nháp gần nhất.',
-                              borderColor: AppColors.borderSoft,
-                              bgColor: AppColors.surfaceBase,
-                              textColor: AppColors.textStrong,
-                              icon: LucideIcons.fileClock,
-                            ),
-                            const SizedBox(height: AppSpacing.s12),
-                          ],
-                          if (_errorMessage != null) ...[
-                            _buildAlertBanner(
-                              key: const Key('kyc_error_banner'),
-                              message: _errorMessage!,
-                              borderColor: AppColors.border,
-                              bgColor: AppColors.errorSoft,
-                              textColor: AppColors.textStrong,
-                              icon: LucideIcons.circleAlert,
-                              retryKey: const Key('kyc_submit_retry_btn'),
-                              onRetry: _submitting ? null : _submitApplication,
-                            ),
-                            const SizedBox(height: AppSpacing.s12),
-                          ],
-                          if (_successMessage != null) ...[
-                            _buildAlertBanner(
-                              key: const Key('kyc_success_banner'),
-                              message: _successMessage!,
-                              borderColor: AppColors.border,
-                              bgColor: AppColors.successSoft,
-                              textColor: AppColors.textStrong,
-                              icon: LucideIcons.circleCheck,
-                            ),
-                            const SizedBox(height: AppSpacing.s12),
-                          ],
-                          _buildContactSection(),
-                          const SizedBox(height: AppSpacing.s16),
-                          _buildDocumentSection(),
-                          const SizedBox(height: AppSpacing.s16),
-                          _buildPrivacyAndDraftCard(),
-                          if (_submitting && _uploadProgress != null) ...[
-                            const SizedBox(height: AppSpacing.s12),
-                            Container(
-                              key: const Key('kyc_upload_progress_card'),
-                              padding: const EdgeInsets.all(AppSpacing.s16),
-                              decoration: BoxDecoration(
-                                color: AppColors.surfaceBase,
-                                borderRadius: BorderRadius.circular(18),
-                                border: Border.all(color: AppColors.border),
+            : (isAdmin || isAlreadyHost || hasPendingApplication)
+                ? Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 560),
+                      child: Padding(
+                        padding: EdgeInsets.all(horizontalPad),
+                        child: Container(
+                          key: const Key('kyc_form_role_guard_card'),
+                          padding: const EdgeInsets.all(AppSpacing.s24),
+                          decoration: BoxDecoration(
+                            color: AppColors.surfaceBase,
+                            borderRadius: BorderRadius.circular(24),
+                            border: Border.all(color: AppColors.border),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Icon(
+                                isAdmin
+                                    ? AppSemanticIcons.adminPortal
+                                    : (isAlreadyHost
+                                        ? LucideIcons.circleCheck
+                                        : LucideIcons.clock),
+                                size: 32,
+                                color: AppColors.iconStrong,
                               ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Đang tải lên (${(_uploadProgress! * 100).toStringAsFixed(0)}%)...',
-                                    style: AppTypography.bodyMedium.copyWith(
-                                      fontWeight: FontWeight.w600,
-                                      color: AppColors.textStrong,
-                                    ),
-                                  ),
-                                  const SizedBox(height: AppSpacing.s8),
-                                  ClipRRect(
-                                    borderRadius:
-                                        BorderRadius.circular(AppRadii.pill),
-                                    child: LinearProgressIndicator(
-                                      key: const Key('kyc_upload_progress_bar'),
-                                      value: _uploadProgress,
-                                      minHeight: 6,
-                                      color: AppColors.primary,
-                                      backgroundColor: AppColors.surfaceMuted,
-                                    ),
-                                  ),
-                                ],
+                              const SizedBox(height: AppSpacing.s12),
+                              Text(
+                                isAdmin
+                                    ? 'Tài khoản Quản trị viên'
+                                    : (isAlreadyHost
+                                        ? 'Tài khoản đã là Chủ nhà (Host)'
+                                        : 'Hồ sơ đăng ký đang chờ duyệt'),
+                                textAlign: TextAlign.center,
+                                style: AppTypography.sectionHeading.copyWith(
+                                  color: AppColors.textStrong,
+                                ),
                               ),
-                            ),
-                          ],
-                          const SizedBox(height: AppSpacing.s20),
-                          Builder(
-                            builder: (context) {
-                              final hasId = _identityFront != null ||
-                                  _identitySingle != null;
-                              if (!hasId) return const SizedBox.shrink();
-
-                              final needsScan = _aiIdentityResult == null;
-                              final isInvalid = _aiIdentityResult != null &&
-                                  (!_aiIdentityResult!.isDocumentValid ||
-                                      _aiIdentityResult!.documentType ==
-                                          'unknown');
-                              final hasAiError =
-                                  _aiFrontError != null || _aiBackError != null;
-
-                              if (!needsScan && !isInvalid && !hasAiError) {
-                                return const SizedBox.shrink();
-                              }
-
-                              final bannerMessage = (_aiBackError != null &&
-                                      _aiBackError!
-                                          .contains('không trùng khớp'))
-                                  ? _aiBackError!
-                                  : (isInvalid || hasAiError)
-                                      ? 'Tệp tải lên không phải là CCCD/Hộ chiếu hợp lệ. Vui lòng tải lên ảnh chụp giấy tờ tùy thân gốc.'
-                                      : 'Vui lòng bấm "Quét AI CCCD" để kiểm tra tính hợp lệ của giấy tờ trước khi gửi hồ sơ.';
-
-                              return Padding(
-                                padding: const EdgeInsets.only(
-                                    bottom: AppSpacing.s16),
-                                child: Container(
-                                  key: const Key('kyc_submit_ai_guard_banner'),
-                                  padding: const EdgeInsets.all(AppSpacing.s12),
+                              const SizedBox(height: AppSpacing.s8),
+                              Text(
+                                isAdmin
+                                    ? 'Tài khoản Quản trị viên không sử dụng quy trình đăng ký làm Chủ nhà.'
+                                    : (isAlreadyHost
+                                        ? 'Tài khoản của bạn đã được kích hoạt quyền Chủ nhà. Bạn có thể quản lý chỗ nghỉ ngay tại Cổng Chủ nhà.'
+                                        : 'Bạn đã có một hồ sơ KYC đang chờ xét duyệt. Vui lòng theo dõi tiến độ hoặc hủy đơn cũ tại trang Trạng thái hồ sơ.'),
+                                textAlign: TextAlign.center,
+                                style: AppTypography.bodyMedium.copyWith(
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                              const SizedBox(height: AppSpacing.s20),
+                              _PillCtaButton.primary(
+                                key: const Key('kyc_form_role_guard_cta'),
+                                icon: isAdmin
+                                    ? AppSemanticIcons.adminPortal
+                                    : (isAlreadyHost
+                                        ? AppSemanticIcons.dashboard
+                                        : LucideIcons.fileSearch),
+                                label: isAdmin
+                                    ? 'Về Cổng Quản trị'
+                                    : (isAlreadyHost
+                                        ? 'Vào Cổng Chủ nhà'
+                                        : 'Xem trạng thái hồ sơ'),
+                                onPressed: () => _navigateToRoute(
+                                  context,
+                                  isAdmin
+                                      ? '/admin'
+                                      : (isAlreadyHost
+                                          ? '/chu-nha/tong-quan'
+                                          : '/tro-thanh-host/trang-thai'),
+                                  replace: true,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
+                : SingleChildScrollView(
+                    controller: _scrollController,
+                    padding: EdgeInsets.only(
+                      left: horizontalPad,
+                      right: horizontalPad,
+                      top: AppSpacing.s16,
+                      bottom: MediaQuery.viewInsetsOf(context).bottom +
+                          AppSpacing.s32,
+                    ),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 760),
+                        child: Form(
+                          key: _formKey,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              _buildStepProgressHeader(),
+                              const SizedBox(height: AppSpacing.s16),
+                              if (_initialLoadError != null) ...[
+                                _buildAlertBanner(
+                                  key: const Key(
+                                      'kyc_initial_load_error_banner'),
+                                  message: _initialLoadError!,
+                                  borderColor: AppColors.border,
+                                  bgColor: AppColors.surfaceBase,
+                                  textColor: AppColors.textStrong,
+                                  icon: LucideIcons.circleAlert,
+                                  retryKey:
+                                      const Key('kyc_initial_load_retry_btn'),
+                                  onRetry: _initializeOnboardingForm,
+                                ),
+                                const SizedBox(height: AppSpacing.s16),
+                              ],
+                              if (_existingApplication != null &&
+                                  _existingApplication!.status ==
+                                      HostApplicationStatus.revoked) ...[
+                                _buildAlertBanner(
+                                  key: const Key('kyc_revoked_banner'),
+                                  message:
+                                      'Quyền Host đã bị thu hồi (${_existingApplication!.status.labelVi}). ${_existingApplication!.rejectReason ?? ''}',
+                                  borderColor: AppColors.border,
+                                  bgColor: AppColors.errorSoft,
+                                  textColor: AppColors.textStrong,
+                                  icon: LucideIcons.shieldAlert,
+                                ),
+                                const SizedBox(height: AppSpacing.s12),
+                              ] else if (_existingApplication != null &&
+                                  _existingApplication!.status ==
+                                      HostApplicationStatus.pending) ...[
+                                _buildAlertBanner(
+                                  key: const Key('kyc_existing_status_banner'),
+                                  message:
+                                      'Hồ sơ hiện tại: ${_existingApplication!.status.labelVi} (chờ Admin duyệt).',
+                                  borderColor: AppColors.border,
+                                  bgColor: AppColors.surfaceBase,
+                                  textColor: AppColors.textStrong,
+                                  icon: LucideIcons.clock,
+                                ),
+                                const SizedBox(height: AppSpacing.s12),
+                              ],
+                              if (_draftRestoredNotice) ...[
+                                _buildAlertBanner(
+                                  key: const Key('kyc_draft_restored_banner'),
+                                  message: 'Đã khôi phục bản nháp gần nhất.',
+                                  borderColor: AppColors.borderSoft,
+                                  bgColor: AppColors.surfaceBase,
+                                  textColor: AppColors.textStrong,
+                                  icon: LucideIcons.fileClock,
+                                ),
+                                const SizedBox(height: AppSpacing.s12),
+                              ],
+                              if (_errorMessage != null) ...[
+                                _buildAlertBanner(
+                                  key: const Key('kyc_error_banner'),
+                                  message: _errorMessage!,
+                                  borderColor: AppColors.border,
+                                  bgColor: AppColors.errorSoft,
+                                  textColor: AppColors.textStrong,
+                                  icon: LucideIcons.circleAlert,
+                                  retryKey: const Key('kyc_submit_retry_btn'),
+                                  onRetry:
+                                      _submitting ? null : _submitApplication,
+                                ),
+                                const SizedBox(height: AppSpacing.s12),
+                              ],
+                              if (_successMessage != null) ...[
+                                _buildAlertBanner(
+                                  key: const Key('kyc_success_banner'),
+                                  message: _successMessage!,
+                                  borderColor: AppColors.border,
+                                  bgColor: AppColors.successSoft,
+                                  textColor: AppColors.textStrong,
+                                  icon: LucideIcons.circleCheck,
+                                ),
+                                const SizedBox(height: AppSpacing.s12),
+                              ],
+                              _buildContactSection(),
+                              const SizedBox(height: AppSpacing.s16),
+                              _buildDocumentSection(),
+                              const SizedBox(height: AppSpacing.s16),
+                              _buildPrivacyAndDraftCard(),
+                              if (_submitting && _uploadProgress != null) ...[
+                                const SizedBox(height: AppSpacing.s12),
+                                Container(
+                                  key: const Key('kyc_upload_progress_card'),
+                                  padding: const EdgeInsets.all(AppSpacing.s16),
                                   decoration: BoxDecoration(
-                                    color: const Color(0xFFFEF2F2),
-                                    borderRadius:
-                                        BorderRadius.circular(AppRadii.card),
-                                    border: Border.all(
-                                        color: const Color(0xFFFCA5A5)),
+                                    color: AppColors.surfaceBase,
+                                    borderRadius: BorderRadius.circular(18),
+                                    border: Border.all(color: AppColors.border),
                                   ),
-                                  child: Row(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      const Icon(
-                                        LucideIcons.shieldAlert,
-                                        size: 20,
-                                        color: AppColors.iconStrong,
+                                      Text(
+                                        'Đang tải lên (${(_uploadProgress! * 100).toStringAsFixed(0)}%)...',
+                                        style:
+                                            AppTypography.bodyMedium.copyWith(
+                                          fontWeight: FontWeight.w600,
+                                          color: AppColors.textStrong,
+                                        ),
                                       ),
-                                      const SizedBox(width: AppSpacing.s12),
-                                      Expanded(
-                                        child: Text(
-                                          bannerMessage,
-                                          style: AppTypography.caption.copyWith(
-                                            color: const Color(0xFF991B1B),
-                                            fontWeight: FontWeight.w600,
-                                          ),
+                                      const SizedBox(height: AppSpacing.s8),
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(
+                                            AppRadii.pill),
+                                        child: LinearProgressIndicator(
+                                          key: const Key(
+                                              'kyc_upload_progress_bar'),
+                                          value: _uploadProgress,
+                                          minHeight: 6,
+                                          color: AppColors.primary,
+                                          backgroundColor:
+                                              AppColors.surfaceMuted,
                                         ),
                                       ),
                                     ],
                                   ),
                                 ),
-                              );
-                            },
-                          ),
-                          Wrap(
-                            alignment: WrapAlignment.end,
-                            spacing: AppSpacing.s12,
-                            runSpacing: AppSpacing.s12,
-                            children: [
-                              _PillCtaButton.secondary(
-                                key: const Key('kyc_cancel_btn'),
-                                label: 'Hủy',
-                                onPressed: _submitting
-                                    ? null
-                                    : () => _navigateBackOrHome(
-                                          context,
-                                          fallbackPath: '/tro-thanh-host',
-                                        ),
+                              ],
+                              const SizedBox(height: AppSpacing.s20),
+                              Builder(
+                                builder: (context) {
+                                  final hasId = _identityFront != null ||
+                                      _identitySingle != null;
+                                  if (!hasId) return const SizedBox.shrink();
+
+                                  final needsScan = _aiIdentityResult == null;
+                                  final isInvalid = _aiIdentityResult != null &&
+                                      (!_aiIdentityResult!.isDocumentValid ||
+                                          _aiIdentityResult!.documentType ==
+                                              'unknown');
+                                  final hasAiError = _aiFrontError != null ||
+                                      _aiBackError != null;
+
+                                  if (!needsScan && !isInvalid && !hasAiError) {
+                                    return const SizedBox.shrink();
+                                  }
+
+                                  final bannerMessage = _aiFrontError ??
+                                      _aiBackError ??
+                                      (isInvalid
+                                          ? 'Tệp tải lên không phải là CCCD/Hộ chiếu hợp lệ. Vui lòng tải lên ảnh chụp giấy tờ tùy thân gốc.'
+                                          : 'Vui lòng bấm "Quét AI CCCD" để kiểm tra tính hợp lệ của giấy tờ trước khi gửi hồ sơ.');
+
+                                  return Padding(
+                                    padding: const EdgeInsets.only(
+                                        bottom: AppSpacing.s16),
+                                    child: Container(
+                                      key: const Key(
+                                          'kyc_submit_ai_guard_banner'),
+                                      padding:
+                                          const EdgeInsets.all(AppSpacing.s12),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFFEF2F2),
+                                        borderRadius: BorderRadius.circular(
+                                            AppRadii.card),
+                                        border: Border.all(
+                                            color: const Color(0xFFFCA5A5)),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          const Icon(
+                                            LucideIcons.shieldAlert,
+                                            size: 20,
+                                            color: AppColors.iconStrong,
+                                          ),
+                                          const SizedBox(width: AppSpacing.s12),
+                                          Expanded(
+                                            child: Text(
+                                              bannerMessage,
+                                              style: AppTypography.caption
+                                                  .copyWith(
+                                                color: const Color(0xFF991B1B),
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  );
+                                },
                               ),
-                              _PillCtaButton.primary(
-                                key: const Key('kyc_submit_btn'),
-                                isLoading: _submitting,
-                                icon: LucideIcons.send,
-                                label: _submitting
-                                    ? 'Đang gửi hồ sơ...'
-                                    : (_analyzingFront || _analyzingBack
-                                        ? 'AI đang quét giấy tờ...'
-                                        : 'Gửi hồ sơ'),
-                                onPressed: (_submitting ||
-                                        _analyzingFront ||
-                                        _analyzingBack)
-                                    ? null
-                                    : _submitApplication,
+                              Wrap(
+                                alignment: WrapAlignment.end,
+                                spacing: AppSpacing.s12,
+                                runSpacing: AppSpacing.s12,
+                                children: [
+                                  _PillCtaButton.secondary(
+                                    key: const Key('kyc_cancel_btn'),
+                                    label: 'Hủy',
+                                    onPressed: _submitting
+                                        ? null
+                                        : () => _navigateBackOrHome(
+                                              context,
+                                              fallbackPath: '/tro-thanh-host',
+                                            ),
+                                  ),
+                                  _PillCtaButton.primary(
+                                    key: const Key('kyc_submit_btn'),
+                                    isLoading: _submitting,
+                                    icon: LucideIcons.send,
+                                    label: _submitting
+                                        ? 'Đang gửi hồ sơ...'
+                                        : (_analyzingFront || _analyzingBack
+                                            ? 'AI đang quét giấy tờ...'
+                                            : 'Gửi hồ sơ'),
+                                    onPressed: (_submitting ||
+                                            _analyzingFront ||
+                                            _analyzingBack)
+                                        ? null
+                                        : _submitApplication,
+                                  ),
+                                ],
                               ),
                             ],
                           ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ),
       ),
     );
   }
@@ -2873,8 +3044,8 @@ class _DangKyHostScreenState extends ConsumerState<DangKyHostScreen> {
         _documentType.requiresFrontAndBack &&
         (_identityFront == null ||
             _aiFrontError != null ||
-            _aiFrontResult == null ||
-            !_aiFrontResult!.isDocumentValid);
+            (_aiFrontServiceWarning == null &&
+                (_aiFrontResult == null || !_aiFrontResult!.isDocumentValid)));
 
     return Material(
       color: Colors.transparent,
@@ -3093,10 +3264,25 @@ class _DangKyHostScreenState extends ConsumerState<DangKyHostScreen> {
                                 : 'Quét AI CCCD',
                             onPressed: _submitting || _analyzingAi
                                 ? null
-                                : () => _analyzeCccdWithAi(
+                                : () {
+                                    final isFrontSlot =
+                                        slotKey == 'identityFront' ||
+                                            slotKey == 'identitySingle';
+                                    final shouldForceRescan = isFrontSlot
+                                        ? (_aiFrontError != null ||
+                                            _aiFrontServiceWarning != null ||
+                                            _aiFrontResult == null ||
+                                            !_aiFrontResult!.isDocumentValid)
+                                        : (_aiBackError != null ||
+                                            _aiBackServiceWarning != null ||
+                                            _aiBackResult == null ||
+                                            !_aiBackResult!.isDocumentValid);
+                                    _analyzeCccdWithAi(
                                       pickedFile,
                                       slotKey: slotKey,
-                                    ),
+                                      force: shouldForceRescan,
+                                    );
+                                  },
                           ),
                         _PillCtaButton.secondary(
                           key: Key('kyc_remove_btn_$slotKey'),
@@ -3267,12 +3453,93 @@ class _DangKyHostScreenState extends ConsumerState<DangKyHostScreen> {
                   ),
                 ),
               ],
+              if ((slotKey == 'identityFront' || slotKey == 'identitySingle') &&
+                  _aiFrontError == null &&
+                  _aiFrontServiceWarning != null) ...[
+                const SizedBox(height: AppSpacing.s8),
+                Container(
+                  key: const Key('kyc_front_ai_warning_card'),
+                  padding: const EdgeInsets.all(AppSpacing.s12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFFBEB),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFFCD34D)),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(
+                        LucideIcons.triangleAlert,
+                        size: 16,
+                        color: Color(0xFFB45309),
+                      ),
+                      const SizedBox(width: AppSpacing.s8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _aiFrontServiceWarning!,
+                              style: AppTypography.caption.copyWith(
+                                color: const Color(0xFF92400E),
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Bạn vẫn có thể tiếp tục tải ảnh và gửi hồ sơ để Admin xét duyệt thủ công.',
+                              style: AppTypography.caption.copyWith(
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              if (slotKey == 'identityBack' &&
+                  _aiBackError == null &&
+                  _aiBackServiceWarning != null) ...[
+                const SizedBox(height: AppSpacing.s8),
+                Container(
+                  key: const Key('kyc_back_ai_warning_card'),
+                  padding: const EdgeInsets.all(AppSpacing.s12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFFBEB),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFFCD34D)),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(
+                        LucideIcons.triangleAlert,
+                        size: 16,
+                        color: Color(0xFFB45309),
+                      ),
+                      const SizedBox(width: AppSpacing.s8),
+                      Expanded(
+                        child: Text(
+                          _aiBackServiceWarning!,
+                          style: AppTypography.caption.copyWith(
+                            color: const Color(0xFF92400E),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               if (slotKey == 'identityBack' &&
                   _documentType.requiresFrontAndBack &&
                   (_identityFront == null ||
                       _aiFrontError != null ||
-                      _aiFrontResult == null ||
-                      !_aiFrontResult!.isDocumentValid)) ...[
+                      (_aiFrontServiceWarning == null &&
+                          (_aiFrontResult == null ||
+                              !_aiFrontResult!.isDocumentValid)))) ...[
                 const SizedBox(height: AppSpacing.s8),
                 Container(
                   key: const Key('kyc_back_slot_step_notice'),
@@ -3300,11 +3567,13 @@ class _DangKyHostScreenState extends ConsumerState<DangKyHostScreen> {
                 ),
               ],
               if ((slotKey == 'identityFront' || slotKey == 'identitySingle') &&
+                  pickedFile != null &&
                   _aiIdentityResult != null &&
                   _aiIdentityResult!.isDocumentValid &&
                   _aiFrontError == null)
                 _buildAiExtractionCard(_aiIdentityResult!),
               if (slotKey == 'identityBack' &&
+                  pickedFile != null &&
                   _aiBackResult != null &&
                   _aiBackResult!.isDocumentValid &&
                   (_aiBackError == null ||
@@ -3817,22 +4086,35 @@ class _TrangThaiHostScreenState extends ConsumerState<TrangThaiHostScreen>
       final repo = ref.read(hostOnboardingViewModelProvider);
       final record = await repo.getMyApplicationRecord();
       if (!mounted) return;
-      final fallbackSubmitted =
-          ref.read(hostOnboardingViewModelProvider).lastSubmittedApplication;
-      HostApplicationRecord? effectiveRecord = record ?? fallbackSubmitted;
-      if (effectiveRecord != null &&
-          fallbackSubmitted != null &&
-          effectiveRecord.status == HostApplicationStatus.approved &&
-          (effectiveRecord.reviewedAt == null ||
-              effectiveRecord.reviewedAt!.trim().isEmpty)) {
-        effectiveRecord = fallbackSubmitted;
+      // Giải thuật xử lý bản ghi nộp tạm chống che lấp trạng thái đã hủy/đã duyệt:
+      // - Khi máy chủ trả về bản ghi thực (`record != null`), xóa ngay bản ghi tạm để luôn hiển thị dữ liệu máy chủ.
+      // - Khi máy chủ trả `null` ngay sau lúc vừa bấm nộp đơn (eventual consistency), chỉ tiêu thụ bản ghi tạm đúng 1 lần
+      //   (đã kẹp qua `resolvePostSubmitStatus` chống tự thăng hạng `approved`) rồi xóa sạch để các lần làm mới sau không bị kẹt trạng thái cũ.
+      final pendingFallback = repo.lastSubmittedApplication;
+      repo.setLastSubmittedApplication(null);
+      HostApplicationRecord? resolvedRecord = record ??
+          pendingFallback?.copyWith(
+            status: HostOnboardingErrorClassifier.resolvePostSubmitStatus(
+              pendingFallback,
+            ),
+          );
+      if (resolvedRecord != null &&
+          pendingFallback != null &&
+          resolvedRecord.status == HostApplicationStatus.approved &&
+          (resolvedRecord.reviewedAt == null ||
+              resolvedRecord.reviewedAt!.trim().isEmpty)) {
+        resolvedRecord = pendingFallback.copyWith(
+          status: HostOnboardingErrorClassifier.resolvePostSubmitStatus(
+            pendingFallback,
+          ),
+        );
       }
-      if (effectiveRecord?.status == HostApplicationStatus.approved) {
+      if (resolvedRecord?.status == HostApplicationStatus.approved) {
         await repo.refreshApprovedHostSession();
         if (!mounted) return;
       }
       setState(() {
-        _record = effectiveRecord;
+        _record = resolvedRecord;
         _loading = false;
       });
     } catch (e) {
@@ -3860,8 +4142,8 @@ class _TrangThaiHostScreenState extends ConsumerState<TrangThaiHostScreen>
       context: context,
       builder: (dialogCtx) => AlertDialog(
         key: const Key('confirm_cancel_application_dialog'),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
+        shape: const RoundedRectangleBorder(
+          borderRadius: AppRadii.roundedModal,
         ),
         title: Row(
           children: [
@@ -3916,7 +4198,9 @@ class _TrangThaiHostScreenState extends ConsumerState<TrangThaiHostScreen>
     });
 
     try {
-      await ref.read(hostOnboardingViewModelProvider).cancelApplication();
+      final vm = ref.read(hostOnboardingViewModelProvider);
+      await vm.cancelApplication();
+      vm.setLastSubmittedApplication(null);
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -3955,11 +4239,19 @@ class _TrangThaiHostScreenState extends ConsumerState<TrangThaiHostScreen>
   @override
   Widget build(BuildContext context) {
     final authUser = ref.watch(authNotifierProvider).valueOrNull;
+    final isAdmin = authUser?.isAdmin == true;
+    final isHostByRole =
+        authUser != null && authUser.isHost && !authUser.isAdmin;
     final isRevokedToGuest = authUser != null &&
         !authUser.isHost &&
         !authUser.roles.contains('host');
-    final isActuallyHost = !isRevokedToGuest;
     final status = _record?.status ?? HostApplicationStatus.none;
+    final effectiveStatus =
+        isHostByRole ? HostApplicationStatus.approved : status;
+    final isActuallyHost = isHostByRole ||
+        (effectiveStatus == HostApplicationStatus.approved &&
+            !isRevokedToGuest &&
+            !isAdmin);
     final screenWidth = MediaQuery.sizeOf(context).width;
     final horizontalPad = screenWidth < 360 ? AppSpacing.s12 : AppSpacing.s20;
 
@@ -4030,9 +4322,10 @@ class _TrangThaiHostScreenState extends ConsumerState<TrangThaiHostScreen>
                         ],
                         _buildStatusSummaryCard(
                           context,
-                          status,
+                          effectiveStatus,
                           _record,
                           isActuallyHost: isActuallyHost,
+                          isAdmin: isAdmin,
                         ),
                         if (_record != null &&
                             status != HostApplicationStatus.none) ...[
@@ -4053,13 +4346,19 @@ class _TrangThaiHostScreenState extends ConsumerState<TrangThaiHostScreen>
     HostApplicationStatus status,
     HostApplicationRecord? record, {
     bool isActuallyHost = false,
+    bool isAdmin = false,
   }) {
     IconData icon = LucideIcons.fileQuestion;
     String headline = 'Chưa có hồ sơ đăng ký Host';
     String description =
         'Bạn chưa gửi hồ sơ xác minh danh tính (KYC). Hãy hoàn tất biểu mẫu đăng ký để bắt đầu cho thuê chỗ nghỉ.';
 
-    if (status == HostApplicationStatus.pending) {
+    if (isAdmin) {
+      icon = AppSemanticIcons.adminPortal;
+      headline = 'Tài khoản Quản trị viên';
+      description =
+          'Tài khoản Quản trị viên không tham gia quy trình đăng ký Chủ nhà.';
+    } else if (status == HostApplicationStatus.pending) {
       icon = LucideIcons.clock;
       headline = 'Hồ sơ đang chờ xét duyệt';
       description =
@@ -4185,7 +4484,17 @@ class _TrangThaiHostScreenState extends ConsumerState<TrangThaiHostScreen>
             spacing: AppSpacing.s12,
             runSpacing: AppSpacing.s12,
             children: [
-              if (status == HostApplicationStatus.approved && isActuallyHost)
+              if (isAdmin)
+                _PillCtaButton.primary(
+                  key: const Key('status_open_admin_portal_btn'),
+                  icon: AppSemanticIcons.adminPortal,
+                  label: 'Về Cổng Quản trị',
+                  onPressed: () =>
+                      _navigateToRoute(context, '/admin', replace: true),
+                ),
+              if (!isAdmin &&
+                  status == HostApplicationStatus.approved &&
+                  isActuallyHost)
                 _PillCtaButton.primary(
                   key: const Key('status_open_host_portal_btn'),
                   icon: AppSemanticIcons.dashboard,
@@ -4193,10 +4502,12 @@ class _TrangThaiHostScreenState extends ConsumerState<TrangThaiHostScreen>
                   onPressed: () =>
                       _navigateToRoute(context, '/host', replace: true),
                 ),
-              if (status == HostApplicationStatus.none ||
-                  status == HostApplicationStatus.rejected ||
-                  status == HostApplicationStatus.supplementRequired ||
-                  (status == HostApplicationStatus.approved && !isActuallyHost))
+              if (!isAdmin &&
+                  (status == HostApplicationStatus.none ||
+                      status == HostApplicationStatus.rejected ||
+                      status == HostApplicationStatus.supplementRequired ||
+                      (status == HostApplicationStatus.approved &&
+                          !isActuallyHost)))
                 _PillCtaButton.primary(
                   key: const Key('status_resubmit_btn'),
                   icon: LucideIcons.fileEdit,
@@ -4209,7 +4520,7 @@ class _TrangThaiHostScreenState extends ConsumerState<TrangThaiHostScreen>
                   onPressed: () =>
                       _navigateToRoute(context, '/tro-thanh-host/dang-ky'),
                 ),
-              if (status == HostApplicationStatus.pending)
+              if (!isAdmin && status == HostApplicationStatus.pending)
                 _PillCtaButton.secondary(
                   key: const Key('status_cancel_application_btn'),
                   icon: LucideIcons.trash2,
@@ -4565,11 +4876,11 @@ class _StepPillChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppRadii.pill),
         onTap: onTap,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 36),
+          constraints: const BoxConstraints(minHeight: AppSpacing.touchMin),
           child: Container(
             padding: const EdgeInsets.symmetric(
               horizontal: AppSpacing.s12,
-              vertical: 6,
+              vertical: AppSpacing.s8,
             ),
             decoration: BoxDecoration(
               color: bgColor,

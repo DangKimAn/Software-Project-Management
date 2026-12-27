@@ -225,7 +225,10 @@ class _ContactScreenState extends ConsumerState<ContactScreen> {
               onPressed: () => context.push('/tim-kiem'),
               style: TextButton.styleFrom(
                 foregroundColor: AppColors.textStrong,
-                minimumSize: const Size(48, 36),
+                minimumSize: const Size(
+                  AppSpacing.touchTarget,
+                  AppSpacing.touchTarget,
+                ),
                 padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
               ),
               icon: const Icon(

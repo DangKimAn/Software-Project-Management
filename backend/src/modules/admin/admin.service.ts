@@ -9,10 +9,11 @@ import {
 import { sanitizeText } from "../../common/sanitization";
 import sequelize from "../../config/database";
 import Amenity from "../../models/amenity";
+import Booking from "../../models/booking";
 import Listing, { ListingDocument } from "../../models/listing";
 import { Op, type Transaction } from "sequelize";
 import User from "../../models/user";
-import type { AuthenticatedUser } from "../auth/auth.service";
+import { getUserRoles, type AuthenticatedUser } from "../auth/auth.service";
 import { writeAuditLog } from "../../services/audit-log.service";
 import { isHostVerifiedForPublishing } from "../host-kyc/host-status-sync.service";
 import {
@@ -197,6 +198,11 @@ export const approveAdminListing = async (
             throw new ApiError(409, "Listing is not pending approval");
         }
 
+        const hostUser = await User.findById(Number(listing.hostId));
+        if (!hostUser || hostUser.status !== "active" || Boolean(hostUser.deletedAt)) {
+            throw new ApiError(422, "Host account is not active");
+        }
+
         if (!(await isHostVerifiedForPublishing(Number(listing.hostId), transaction))) {
             throw new ApiError(422, "Host must be verified before listing can be published");
         }
@@ -244,8 +250,8 @@ export const rejectAdminListing = async (
     admin: AuthenticatedUser,
     input: RejectListingInput,
     context: AdminListingActionContext = {},
-) =>
-    sequelize.transaction(async (transaction) => {
+) => {
+    const result = await sequelize.transaction(async (transaction) => {
         assertCanModerateListings(admin);
 
         const listing = await getListingOrThrow(listingId, transaction);
@@ -287,17 +293,19 @@ export const rejectAdminListing = async (
             transaction,
         });
         await notifyListingRejected(listing.listingId, transaction);
-        const rejectedHostId = Number(listing.hostId);
-        setImmediate(() => {
-            enqueueHostSheetSyncJobSafe({
-                hostUserId: rejectedHostId,
-                jobType: "listing_updated",
-                listingId: listing.listingId,
-            });
-        });
 
         return serializeAdminListing(listing);
     });
+
+    // Đẩy tác vụ đồng bộ Google Sheet SAU KHI giao dịch DB đã COMMIT thành công.
+    enqueueHostSheetSyncJobSafe({
+        hostUserId: Number(result.hostId),
+        jobType: "listing_updated",
+        listingId: Number(result.listingId),
+    });
+
+    return result;
+};
 
 /**
  * Giải thuật chuyển nhượng quyền sở hữu chỗ nghỉ sang tài khoản Chủ nhà mới bởi Quản trị viên:
@@ -324,9 +332,31 @@ export const transferAdminListingHost = async (
             return serializeAdminListing(listing);
         }
 
-        const targetHost = await User.findByPk(newHostId, { transaction });
-        if (!targetHost || targetHost.status !== "active") {
+        const targetHost = await User.findById(newHostId);
+        if (!targetHost || targetHost.status !== "active" || Boolean(targetHost.deletedAt)) {
             throw new ApiError(404, "Target host account not found or inactive");
+        }
+
+        const targetRoles = await getUserRoles(newHostId, transaction);
+        if (!targetRoles.includes("host")) {
+            throw new ApiError(422, "Target account does not have the host role");
+        }
+        if (
+            (listing.status === "active" || listing.status === "pending_approval") &&
+            !(await isHostVerifiedForPublishing(newHostId, transaction))
+        ) {
+            throw new ApiError(422, "Target host must be verified before receiving an active listing");
+        }
+
+        const activeBookings = await Booking.count({
+            where: {
+                listingId: listing.listingId,
+                status: ["pending_payment", "paid", "confirmed", "checked_in"],
+            },
+            transaction,
+        });
+        if (activeBookings > 0) {
+            throw new ApiError(409, "Cannot transfer listing ownership while active bookings exist");
         }
 
         listing.hostId = Number(newHostId);

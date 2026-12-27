@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hotel_booking_flutter/core/security/url_security_validator.dart';
 import 'package:hotel_booking_flutter/core/storage/preferences_service.dart';
 import 'package:hotel_booking_flutter/features/auth/domain/entities/auth_session.dart';
 import 'package:hotel_booking_flutter/features/auth/domain/entities/user.dart';
@@ -800,6 +801,78 @@ void main() {
 
       tester.view.physicalSize = const Size(1024, 768);
       await tester.pumpAndSettle();
+    });
+  });
+
+  group('MoMo Sandbox Payment Contract & Amount Limits', () {
+    test(
+        'getPaymentMethods parses MoMo minAmount/maxAmount, createPayment supports momo, and UrlSecurityValidator accepts test-payment.momo.vn',
+        () async {
+      Map<String, dynamic>? capturedPostBody;
+      final dio = _createMockDio((options) async {
+        if (options.path == '/api/payments/methods' &&
+            options.method == 'GET') {
+          return _jsonResponse({
+            'success': true,
+            'data': {
+              'items': [
+                {'method': 'vnpay', 'available': true, 'label': 'VNPay'},
+                {
+                  'method': 'momo',
+                  'available': true,
+                  'label': 'MoMo',
+                  'minAmount': 1000,
+                  'maxAmount': 50000000,
+                },
+              ],
+            },
+          });
+        }
+        if (options.path == '/api/payments' && options.method == 'POST') {
+          capturedPostBody = Map<String, dynamic>.from(options.data as Map);
+          return _jsonResponse({
+            'success': true,
+            'data': {
+              'paymentId': 9901,
+              'bookingId': 51,
+              'method': 'momo',
+              'paymentStatus': 'pending',
+              'paymentResultStatus': 'pending',
+              'amount': 2500000,
+              'provider': 'momo',
+              'providerTxnRef': 'TPV9901_1798342477000_a1b2c3',
+              'paymentUrl':
+                  'https://test-payment.momo.vn/v2/gateway/pay?t=TU9NT3xUUFY5OTAx',
+            },
+          });
+        }
+        throw AssertionError('Unexpected request: ${options.path}');
+      });
+
+      final repo = BookingRepositoryImpl(dio);
+      final methods = await repo.getPaymentMethods();
+      final momoMeta = methods.firstWhere((m) => m.method == 'momo');
+
+      expect(momoMeta.available, isTrue);
+      expect(momoMeta.minAmount, 1000);
+      expect(momoMeta.maxAmount, 50000000);
+      expect(momoMeta.supportsAmount(500), isFalse);
+      expect(momoMeta.supportsAmount(2500000), isTrue);
+      expect(momoMeta.supportsAmount(50000000), isTrue);
+      expect(momoMeta.supportsAmount(60000000), isFalse);
+
+      final session = await repo.createPayment(
+        bookingId: '51',
+        method: 'momo',
+      );
+      expect(capturedPostBody, {'bookingId': 51, 'method': 'momo'});
+      expect(session.method, 'momo');
+      expect(session.paymentStatus, 'pending');
+      expect(session.providerTxnRef, 'TPV9901_1798342477000_a1b2c3');
+      expect(
+        UrlSecurityValidator.isValidPaymentGatewayUrl(session.paymentUrl ?? ''),
+        isTrue,
+      );
     });
   });
 }

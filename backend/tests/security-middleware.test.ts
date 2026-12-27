@@ -114,20 +114,20 @@ describe("Security middleware", () => {
         assert.equal(denied.body.code, "FORBIDDEN");
     });
 
-    it("sanitizes text fields without altering secrets", () => {
+    it("sanitizes dangerous script/control chars without corrupting plain JSON text or secrets", () => {
         const sanitized = sanitizePayload({
-            title: "<script>alert(1)</script>",
+            title: "<script>alert(1)</script>Villa A & B",
             password: "<b>KeepRawPassword1</b>",
             nested: {
-                comment: "Nice & <b>clean</b>",
+                comment: "O'Connor's villa & clean\u0000text",
             },
         });
 
         assert.deepEqual(sanitized, {
-            title: "&lt;script&gt;alert(1)&lt;/script&gt;",
+            title: "Villa A & B",
             password: "<b>KeepRawPassword1</b>",
             nested: {
-                comment: "Nice &amp; &lt;b&gt;clean&lt;/b&gt;",
+                comment: "O'Connor's villa & cleantext",
             },
         });
     });
@@ -352,9 +352,9 @@ describe("Security middleware", () => {
     });
 
     it("strips prototype-pollution keys, enforces payload depth limit, and skips signed payment webhooks", () => {
-        const raw = JSON.parse('{"title":"<b>Villa</b>","__proto__":{"polluted":true},"constructor":{"bad":1}}');
+        const raw = JSON.parse('{"title":"<script>x()</script>Villa & Spa","__proto__":{"polluted":true},"constructor":{"bad":1}}');
         const cleaned = sanitizePayload(raw) as Record<string, unknown>;
-        assert.equal(cleaned.title, "&lt;b&gt;Villa&lt;/b&gt;");
+        assert.equal(cleaned.title, "Villa & Spa");
         assert.equal(Object.prototype.hasOwnProperty.call(cleaned, "__proto__"), false);
         assert.equal(Object.prototype.hasOwnProperty.call(cleaned, "constructor"), false);
 

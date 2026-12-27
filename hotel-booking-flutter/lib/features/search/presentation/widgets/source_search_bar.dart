@@ -5,12 +5,14 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../app/di/providers.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_spacing.dart';
+import '../../../../app/theme/app_typography.dart';
 import '../../../../core/date/booking_date.dart';
 import '../../../../l10n/l10n.dart';
 
 import '../../../../shared/animations/source_animations.dart';
 import '../../../../shared/widgets/app_semantic_icons.dart';
-import '../../../../shared/widgets/vung_tau_map_picker.dart';
+import '../../../../shared/constants/vung_tau_location_groups.dart';
 import '../../../villas/domain/entities/villa.dart';
 
 /// Thanh tìm kiếm trung tâm đa chế độ thích ứng bố cục di động, thanh điều hướng ghim và màn hình rộng.
@@ -72,16 +74,12 @@ class _SourceSearchBarState extends ConsumerState<SourceSearchBar> {
 
   String _locationSummary(VillaFilterState filter, {String locale = 'vi'}) {
     if (filter.locationGroup != null && filter.locationGroup!.isNotEmpty) {
-      final match = VungTauMapConstants.findLocationGroup(filter.locationGroup);
+      final match =
+          VungTauLocationGroups.findLocationGroup(filter.locationGroup);
       if (match != null) return match.label;
     }
     if (filter.searchQuery.trim().isNotEmpty) {
       return filter.searchQuery.trim();
-    }
-    if (filter.lat != null && filter.lng != null) {
-      if (locale == 'en') return 'Map location (${filter.radius ?? 800}m)';
-      if (locale == 'ko') return '지도 위치 (${filter.radius ?? 800}m)';
-      return 'Vị trí bản đồ (${filter.radius ?? 800}m)';
     }
     if (locale == 'en') return 'Where to?';
     if (locale == 'ko') return '어디로 여행가세요?';
@@ -621,7 +619,6 @@ String _normalizeViSearch(String input) {
 class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
   late int _activeTab;
   late TextEditingController _queryCtrl;
-  bool _showMapPicker = false;
   bool _selectingCheckOut = false;
   late int _calendarMonth;
   late int _calendarYear;
@@ -633,7 +630,6 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
     _activeTab = widget.initialTab;
     final filter = ref.read(villaFilterProvider);
     _queryCtrl = TextEditingController(text: filter.searchQuery);
-    _showMapPicker = filter.lat != null && filter.lng != null;
     // Giải thuật đồng bộ tháng/năm mở đầu bộ chọn lịch theo múi giờ Việt Nam (Asia/Ho_Chi_Minh, UTC+7):
     final now = BookingDate.todayVn();
     _calendarMonth = filter.checkIn?.month ?? now.month;
@@ -673,16 +669,12 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
   String? _activeLocationBadge(VillaFilterState filter,
       {String locale = 'vi'}) {
     if (filter.locationGroup != null && filter.locationGroup!.isNotEmpty) {
-      final match = VungTauMapConstants.findLocationGroup(filter.locationGroup);
+      final match =
+          VungTauLocationGroups.findLocationGroup(filter.locationGroup);
       if (match != null) return match.label;
     }
     if (filter.searchQuery.trim().isNotEmpty) {
       return filter.searchQuery.trim();
-    }
-    if (filter.lat != null && filter.lng != null) {
-      if (locale == 'en') return 'Near me (${filter.radius ?? 800}m)';
-      if (locale == 'ko') return '내 주변 (${filter.radius ?? 800}m)';
-      return 'Gần tôi (${filter.radius ?? 800}m)';
     }
     return null;
   }
@@ -786,13 +778,11 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
   void _clearLocationOnly() {
     setState(() {
       _queryCtrl.clear();
-      _showMapPicker = false;
     });
     ref.read(villaFilterProvider.notifier).update(
           (s) => s.copyWith(
             searchQuery: '',
             clearLocationGroup: true,
-            clearGeo: true,
             page: 1,
           ),
         );
@@ -1079,7 +1069,6 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
                               onPressed: () {
                                 setState(() {
                                   _queryCtrl.clear();
-                                  _showMapPicker = false;
                                   _selectingCheckOut = false;
                                 });
                                 ref.read(villaFilterProvider.notifier).state =
@@ -1227,63 +1216,8 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
     );
   }
 
-  Widget _buildQuickActionPill({
-    required IconData icon,
-    required String label,
-    required bool active,
-    required VoidCallback onTap,
-  }) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 48),
-          child: Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-            decoration: BoxDecoration(
-              color: active ? AppColors.brandSoft : AppColors.surfaceBase,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: active ? AppColors.primary : AppColors.border,
-                width: active ? 1.4 : 1.0,
-              ),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  icon,
-                  size: 15,
-                  color: AppColors.iconStrong,
-                ),
-                const SizedBox(width: 7),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-                      color: AppColors.textPrimary,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _buildLocationTab(VillaFilterState filter, List<String> history) {
-    final isGeoActive = filter.lat != null && filter.lng != null;
-    const allGroups = VungTauMapConstants.locationGroups;
+    const allGroups = VungTauLocationGroups.locationGroups;
     final trimmedQuery = _queryCtrl.text.trim();
     final filteredGroups = trimmedQuery.isEmpty
         ? allGroups
@@ -1444,108 +1378,17 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
             ),
           ),
         ],
-        const SizedBox(height: 10),
-
-        // Quick Actions: Gần tôi & Chọn trên bản đồ
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final nearPill = _buildQuickActionPill(
-              icon: LucideIcons.navigation,
-              label: 'Gần tôi (800m)',
-              active: isGeoActive,
-              onTap: () {
-                if (isGeoActive) {
-                  ref.read(villaFilterProvider.notifier).update(
-                        (s) => s.copyWith(clearGeo: true, page: 1),
-                      );
-                  setState(() => _showMapPicker = false);
-                } else {
-                  ref.read(villaFilterProvider.notifier).update(
-                        (s) => s.copyWith(
-                          lat: VungTauMapConstants.defaultLat,
-                          lng: VungTauMapConstants.defaultLng,
-                          radius: VungTauMapConstants.defaultRadiusMeters,
-                          clearLocationGroup: true,
-                          page: 1,
-                        ),
-                      );
-                  setState(() => _showMapPicker = true);
-                }
-              },
-            );
-            final mapPill = _buildQuickActionPill(
-              icon: LucideIcons.map,
-              label: _showMapPicker ? 'Ẩn bản đồ' : 'Chọn trên bản đồ',
-              active: _showMapPicker,
-              onTap: () => setState(() => _showMapPicker = !_showMapPicker),
-            );
-
-            if (constraints.maxWidth >= 312 && textScale <= 1.22) {
-              return Row(
-                children: [
-                  Expanded(flex: 10, child: nearPill),
-                  const SizedBox(width: 8),
-                  Expanded(flex: 12, child: mapPill),
-                ],
-              );
-            }
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                nearPill,
-                const SizedBox(height: 8),
-                mapPill,
-              ],
-            );
-          },
-        ),
-
-        if (_showMapPicker) ...[
-          const SizedBox(height: 12),
-          VungTauMapPicker(
-            initialLat: filter.lat ?? VungTauMapConstants.defaultLat,
-            initialLng: filter.lng ?? VungTauMapConstants.defaultLng,
-            radiusMeters:
-                filter.radius ?? VungTauMapConstants.defaultRadiusMeters,
-            height: 250,
-            onLocationChanged: (lat, lng, label) {
-              ref.read(villaFilterProvider.notifier).update(
-                    (s) => s.copyWith(
-                      lat: lat,
-                      lng: lng,
-                      radius:
-                          s.radius ?? VungTauMapConstants.defaultRadiusMeters,
-                      clearLocationGroup: true,
-                      page: 1,
-                    ),
-                  );
-            },
-            onRadiusChanged: (radius) {
-              ref.read(villaFilterProvider.notifier).update(
-                    (s) => s.copyWith(
-                      lat: s.lat ?? VungTauMapConstants.defaultLat,
-                      lng: s.lng ?? VungTauMapConstants.defaultLng,
-                      radius: radius,
-                      clearLocationGroup: true,
-                      page: 1,
-                    ),
-                  );
-            },
-          ),
-        ],
-
         // Search History (`searchHistoryStorage.ts`)
         if (history.isNotEmpty) ...[
           const SizedBox(height: 18),
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Tìm kiếm gần đây',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13.5,
+                  style: AppTypography.titleSmall.copyWith(
                     fontWeight: FontWeight.w700,
                     color: AppColors.textPrimary,
                   ),
@@ -1555,22 +1398,24 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
                 onPressed: () =>
                     ref.read(searchHistoryProvider.notifier).clear(),
                 style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  minimumSize: const Size(48, 40),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.s12,
+                  ),
+                  minimumSize: const Size(
+                    AppSpacing.touchTarget,
+                    AppSpacing.touchMin,
+                  ),
                 ),
-                child: const Text(
+                child: Text(
                   'Xóa',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
+                  style: AppTypography.labelMedium.copyWith(
                     color: AppColors.textSecondary,
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: AppSpacing.s8),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -1588,7 +1433,9 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
                   children: [
                     InkWell(
                       onTap: () {
-                        setState(() => _queryCtrl.text = term);
+                        setState(() {
+                          _queryCtrl.text = term;
+                        });
                         ref.read(villaFilterProvider.notifier).update(
                               (s) => s.copyWith(
                                 searchQuery: term,
@@ -1786,7 +1633,6 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
                   (s) => s.copyWith(
                     locationGroup: group.key,
                     searchQuery: '',
-                    clearGeo: true,
                     page: 1,
                   ),
                 );
@@ -1909,6 +1755,7 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
               checkIn: computed.checkIn,
               checkOut: computed.checkOut,
               exactnessDays: 0,
+              page: 1,
             ),
           );
     } else if (nextMode == 'flexible') {
@@ -1921,6 +1768,7 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
               checkIn: computed.checkIn,
               checkOut: computed.checkOut,
               exactnessDays: 0,
+              page: 1,
             ),
           );
     } else {
@@ -1939,6 +1787,7 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
               selectedMonths: const [],
               checkIn: nextIn,
               checkOut: nextOut,
+              page: 1,
             ),
           );
     }
@@ -1946,10 +1795,11 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
 
   Widget _buildDateTab(VillaFilterState filter) {
     final mode = filter.dateMode == 'months' ? 'months' : 'dates';
-    // Giải thuật xác định danh sách tháng khả dụng theo múi giờ Việt Nam (Asia/Ho_Chi_Minh, UTC+7):
+    // Giải thuật liệt kê 12 tháng luân phiên tính từ tháng hiện tại theo múi giờ Việt Nam (hỗ trợ chọn Tháng 12 -> Tháng 1 năm sau):
     final currentMonth = BookingDate.todayVn().month;
     final availableMonths = [
-      for (int m = currentMonth; m <= 12; m++) m,
+      for (int offset = 0; offset < 12; offset++)
+        ((currentMonth - 1 + offset) % 12) + 1,
     ];
     final today = BookingDate.todayVn();
     final wd = today.toDateTime().weekday;
@@ -2396,12 +2246,21 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
               final selected = filter.selectedMonths.contains(m);
               return InkWell(
                 onTap: () {
-                  final next = [...filter.selectedMonths]
-                    ..removeWhere((item) => item < currentMonth);
+                  final next = [...filter.selectedMonths];
                   if (selected) {
                     next.remove(m);
                   } else {
                     next.add(m);
+                  }
+                  if (next.isEmpty) {
+                    ref.read(villaFilterProvider.notifier).update(
+                          (s) => s.copyWith(
+                            selectedMonths: const [],
+                            clearDates: true,
+                            page: 1,
+                          ),
+                        );
+                    return;
                   }
                   final computed = SearchDateModeHelper.computeForMonths(next);
                   ref.read(villaFilterProvider.notifier).update(
@@ -2409,6 +2268,7 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
                           selectedMonths: computed.months,
                           checkIn: computed.checkIn,
                           checkOut: computed.checkOut,
+                          page: 1,
                         ),
                       );
                 },
@@ -2519,6 +2379,7 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
               children: nextChildren,
               infants: nextInfants,
               pets: nextPets,
+              page: 1,
             ),
           );
     }
@@ -3366,8 +3227,8 @@ class _StayFilterModalSheetState extends ConsumerState<_StayFilterModalSheet> {
                                     propertyType: _propertyType,
                                     priceMin: minP > 500000 ? minP : null,
                                     priceMax: maxP < 20000000 ? maxP : null,
-                                    clearPrice:
-                                        minP <= 500000 && maxP >= 20000000,
+                                    clearPriceMin: minP <= 500000,
+                                    clearPriceMax: maxP >= 20000000,
                                     bedrooms: _bedrooms,
                                     beds: _beds,
                                     bathrooms: _bathrooms,

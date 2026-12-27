@@ -164,6 +164,11 @@ class _BookingDateRangePickerState extends State<BookingDateRangePicker> {
         widget.initialCheckOut != oldWidget.initialCheckOut) {
       _checkIn = widget.initialCheckIn;
       _checkOut = widget.initialCheckOut;
+      // Dịch chuyển tháng hiển thị khi ngày nhận phòng mới từ bên ngoài rơi vào tháng khác.
+      if (widget.initialCheckIn != oldWidget.initialCheckIn &&
+          _checkIn != null) {
+        _currentMonth = DateTime(_checkIn!.year, _checkIn!.month);
+      }
     }
   }
 
@@ -521,17 +526,20 @@ class _BookingDateRangePickerState extends State<BookingDateRangePicker> {
     Color textColor = AppColors.textStrong;
     TextDecoration? textDecoration;
 
-    if (isCheckIn || isCheckOut) {
+    // Giải thuật ưu tiên hiển thị trạng thái bất khả dụng trước màu chọn Coral:
+    // Nếu một ô rơi vào ngày quá khứ hoặc đêm đã kín phòng (không phải biên trả phòng hợp lệ),
+    // luôn hiển thị màu mờ / gạch ngang thay vì tô nền Coral đánh lừa người dùng rằng ngày vẫn còn trống.
+    if (isPast) {
+      textColor = AppColors.textTertiary;
+    } else if (isBooked || isBlockedAfterBooked) {
+      textColor = AppColors.textTertiary;
+      textDecoration = TextDecoration.lineThrough;
+    } else if (isCheckIn || isCheckOut) {
       cellBg = AppColors.primary;
       textColor = Colors.white;
     } else if (isInRange) {
       cellBg = _rangeHighlightColor;
       textColor = AppColors.primary;
-    } else if (isPast) {
-      textColor = AppColors.textTertiary;
-    } else if (isBooked || isBlockedAfterBooked) {
-      textColor = AppColors.textTertiary;
-      textDecoration = TextDecoration.lineThrough;
     }
 
     final isSelectedEnd = isCheckIn || isCheckOut;

@@ -87,6 +87,7 @@ class PushNotificationService {
   bool _localNotificationsReady = false;
 
   String? _activeUserId;
+  bool _activeUserIsAdmin = false;
   String? _currentFcmToken;
   String? _lastSyncedUserId;
   String? _lastSyncedToken;
@@ -199,8 +200,19 @@ class PushNotificationService {
       if (_markIfDuplicate(dedupeKey)) return;
 
       final content = (msgMap['content'] ?? msgMap['body'] ?? '').toString();
+      final convMap = payload['conversation'] is Map
+          ? Map<String, dynamic>.from(payload['conversation'] as Map)
+          : const <String, dynamic>{};
+      final hostUserId = (convMap['hostUserId'] ?? '').toString().trim();
+      final isRecipientHost =
+          hostUserId.isNotEmpty && hostUserId == _activeUserId;
+      // Giải thuật định tuyến thông báo tin nhắn theo vai trò người nhận (`admin` -> `/admin/tin-nhan`,
+      // `host` -> `/host/tin-nhan`, `guest` -> `/tin-nhan`) tránh bị Route Guard chặn khi Admin nhận chat hỗ trợ.
+      final baseRoute = _activeUserIsAdmin
+          ? '/admin/tin-nhan'
+          : (isRecipientHost ? '/host/tin-nhan' : '/tin-nhan');
       final route =
-          convId.isNotEmpty ? '/tin-nhan?conversationId=$convId' : '/tin-nhan';
+          convId.isNotEmpty ? '$baseRoute?conversationId=$convId' : baseRoute;
       final encodedPayload = jsonEncode(<String, dynamic>{
         'route': route,
       });
@@ -307,7 +319,9 @@ class PushNotificationService {
   }
 
   void _handleForegroundFcmMessage(RemoteMessage message) {
-    if (_isDisposed) return;
+    if (_isDisposed || _activeUserId == null || _activeUserId!.isEmpty) {
+      return;
+    }
 
     if (!_foregroundPushController.isClosed) {
       _foregroundPushController.add(null);
@@ -457,14 +471,19 @@ class PushNotificationService {
   }
 
   /// Synchronizes the active authenticated user's FCM token with Backend.
-  Future<void> syncAuthenticatedUser(String? userId) async {
+  Future<void> syncAuthenticatedUser(
+    String? userId, {
+    bool isAdmin = false,
+  }) async {
     if (_isDisposed) return;
     final normalizedUser = userId?.trim();
     if (normalizedUser == null || normalizedUser.isEmpty) {
       _activeUserId = null;
+      _activeUserIsAdmin = false;
       return;
     }
     _activeUserId = normalizedUser;
+    _activeUserIsAdmin = isAdmin;
     await _registerTokenIfNeeded(normalizedUser);
   }
 

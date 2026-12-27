@@ -1,3 +1,4 @@
+import compression from "compression";
 import cors from "cors";
 import cookieParser from "cookie-parser";
 import "dotenv/config";
@@ -68,6 +69,14 @@ export const createApp = () => {
     app.use(requestLogger);
     app.use(securityHeaders());
     app.use(cors(getCorsOptions()));
+    // Giải thuật nén luồng HTTP (Gzip/Deflate Response Compression) ngưỡng 1 KB:
+    // Giảm 75–88% dung lượng payload JSON (đặc biệt `/api/listings`, `/api/blogs`, báo cáo Host/Admin)
+    // mà giữ nguyên 100% hợp đồng API và tương thích mọi trình khách Mobile/Web.
+    app.use(
+        compression({
+            threshold: 1024,
+        }),
+    );
     app.use(getGlobalRateLimiter());
     app.use(express.json({ limit: env.requestBodyLimit }));
     app.use(express.urlencoded({ extended: true, limit: env.requestBodyLimit, parameterLimit: 100 }));

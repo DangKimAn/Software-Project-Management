@@ -183,8 +183,14 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
             newPassword: newPassword,
           );
       if (mounted) {
+        _resendTimer?.cancel();
+        _resendTimer = null;
+        _otpController.clear();
+        _newPasswordController.clear();
+        _confirmPasswordController.clear();
         setState(() {
           _isLoading = false;
+          _errorMessage = null;
           _step = _ForgotStep.success;
         });
       }
@@ -219,7 +225,16 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
           onPressed: () {
             if (_isLoading) return;
             if (_step == _ForgotStep.otp) {
-              setState(() => _step = _ForgotStep.request);
+              _resendTimer?.cancel();
+              _resendTimer = null;
+              _otpController.clear();
+              _newPasswordController.clear();
+              _confirmPasswordController.clear();
+              setState(() {
+                _errorMessage = null;
+                _fieldErrors = {};
+                _step = _ForgotStep.request;
+              });
             } else if (context.canPop()) {
               context.pop();
             } else {

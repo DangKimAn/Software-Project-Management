@@ -345,9 +345,9 @@ void main() {
       expect(submitRect.bottom, greaterThan(844 - 68));
       expect(submitRect.height, greaterThanOrEqualTo(48));
 
-      // Quick actions & curated Vung Tau destination cards with street hints
-      expect(find.text('Gần tôi (800m)'), findsOneWidget);
-      expect(find.text('Chọn trên bản đồ'), findsOneWidget);
+      // Curated Vung Tau destination cards with street hints (map search removed)
+      expect(find.text('Gần tôi (800m)'), findsNothing);
+      expect(find.text('Chọn trên bản đồ'), findsNothing);
       expect(find.text('Khu vực nổi bật'), findsOneWidget);
       expect(find.text('Bãi Sau'), findsOneWidget);
       expect(find.text('Thùy Vân · Phan Chu Trinh'), findsOneWidget);

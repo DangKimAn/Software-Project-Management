@@ -27,7 +27,6 @@ router.get("/public/*key", proxyPublicR2Object);
 
 router.use(authenticate, requireActiveUser);
 
-const allowedFolders = ["listings", "avatars", "verifications", "misc", "chat"];
 const allowedContentTypes = [
     "image/jpeg",
     "image/png",

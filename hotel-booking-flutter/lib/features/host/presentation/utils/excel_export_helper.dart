@@ -15,13 +15,15 @@ String escapeCsvField(String value) {
   return normalized;
 }
 
-/// Build UTF-8 BOM CSV bytes so Microsoft Excel opens Vietnamese text cleanly.
-List<int> buildBookingsCsvBytes(List<List<String>> rows) {
+/// Giải thuật xây dựng luồng byte CSV kèm UTF-8 BOM dưới dạng `Uint8List` chuẩn
+/// để Web Blob không chuyển mảng byte thành chuỗi ngăn cách dấu phẩy và Excel mở đúng dấu tiếng Việt.
+Uint8List buildBookingsCsvBytes(List<List<String>> rows) {
   final buffer = StringBuffer();
   for (final row in rows) {
     buffer.writeln(row.map(escapeCsvField).join(','));
   }
-  return <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(buffer.toString())];
+  return Uint8List.fromList(
+      <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(buffer.toString())]);
 }
 
 /// Trigger browser/platform download for exported Excel-compatible CSV data.
@@ -31,6 +33,14 @@ Future<bool> exportCsvFile({
 }) {
   final bytes = buildBookingsCsvBytes(rows);
   return platform.downloadCsvBytes(bytes, fileName);
+}
+
+/// Tải xuống tệp PDF nhị phân đã lấy qua kênh xác thực Header (ví dụ Giấy phép KD KYC) trên trình duyệt Web.
+Future<bool> exportPdfBytesFile({
+  required Uint8List bytes,
+  required String fileName,
+}) {
+  return platform.downloadPdfBytes(bytes, fileName);
 }
 
 /// Structured row model for standard booking Excel (.xlsx) export.
@@ -300,14 +310,12 @@ List<int> buildBookingsXlsxBytes({
       '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
       '</Types>';
 
-  const rootRelsXml =
-      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+  const rootRelsXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
       '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
       '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
       '</Relationships>';
 
-  const workbookXml =
-      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+  const workbookXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
       '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
       'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
       '<sheets><sheet name="Danh sách đặt phòng" sheetId="1" r:id="rId1"/></sheets>'
@@ -320,8 +328,7 @@ List<int> buildBookingsXlsxBytes({
       '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
       '</Relationships>';
 
-  const stylesXml =
-      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+  const stylesXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
       '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
       '<numFmts count="1">'
       '<numFmt numFmtId="164" formatCode="#,##0"/>'
@@ -395,7 +402,8 @@ List<int> buildRevenueReportXlsxBytes({
   required String periodLabel,
   required String exportedAt,
   required List<({String label, String value, String note})> kpis,
-  required List<({String name, String revenueText, int sharePercent})> topVillas,
+  required List<({String name, String revenueText, int sharePercent})>
+      topVillas,
   List<({String label, String grossText, String hostText, String bookingsText})>
       seriesRows = const [],
 }) {
@@ -460,14 +468,12 @@ List<int> buildRevenueReportXlsxBytes({
       '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
       '</Types>';
 
-  const rootRelsXml =
-      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+  const rootRelsXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
       '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
       '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
       '</Relationships>';
 
-  const workbookXml =
-      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+  const workbookXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
       '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
       'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
       '<sheets><sheet name="Báo cáo doanh thu" sheetId="1" r:id="rId1"/></sheets>'
@@ -480,8 +486,7 @@ List<int> buildRevenueReportXlsxBytes({
       '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
       '</Relationships>';
 
-  const stylesXml =
-      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+  const stylesXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
       '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
       '<fonts count="5">'
       '<font><sz val="11"/><color rgb="FF111827"/><name val="Calibri"/></font>'
@@ -533,7 +538,8 @@ Future<bool> exportRevenueReportXlsxFile({
   required String periodLabel,
   required String exportedAt,
   required List<({String label, String value, String note})> kpis,
-  required List<({String name, String revenueText, int sharePercent})> topVillas,
+  required List<({String name, String revenueText, int sharePercent})>
+      topVillas,
   List<({String label, String grossText, String hostText, String bookingsText})>
       seriesRows = const [],
   required String fileName,
@@ -650,7 +656,8 @@ List<List<String>> buildRevenueReportCsvRows({
   required String periodLabel,
   required String exportedAt,
   required List<({String label, String value, String note})> kpis,
-  required List<({String name, String revenueText, int sharePercent})> topVillas,
+  required List<({String name, String revenueText, int sharePercent})>
+      topVillas,
   List<({String label, String grossText, String hostText, String bookingsText})>
       seriesRows = const [],
 }) {
@@ -670,7 +677,12 @@ List<List<String>> buildRevenueReportCsvRows({
   if (seriesRows.isNotEmpty) {
     rows
       ..add(const [])
-      ..add(['CHI TIẾT THEO MỐC THỜI GIAN', 'DOANH THU GỘP', 'THỰC NHẬN', 'SỐ ĐƠN'])
+      ..add([
+        'CHI TIẾT THEO MỐC THỜI GIAN',
+        'DOANH THU GỘP',
+        'THỰC NHẬN',
+        'SỐ ĐƠN'
+      ])
       ..addAll(seriesRows.map(
         (s) => [s.label, s.grossText, s.hostText, s.bookingsText],
       ));
@@ -684,7 +696,8 @@ String buildRevenueReportPrintHtml({
   required String periodLabel,
   required String exportedAt,
   required List<({String label, String value, String note})> kpis,
-  required List<({String name, String revenueText, int sharePercent})> topVillas,
+  required List<({String name, String revenueText, int sharePercent})>
+      topVillas,
   List<({String label, String grossText, String hostText, String bookingsText})>
       seriesRows = const [],
 }) {

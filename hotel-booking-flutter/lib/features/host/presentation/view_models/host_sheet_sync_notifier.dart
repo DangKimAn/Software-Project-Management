@@ -78,6 +78,7 @@ const Object _sentinel = Object();
 /// 3. Hỗ trợ làm mới nền (`loadStatus(silent: true)`) phục vụ polling trạng thái mà không bật lại màn hình chờ `isInitialLoading`.
 class HostSheetSyncNotifier extends StateNotifier<HostSheetSyncViewState> {
   final HostRepository _repository;
+  bool _hasActiveLogFilter = false;
 
   /// Khởi tạo `HostSheetSyncNotifier` và tự động tải trạng thái đồng bộ ban đầu trong microtask nếu `autoLoad == true`.
   HostSheetSyncNotifier(this._repository, {bool autoLoad = true})
@@ -99,11 +100,15 @@ class HostSheetSyncNotifier extends StateNotifier<HostSheetSyncViewState> {
     try {
       final payload = await _repository.getHostSheetSyncStatus();
       if (!mounted) return;
+      // Giải thuật bảo toàn bộ lọc nhật ký đang tìm kiếm khi polling nền (`silent: true`):
+      // Chỉ ghi đè `searchedLogs` bằng `recentLogs` nếu người dùng không áp dụng từ khóa/mã căn lọc.
       state = state.copyWith(
         isInitialLoading: false,
         statusPayload: payload,
         loadError: null,
-        searchedLogs: payload.recentLogs,
+        searchedLogs: (silent && _hasActiveLogFilter)
+            ? state.searchedLogs
+            : payload.recentLogs,
       );
     } catch (error) {
       if (!mounted) return;
@@ -338,9 +343,12 @@ class HostSheetSyncNotifier extends StateNotifier<HostSheetSyncViewState> {
     try {
       final payload = await _repository.disconnectHostSheet();
       if (!mounted) return false;
+      _hasActiveLogFilter = false;
       state = state.copyWith(
         activeAction: null,
         statusPayload: payload,
+        searchedLogs: const [],
+        logsError: null,
         actionSuccessMessage:
             'Đã ngắt kết nối Google Sheets. Toàn bộ đơn đặt phòng và khóa lịch trên ứng dụng vẫn được giữ nguyên.',
       );
@@ -406,6 +414,8 @@ class HostSheetSyncNotifier extends StateNotifier<HostSheetSyncViewState> {
     int? listingId,
   }) async {
     if (!mounted) return;
+    _hasActiveLogFilter =
+        (search != null && search.trim().isNotEmpty) || listingId != null;
     state = state.copyWith(
       isLoadingLogs: true,
       logsError: null,

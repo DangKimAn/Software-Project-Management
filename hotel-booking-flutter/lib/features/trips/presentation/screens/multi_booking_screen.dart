@@ -44,8 +44,12 @@ class _MultiBookingScreenState extends ConsumerState<MultiBookingScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // Giải thuật tiết kiệm vòng dựng hình theo vòng đời hiển thị (`TickerMode-aware Countdown`):
+    // Chỉ cập nhật bộ đếm ngược mỗi giây khi thực sự có đơn đặt phòng mới tạo và màn hình đang hiển thị.
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted && _createdBookings.isNotEmpty) {
+      if (mounted &&
+          _createdBookings.isNotEmpty &&
+          TickerMode.valuesOf(context).enabled) {
         setState(() {});
       }
     });
@@ -126,14 +130,13 @@ class _MultiBookingScreenState extends ConsumerState<MultiBookingScreen>
 
   Map<int, String> _validateQueueItems(List<BookingQueueItem> queue) {
     final errors = <int, String>{};
-    // Giải thuật khóa ngày quá khứ theo múi giờ Việt Nam (Asia/Ho_Chi_Minh, UTC+7) thay vì giờ máy thiết bị:
-    final now = BookingDate.todayVn();
-    final today = DateTime(now.year, now.month, now.day);
+    // Giải thuật kiểm tra khoảng ngày lưu trú bằng BookingDate (thuần lịch theo múi giờ Việt Nam, không lệch DST):
+    final today = BookingDate.todayVn();
 
     for (var i = 0; i < queue.length; i++) {
       final item = queue[i];
-      final checkIn = DateTime.tryParse(item.checkIn ?? '');
-      final checkOut = DateTime.tryParse(item.checkOut ?? '');
+      final checkIn = BookingDate.tryParse(item.checkIn);
+      final checkOut = BookingDate.tryParse(item.checkOut);
       if (checkIn == null || checkOut == null) {
         errors[i] = 'Vui lòng chọn ngày nhận phòng và trả phòng hợp lệ.';
         continue;
@@ -142,7 +145,7 @@ class _MultiBookingScreenState extends ConsumerState<MultiBookingScreen>
         errors[i] = 'Ngày nhận phòng không được ở trong quá khứ.';
         continue;
       }
-      final nights = checkOut.difference(checkIn).inDays;
+      final nights = checkIn.differenceInNights(checkOut);
       if (nights < 1) {
         errors[i] = 'Ngày trả phòng phải sau ngày nhận phòng ít nhất 1 đêm.';
         continue;
@@ -1034,6 +1037,7 @@ class BookingResultCard extends StatelessWidget {
     final isPaid = booking.status == 'paid' ||
         booking.status == 'confirmed' ||
         booking.status == 'checked_in' ||
+        booking.status == 'checked_out' ||
         booking.status == 'completed';
 
     return Padding(

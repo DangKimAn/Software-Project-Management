@@ -749,10 +749,15 @@ class BlogPost {
     final blocks = BlogContentSanitizer.parseRichBlocks(rawContent);
     final contentText = BlogContentSanitizer.blocksToPlainText(blocks);
 
-    final mins = (json['readTimeMinutes'] as num?)?.toInt() ?? 5;
     final rawReadTime = BlogContentSanitizer.sanitizePlainText(
       json['readTime']?.toString(),
     );
+    final parsedMinutesFromText =
+        int.tryParse(RegExp(r'(\d+)').firstMatch(rawReadTime)?.group(1) ?? '');
+    final mins = (json['readTimeMinutes'] as num?)?.toInt() ??
+        ((parsedMinutesFromText != null && parsedMinutesFromText > 0)
+            ? parsedMinutesFromText
+            : 5);
     final readTimeStr = rawReadTime.isNotEmpty ? rawReadTime : '$mins phút đọc';
 
     final rawCategory = BlogContentSanitizer.sanitizePlainText(

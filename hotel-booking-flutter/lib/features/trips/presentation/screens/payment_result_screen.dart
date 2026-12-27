@@ -85,6 +85,31 @@ class _PaymentResultScreenState extends ConsumerState<PaymentResultScreen>
   }
 
   @override
+  void didUpdateWidget(covariant PaymentResultScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.bookingId != widget.bookingId ||
+        oldWidget.paymentId != widget.paymentId ||
+        oldWidget.status != widget.status) {
+      _pollTimer?.cancel();
+      _paymentRecord = null;
+      _bookingRecord = null;
+      _verificationError = null;
+      final rawInitial = widget.status.trim().toLowerCase();
+      _effectiveStatus = (rawInitial == 'paid' ||
+              rawInitial == 'success' ||
+              rawInitial == 'confirmed' ||
+              rawInitial.isEmpty)
+          ? 'pending'
+          : rawInitial;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _verifyTransaction(resetPollCount: true);
+        }
+      });
+    }
+  }
+
+  @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _pollTimer?.cancel();
@@ -95,7 +120,7 @@ class _PaymentResultScreenState extends ConsumerState<PaymentResultScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
       if (_effectiveStatus == 'pending' || _effectiveStatus == 'unverified') {
-        _verifyTransaction(resetPollCount: false);
+        _verifyTransaction(resetPollCount: true);
       }
     }
   }
@@ -217,7 +242,10 @@ class _PaymentResultScreenState extends ConsumerState<PaymentResultScreen>
 
     if (resolvedStatus == 'paid' ||
         resolvedStatus == 'refund_pending' ||
-        resolvedStatus == 'refunded') {
+        resolvedStatus == 'refunded' ||
+        resolvedStatus == 'expired' ||
+        resolvedStatus == 'cancelled' ||
+        resolvedStatus == 'failed') {
       ref.invalidate(myBookingsProvider);
       if (bookingIdToLookup.isNotEmpty) {
         ref.invalidate(bookingDetailProvider(bookingIdToLookup));
@@ -339,7 +367,9 @@ class _PaymentResultScreenState extends ConsumerState<PaymentResultScreen>
 
     final canRetryPayment = (_effectiveStatus == 'failed' ||
             _effectiveStatus == 'cancelled' ||
-            _effectiveStatus == 'pending') &&
+            _effectiveStatus == 'pending' ||
+            (_effectiveStatus == 'unverified' &&
+                _bookingRecord?.canPayNow == true)) &&
         effectiveBookingId.isNotEmpty &&
         (_bookingRecord == null || _bookingRecord!.canPayNow);
 

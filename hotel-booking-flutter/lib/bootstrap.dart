@@ -5,6 +5,7 @@ import 'app/app.dart';
 import 'app/di/providers.dart';
 import 'core/config/app_config.dart';
 import 'core/logging/app_logger.dart';
+import 'core/media/app_media_helper.dart';
 import 'core/storage/preferences_service.dart';
 
 /// Khởi tạo hạ tầng cốt lõi, kiểm định an toàn cấu hình và khởi chạy ứng dụng Flutter.
@@ -19,6 +20,13 @@ import 'core/storage/preferences_service.dart';
 ///    với `preferencesServiceProvider` đã được ghi đè bằng thể hiện vừa khởi tạo.
 Future<void> bootstrap({String? expectedEnvironment}) async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Giải thuật giới hạn bộ nhớ đệm hình ảnh toàn cục (Bounded ImageCache Tuning):
+  // Khóa trần 180 ảnh / 96 MB giúp giữ trọn các ảnh vừa cuộn qua trên Trang chủ và Tìm kiếm trong RAM
+  // (không bị giải mã lại khi cuộn ngược), đồng thời chống tràn bộ nhớ trên thiết bị tầm trung.
+  AppMediaHelper.configureImageCacheBounds(
+    maximumSize: 180,
+    maximumSizeBytes: 96 * 1024 * 1024,
+  );
 
   final resolvedExpectedEnv = AppConfig.resolveExpectedEnvironment(
     explicitExpectedEnvironment: expectedEnvironment,

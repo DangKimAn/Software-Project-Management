@@ -304,6 +304,7 @@ class AuthRepositoryImpl implements AuthRepository {
         },
       );
       final body = response.data;
+      DioClient.unwrapEnvelope(body);
       final data = (body?['data'] as Map<String, dynamic>?) ?? body ?? {};
       final userJson = (data['user'] as Map<String, dynamic>?) ?? data;
       return User.fromJson(userJson);
@@ -326,6 +327,7 @@ class AuthRepositoryImpl implements AuthRepository {
         },
       );
       final body = response.data;
+      DioClient.unwrapEnvelope(body);
       final data = (body?['data'] as Map<String, dynamic>?) ?? body ?? {};
       final userJson = (data['user'] as Map<String, dynamic>?) ?? data;
       return User.fromJson(userJson);

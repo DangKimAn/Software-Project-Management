@@ -8,48 +8,88 @@ void main() {
     final maxMonth = DateTime(2026, 12, 1);
     final today = DateTime(2026, 12, 1);
 
-    test('isReportMonthDisabled locks months before host join and future months', () {
-      expect(isReportMonthDisabled(2026, 9, minMonth: minMonth, maxMonth: maxMonth), isTrue);
-      expect(isReportMonthDisabled(2025, 12, minMonth: minMonth, maxMonth: maxMonth), isTrue);
-      expect(isReportMonthDisabled(2026, 10, minMonth: minMonth, maxMonth: maxMonth), isFalse);
-      expect(isReportMonthDisabled(2026, 11, minMonth: minMonth, maxMonth: maxMonth), isFalse);
-      expect(isReportMonthDisabled(2026, 12, minMonth: minMonth, maxMonth: maxMonth), isFalse);
-      expect(isReportMonthDisabled(2027, 1, minMonth: minMonth, maxMonth: maxMonth), isTrue);
+    test(
+        'isReportMonthDisabled locks months before host join and future months',
+        () {
+      expect(
+          isReportMonthDisabled(2026, 9,
+              minMonth: minMonth, maxMonth: maxMonth),
+          isTrue);
+      expect(
+          isReportMonthDisabled(2025, 12,
+              minMonth: minMonth, maxMonth: maxMonth),
+          isTrue);
+      expect(
+          isReportMonthDisabled(2026, 10,
+              minMonth: minMonth, maxMonth: maxMonth),
+          isFalse);
+      expect(
+          isReportMonthDisabled(2026, 11,
+              minMonth: minMonth, maxMonth: maxMonth),
+          isFalse);
+      expect(
+          isReportMonthDisabled(2026, 12,
+              minMonth: minMonth, maxMonth: maxMonth),
+          isFalse);
+      expect(
+          isReportMonthDisabled(2027, 1,
+              minMonth: minMonth, maxMonth: maxMonth),
+          isTrue);
     });
 
-    test('isReportQuarterDisabled locks quarters before host join and future quarters', () {
-      expect(isReportQuarterDisabled(2026, 3, minMonth: minMonth, maxMonth: maxMonth), isTrue);
-      expect(isReportQuarterDisabled(2026, 4, minMonth: minMonth, maxMonth: maxMonth), isFalse);
-      expect(isReportQuarterDisabled(2027, 1, minMonth: minMonth, maxMonth: maxMonth), isTrue);
+    test(
+        'isReportQuarterDisabled locks quarters before host join and future quarters',
+        () {
+      expect(
+          isReportQuarterDisabled(2026, 3,
+              minMonth: minMonth, maxMonth: maxMonth),
+          isTrue);
+      expect(
+          isReportQuarterDisabled(2026, 4,
+              minMonth: minMonth, maxMonth: maxMonth),
+          isFalse);
+      expect(
+          isReportQuarterDisabled(2027, 1,
+              minMonth: minMonth, maxMonth: maxMonth),
+          isTrue);
     });
 
     test('isReportYearDisabled locks years outside host range', () {
-      expect(isReportYearDisabled(2025, minMonth: minMonth, maxMonth: maxMonth), isTrue);
-      expect(isReportYearDisabled(2026, minMonth: minMonth, maxMonth: maxMonth), isFalse);
-      expect(isReportYearDisabled(2027, minMonth: minMonth, maxMonth: maxMonth), isTrue);
+      expect(isReportYearDisabled(2025, minMonth: minMonth, maxMonth: maxMonth),
+          isTrue);
+      expect(isReportYearDisabled(2026, minMonth: minMonth, maxMonth: maxMonth),
+          isFalse);
+      expect(isReportYearDisabled(2027, minMonth: minMonth, maxMonth: maxMonth),
+          isTrue);
     });
 
-    test('isReportWeekDisabled locks weeks before host join and future weeks', () {
+    test('isReportWeekDisabled locks weeks before host join and future weeks',
+        () {
       // Week ending 2026-09-27 is before minMonth 2026-10-01
       expect(
-        isReportWeekDisabled(DateTime(2026, 9, 21), minMonth: minMonth, today: today),
+        isReportWeekDisabled(DateTime(2026, 9, 21),
+            minMonth: minMonth, today: today),
         isTrue,
       );
       // Current week 2026-11-30..2026-12-06 starts on 2026-11-30 <= today (2026-12-01)
       expect(
-        isReportWeekDisabled(DateTime(2026, 11, 30), minMonth: minMonth, today: today),
+        isReportWeekDisabled(DateTime(2026, 11, 30),
+            minMonth: minMonth, today: today),
         isFalse,
       );
       // Future week starting 2026-12-07 > today (2026-12-01)
       expect(
-        isReportWeekDisabled(DateTime(2026, 12, 7), minMonth: minMonth, today: today),
+        isReportWeekDisabled(DateTime(2026, 12, 7),
+            minMonth: minMonth, today: today),
         isTrue,
       );
     });
   });
 
   group('computeHostReportPeriodMetrics', () {
-    test('calculates ADR, occupancy, net profit, margin and top villas within [fromDay, toDay]', () {
+    test(
+        'calculates ADR, occupancy, net profit, margin and top villas within [fromDay, toDay]',
+        () {
       const report = HostRevenueReport(
         grossRevenue: 10000000,
         hostRevenue: 9100000,
@@ -113,8 +153,9 @@ void main() {
 
       expect(metrics.totalNights, equals(5));
       expect(metrics.adr, equals(2000000.0)); // 10,000,000 / 5
-      expect(metrics.netProfit, equals(9000000.0)); // 9,100,000 - 100,000
-      expect(metrics.marginPercent, equals(90)); // 9,000,000 / 10,000,000
+      // Backend đã trừ hoàn tiền & phí sàn vào hostRevenue, không trừ lặp refundedAmount.
+      expect(metrics.netProfit, equals(9100000.0));
+      expect(metrics.marginPercent, equals(91)); // 9,100,000 / 10,000,000
       // 5 nights / (2 listings * 30 days) = 8.333...%
       expect(metrics.occupancyPercent, closeTo(8.33, 0.01));
       expect(metrics.topVillas.first.title, equals('Villa Biển'));

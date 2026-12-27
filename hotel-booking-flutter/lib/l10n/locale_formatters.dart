@@ -363,19 +363,36 @@ abstract final class LocaleFormatters {
       );
     }
 
-    final isNetworkOrOffline = isOfflineFlag ||
-        typeName.contains('NetworkFailure') ||
-        typeName.contains('OfflineFailure') ||
-        typeName.contains('TimeoutFailure') ||
+    // Tách biệt lỗi mất kết nối thực sự của thiết bị (`isOffline: true`) với lỗi hạ tầng kết nối
+    // (TLS/Certificate, DNS, ConnectionRefused, Timeout) để không đổ lỗi sai cho mạng người dùng.
+    final isTransportInfraError = typeName.contains('TimeoutFailure') ||
         typeName.contains('DnsFailure') ||
         typeName.contains('ConnectionRefusedFailure') ||
         typeName.contains('CertificateFailure') ||
-        typeName.contains('SocketException') ||
-        code == 'NETWORK_ERROR' ||
-        code == 'NETWORK_OFFLINE' ||
         code == 'DNS_FAILURE' ||
         code == 'CONNECTION_REFUSED' ||
+        code == 'TLS_ERROR' ||
+        code == 'CERTIFICATE_ERROR' ||
         code.contains('TIMEOUT');
+    if (isTransportInfraError && !isOfflineFlag) {
+      return LocalizedErrorCopy(
+        title: effectiveL10n.errorOccurred,
+        message: normalizeLanguageCode(localeCode) == 'vi' &&
+                message.trim().isNotEmpty
+            ? message
+            : effectiveL10n.errorTryAgain,
+        retryLabel: effectiveL10n.ctaRetry,
+        isOffline: false,
+        isServerError: false,
+      );
+    }
+
+    final isNetworkOrOffline = isOfflineFlag ||
+        typeName.contains('NetworkFailure') ||
+        typeName.contains('OfflineFailure') ||
+        typeName.contains('SocketException') ||
+        code == 'NETWORK_ERROR' ||
+        code == 'NETWORK_OFFLINE';
     if (isNetworkOrOffline) {
       return LocalizedErrorCopy(
         title: effectiveL10n.errorOfflineTitle,

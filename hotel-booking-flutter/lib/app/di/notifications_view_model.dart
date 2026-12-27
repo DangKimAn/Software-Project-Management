@@ -195,17 +195,20 @@ class NotificationsNotifier extends StateNotifier<NotificationsState> {
   }
 }
 
-/// Provider toàn cục quản lý trạng thái thông báo của người dùng hiện tại, tự động phản ứng khi đổi phiên xác thực.
+/// Provider toàn cục quản lý trạng thái thông báo của người dùng hiện tại, chỉ dựng lại khi đổi tài khoản (`userId`)
+/// để tránh xóa trắng chuông thông báo mỗi lần đổi avatar/hồ sơ hay quay lại ứng dụng.
 final notificationsProvider =
     StateNotifierProvider<NotificationsNotifier, NotificationsState>((ref) {
   final client = ref.watch(dioClientProvider);
   final socket = ref.watch(socketServiceProvider);
-  final user = ref.watch(authNotifierProvider).valueOrNull;
+  final userId = ref.watch(
+    authNotifierProvider.select((state) => state.valueOrNull?.id),
+  );
   final isTest =
       WidgetsBinding.instance.runtimeType.toString().contains('Test');
   return NotificationsNotifier(
     client,
-    user != null,
+    userId != null && userId.isNotEmpty,
     socket.onNotificationNew,
     socketService: socket,
     enablePolling: !isTest,

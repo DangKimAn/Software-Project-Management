@@ -9,7 +9,7 @@ import { getEnv } from "./config/env";
 import { logger } from "./config/logger";
 import "./models";
 import { ensureRuntimeSchema } from "./scripts/ensure-runtime-schema";
-import { initializeSocket } from "./socket/socket";
+import { closeSocketServer, initializeSocket } from "./socket/socket";
 import {
     startPaymentExpirationSweep,
     stopPaymentExpirationSweep,
@@ -21,40 +21,54 @@ import {
 
 type ExitProcess = (code: number) => never | void;
 const HOST = process.env.HOST || "0.0.0.0";
+let activeShutdownPromise: Promise<void> | null = null;
 
 /**
  * Giải thuật đóng máy chủ êm ái (Graceful Shutdown) khi nhận tín hiệu hệ điều hành (`SIGTERM`/`SIGINT`):
- * - Ngừng nhận kết nối HTTP mới, dừng các tiến trình nền thu hồi giữ chỗ và đồng bộ Google Sheets, sau đó đóng bể kết nối MySQL trước khi thoát tiến trình.
+ * - Khóa chống tái nhập (`activeShutdownPromise`) để ngăn chạy kép khi nhận nhiều tín hiệu liên tiếp.
+ * - Đóng máy chủ Socket.IO trước (tránh gọi kép `server.close()`), dừng các tiến trình nền thu hồi giữ chỗ và đồng bộ Google Sheets, sau đó đóng bể kết nối MySQL trước khi thoát tiến trình.
  */
 export const shutdownServer = async (
     server: Server | undefined,
     signal: NodeJS.Signals,
     exitProcess: ExitProcess = (code) => process.exit(code),
 ) => {
-    logger.info("Shutdown signal received", { signal });
-
-    try {
-        if (server) {
-            await new Promise<void>((resolve, reject) => {
-                server.close((error) => {
-                    if (error) {
-                        reject(error);
-                        return;
-                    }
-
-                    resolve();
-                });
-            });
-        }
-        stopPaymentExpirationSweep();
-        stopHostSheetSyncWorker();
-        await sequelize.close();
-        logger.info("Shutdown complete", { signal });
-        exitProcess(0);
-    } catch (error) {
-        logger.error("Shutdown failed", error, { signal });
-        exitProcess(1);
+    if (activeShutdownPromise) {
+        logger.warn("Shutdown already in progress, ignoring duplicate signal", { signal });
+        return activeShutdownPromise;
     }
+
+    activeShutdownPromise = (async () => {
+        logger.info("Shutdown signal received", { signal });
+
+        try {
+            const closedViaSocket = await closeSocketServer();
+            if (server && (!closedViaSocket || server.listening)) {
+                await new Promise<void>((resolve, reject) => {
+                    server.close((error) => {
+                        if (error && (error as NodeJS.ErrnoException).code !== "ERR_SERVER_NOT_RUNNING") {
+                            reject(error);
+                            return;
+                        }
+
+                        resolve();
+                    });
+                });
+            }
+            stopPaymentExpirationSweep();
+            stopHostSheetSyncWorker();
+            await sequelize.close();
+            logger.info("Shutdown complete", { signal });
+            exitProcess(0);
+        } catch (error) {
+            logger.error("Shutdown failed", error, { signal });
+            exitProcess(1);
+        }
+    })().finally(() => {
+        activeShutdownPromise = null;
+    });
+
+    return activeShutdownPromise;
 };
 
 /**

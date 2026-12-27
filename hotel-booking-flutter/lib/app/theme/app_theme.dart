@@ -1,5 +1,8 @@
+import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'app_colors.dart';
+import 'app_motion.dart';
 import 'app_radii.dart';
 import 'app_typography.dart';
 
@@ -88,6 +91,21 @@ abstract final class AppTheme {
       disabledColor: AppColors.textDisabled,
       visualDensity: VisualDensity.standard,
       materialTapTargetSize: MaterialTapTargetSize.padded,
+      // Giải thuật chuyển trang chuẩn Apple toàn hệ thống:
+      // Áp dụng hiệu ứng trượt ngang parallax 120Hz kèm cử chỉ vuốt cạnh trái quay lại (`CupertinoPageTransitionsBuilder`)
+      // trên Mobile/macOS và chuyển mờ siêu nhanh 160ms trên Flutter Web để loại bỏ hoàn toàn cảm giác khựng chuyển trang.
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: <TargetPlatform, PageTransitionsBuilder>{
+          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.android: kIsWeb
+              ? WebSubtleFadePageTransitionsBuilder()
+              : CupertinoPageTransitionsBuilder(),
+          TargetPlatform.windows: WebSubtleFadePageTransitionsBuilder(),
+          TargetPlatform.linux: WebSubtleFadePageTransitionsBuilder(),
+          TargetPlatform.fuchsia: CupertinoPageTransitionsBuilder(),
+        },
+      ),
       fontFamily: AppTypography.primaryFontFamily,
       fontFamilyFallback: AppTypography.fontFallbacks,
       splashFactory: NoSplash.splashFactory,
@@ -116,7 +134,7 @@ abstract final class AppTheme {
                       : AppColors.textMuted,
                   fontWeight: states.contains(WidgetState.selected)
                       ? FontWeight.w700
-                      : FontWeight.w700,
+                      : FontWeight.w500,
                 )),
       ),
       expansionTileTheme: const ExpansionTileThemeData(
@@ -214,12 +232,19 @@ abstract final class AppTheme {
       textTheme: text.copyWith(
         displayLarge: AppTypography.displayLarge,
         displayMedium: AppTypography.displayMedium,
+        displaySmall: AppTypography.displayMedium.copyWith(fontSize: 22),
+        headlineLarge: AppTypography.displayMedium,
         headlineMedium: AppTypography.sectionHeading,
+        headlineSmall: AppTypography.titleLarge,
+        titleLarge: AppTypography.titleLarge,
         titleMedium: AppTypography.cardTitle,
+        titleSmall: AppTypography.titleSmall,
         bodyLarge: AppTypography.bodyLarge,
         bodyMedium: AppTypography.bodyMedium,
         bodySmall: AppTypography.caption,
         labelLarge: AppTypography.buttonText.copyWith(color: scheme.onSurface),
+        labelMedium: AppTypography.labelMedium,
+        labelSmall: AppTypography.labelSmall,
       ),
     );
   }

@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/errors/app_failure.dart';
 import '../../../auth/presentation/view_models/auth_notifier.dart';
 import '../../../trips/domain/entities/booking.dart';
 import '../../../trips/domain/repositories/booking_repository.dart';
@@ -59,16 +60,19 @@ class SupportViewModel {
   }
 
   // Giải thuật kiểm tra hiệu lực mã giảm giá thành viên từ giá trị đơn tạm tính:
-  // Đảm bảo giá trị đơn truyền lên tối thiểu dương (mặc định 5.000.000 VNĐ nếu người dùng bỏ trống)
-  // trước khi đối soát điều kiện áp dụng qua `BookingRepository.validateCoupon`.
+  // Từ chối giá trị đơn <= 0 bằng `ValidationFailure` thay vì tự ý thay thế bằng 5.000.000 VND gây sai kết quả điều kiện tối thiểu.
   Future<CouponValidationResult> validateMemberCoupon({
     required String code,
     required int bookingAmount,
-  }) {
-    final normalizedAmount = bookingAmount > 0 ? bookingAmount : 5000000;
+  }) async {
+    if (bookingAmount <= 0) {
+      throw const ValidationFailure(
+        'Giá trị đơn đặt phòng phải lớn hơn 0 VND để kiểm tra mã ưu đãi.',
+      );
+    }
     return _bookingRepository.validateCoupon(
       code: code.trim().toUpperCase(),
-      bookingAmount: normalizedAmount,
+      bookingAmount: bookingAmount,
     );
   }
 }

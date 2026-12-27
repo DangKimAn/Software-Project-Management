@@ -21,6 +21,7 @@ export const notificationEventTypes = [
     "HOST_APPLICATION_SUBMITTED",
     "HOST_APPLICATION_APPROVED",
     "HOST_APPLICATION_REJECTED",
+    "HOST_APPLICATION_SUPPLEMENT_REQUIRED",
     "LISTING_SUBMITTED",
     "LISTING_APPROVED",
     "LISTING_REJECTED",
@@ -31,7 +32,11 @@ export const notificationEventTypes = [
     "BOOKING_CONFIRMED",
     "BOOKING_CANCELLED",
     "REFUND_CREATED",
+    "REFUND_SUCCEEDED",
+    "REFUND_REJECTED",
     "PAYOUT_CREATED",
+    "PAYOUT_PAID",
+    "PAYOUT_REJECTED",
     "REVIEW_CREATED",
     "PLATFORM_FEE_SCHEDULED",
 ] as const;
@@ -71,6 +76,33 @@ export type ListNotificationsQuery = {
 const maxPageLimit = 50;
 
 const toNumber = (value: unknown) => Number(value ?? 0);
+
+/**
+ * Giải thuật tạo khóa mục tiêu xác định cho các sự kiện vòng đời lặp lại nhiều chu kỳ
+ * (ví dụ: tin đăng gửi duyệt -> từ chối -> sửa gửi duyệt lại, hoặc hồ sơ Host bị từ chối rồi nộp lại):
+ * Khi có mốc phiên bản (`updatedAt` hoặc `revisionKey`), ghép hậu tố `:rev:<epochMs>` để chu kỳ mới
+ * không bị `UniqueConstraintError` nuốt mất thông báo nhưng các lần thử lại cùng chu kỳ vẫn lũy đẳng.
+ */
+const buildRepeatableTargetId = (
+    baseId: number | string,
+    revisionMarker?: Date | string | number | null,
+): string => {
+    if (revisionMarker === null || revisionMarker === undefined || revisionMarker === "") {
+        return String(baseId);
+    }
+    if (revisionMarker instanceof Date) {
+        const ms = revisionMarker.getTime();
+        return Number.isFinite(ms) ? `${baseId}:rev:${ms}` : String(baseId);
+    }
+    if (typeof revisionMarker === "number") {
+        return Number.isFinite(revisionMarker) ? `${baseId}:rev:${revisionMarker}` : String(baseId);
+    }
+    const parsedDate = Date.parse(revisionMarker);
+    if (Number.isFinite(parsedDate)) {
+        return `${baseId}:rev:${parsedDate}`;
+    }
+    return `${baseId}:rev:${String(revisionMarker).slice(0, 64)}`;
+};
 
 /**
  * Giải thuật định dạng giá trị tiền tệ sang chuỗi hiển thị chuẩn `vi-VN` (làm tròn đến đơn vị nguyên, không chữ số thập phân lẻ).
@@ -431,6 +463,7 @@ const getAdminRecipientIds = async (transaction?: Transaction) => {
             INNER JOIN roles r ON r.role_id = ur.role_id
             WHERE r.code = 'admin'
               AND u.status = 'active'
+              AND u.deleted_at IS NULL
             `,
             {
                 type: QueryTypes.SELECT,
@@ -630,6 +663,7 @@ export const notifyHostApplicationSubmitted = async (
     applicationId: number,
     userId: number,
     transaction?: Transaction,
+    revisionMarker?: Date | string | number | null,
 ) => {
     const user = await getActiveUser(userId, transaction);
     const adminIds = await getAdminRecipientIds(transaction);
@@ -649,7 +683,7 @@ export const notifyHostApplicationSubmitted = async (
     await notify({
         eventType: "HOST_APPLICATION_SUBMITTED",
         targetType: "host_application",
-        targetId: applicationId,
+        targetId: buildRepeatableTargetId(applicationId, revisionMarker),
         transaction,
         recipients: adminIds.map((adminUserId) => ({
             userId: adminUserId,
@@ -677,6 +711,7 @@ export const notifyHostApplicationApproved = async (
     applicationId: number,
     userId: number,
     transaction?: Transaction,
+    revisionMarker?: Date | string | number | null,
 ) => {
     const user = await getActiveUser(userId, transaction);
     const title = "Hồ sơ đối tác đã được duyệt";
@@ -691,7 +726,7 @@ export const notifyHostApplicationApproved = async (
     await notify({
         eventType: "HOST_APPLICATION_APPROVED",
         targetType: "host_application",
-        targetId: applicationId,
+        targetId: buildRepeatableTargetId(applicationId, revisionMarker),
         transaction,
         recipients: [
             {
@@ -724,6 +759,7 @@ export const notifyHostApplicationRejected = async (
     userId: number,
     reason: string,
     transaction?: Transaction,
+    revisionMarker?: Date | string | number | null,
 ) => {
     const user = await getActiveUser(userId, transaction);
     const title = "Hồ sơ đăng ký Host bị từ chối";
@@ -739,7 +775,7 @@ export const notifyHostApplicationRejected = async (
     await notify({
         eventType: "HOST_APPLICATION_REJECTED",
         targetType: "host_application",
-        targetId: applicationId,
+        targetId: buildRepeatableTargetId(applicationId, revisionMarker),
         transaction,
         recipients: [
             {
@@ -787,7 +823,7 @@ export const notifyListingSubmitted = async (listingId: number, transaction?: Tr
     await notify({
         eventType: "LISTING_SUBMITTED",
         targetType: "listing",
-        targetId: listing.listingId,
+        targetId: buildRepeatableTargetId(listing.listingId, listing.updatedAt),
         transaction,
         recipients: [
             {
@@ -841,7 +877,7 @@ export const notifyListingApproved = async (listingId: number, transaction?: Tra
     await notify({
         eventType: "LISTING_APPROVED",
         targetType: "listing",
-        targetId: listing.listingId,
+        targetId: buildRepeatableTargetId(listing.listingId, listing.approvedAt ?? listing.updatedAt),
         transaction,
         recipients: [
             {
@@ -890,7 +926,7 @@ export const notifyListingRejected = async (listingId: number, transaction?: Tra
     await notify({
         eventType: "LISTING_REJECTED",
         targetType: "listing",
-        targetId: listing.listingId,
+        targetId: buildRepeatableTargetId(listing.listingId, listing.updatedAt),
         transaction,
         recipients: [
             {
@@ -1226,7 +1262,8 @@ export const notifyRefundCreated = async (refundId: number, transaction?: Transa
 
 // CONFLICT-RESOLVED: Giữ trọn bộ hàm thông báo hoàn tiền (`notifyRefundSucceeded`, `notifyRefundRejected`) từ `origin/develop` và JSDoc giải thuật thông báo chi trả của nhánh refactor.
 /**
- * Giải thuật thông báo hoàn tiền thành công (`REFUND_CREATED`) tới Khách đặt phòng qua In-App, Push và Email.
+ * Giải thuật thông báo hoàn tiền thành công (`REFUND_SUCCEEDED`) tới Khách đặt phòng qua In-App, Push và Email.
+ * Sử dụng `eventType` riêng biệt để không đụng khóa duy nhất với thông báo `REFUND_CREATED` trước đó.
  */
 export const notifyRefundSucceeded = async (refundId: number, transaction?: Transaction) => {
     const refund = await safeNotificationLookup("refund", { refundId }, () =>
@@ -1264,7 +1301,7 @@ export const notifyRefundSucceeded = async (refundId: number, transaction?: Tran
     ];
 
     await notify({
-        eventType: "REFUND_CREATED",
+        eventType: "REFUND_SUCCEEDED",
         targetType: "refund",
         targetId: refund.refundId,
         transaction,
@@ -1317,7 +1354,7 @@ export const notifyRefundRejected = async (refundId: number, rejectionReason: st
     ];
 
     await notify({
-        eventType: "REFUND_CREATED",
+        eventType: "REFUND_REJECTED",
         targetType: "refund",
         targetId: refund.refundId,
         transaction,
@@ -1433,7 +1470,7 @@ export const notifyPayoutPaid = async (payoutId: number, transaction?: Transacti
     ];
 
     await notify({
-        eventType: "PAYOUT_CREATED",
+        eventType: "PAYOUT_PAID",
         targetType: "payout",
         targetId: payout.payoutId,
         transaction,
@@ -1482,7 +1519,7 @@ export const notifyPayoutRejected = async (payoutId: number, rejectionReason: st
     ];
 
     await notify({
-        eventType: "PAYOUT_CREATED",
+        eventType: "PAYOUT_REJECTED",
         targetType: "payout",
         targetId: payout.payoutId,
         transaction,
@@ -1568,11 +1605,13 @@ export const notifyAllHostsPlatformFeeScheduled = async (
 ) => {
     const hostRows = await sequelize.query<{ userId: number; email: string; name: string }>(
         `
-        SELECT DISTINCT u.user_id AS userId, u.email, COALESCE(u.full_name, u.first_name, 'Chủ nhà') AS name
+        SELECT DISTINCT u.user_id AS userId, u.email, COALESCE(NULLIF(TRIM(u.full_name), ''), 'Chủ nhà') AS name
         FROM users u
         INNER JOIN user_role ur ON ur.user_id = u.user_id
         INNER JOIN roles r ON r.role_id = ur.role_id
-        WHERE r.code = 'host' AND u.status = 'active'
+        WHERE r.code = 'host'
+          AND u.status = 'active'
+          AND u.deleted_at IS NULL
         `,
         {
             type: QueryTypes.SELECT,

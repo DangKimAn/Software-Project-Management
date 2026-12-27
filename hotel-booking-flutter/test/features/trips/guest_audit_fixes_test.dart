@@ -29,7 +29,6 @@ import 'package:hotel_booking_flutter/features/villas/data/repositories/villa_re
 import 'package:hotel_booking_flutter/features/villas/domain/entities/villa.dart';
 import 'package:hotel_booking_flutter/features/villas/domain/entities/villa_specs.dart';
 import 'package:hotel_booking_flutter/features/villas/presentation/widgets/property_card.dart';
-import 'package:hotel_booking_flutter/shared/widgets/vung_tau_map_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _MockHttpClientAdapter implements HttpClientAdapter {
@@ -271,9 +270,13 @@ void main() {
         'status': 'paid',
         'paymentStatus': 'paid',
       });
-      // Vietnam time 2026-10-05 01:00 ICT == 2026-10-04 18:00 UTC -> todayVn == 2026-10-05 >= checkOutDate
-      final nowVnCheckoutDay = DateTime.utc(2026, 10, 4, 18, 0);
-      expect(pastPaidBooking.effectiveStatusAt(nowVnCheckoutDay), 'completed');
+      // Trước 12:00 trưa giờ Việt Nam ngày trả phòng (2026-10-05 11:59 ICT == 2026-10-05 04:59 UTC) -> giữ nguyên 'paid'
+      final morningOfCheckoutUtc = DateTime.utc(2026, 10, 5, 4, 59);
+      expect(pastPaidBooking.effectiveStatusAt(morningOfCheckoutUtc), 'paid');
+
+      // Từ 12:00 trưa giờ Việt Nam ngày trả phòng (2026-10-05 12:00 ICT == 2026-10-05 05:00 UTC) -> tự động chuyển 'completed'
+      final noonOfCheckoutUtc = DateTime.utc(2026, 10, 5, 5, 0);
+      expect(pastPaidBooking.effectiveStatusAt(noonOfCheckoutUtc), 'completed');
 
       // Before checkOutDate in Vietnam time -> remains 'paid'
       final beforeCheckoutUtc = DateTime.utc(2026, 10, 3, 12, 0);
@@ -877,37 +880,6 @@ void main() {
       expect(find.byType(Wrap), findsWidgets);
       expect(find.text('16 khách'), findsOneWidget);
       expect(find.text('Phòng ngủ'), findsOneWidget);
-    });
-
-    testWidgets(
-        'Cluster 3: VungTauMapPicker preset filter chips expand vertically at 2.0x without clipping Vietnamese diacritics',
-        (tester) async {
-      await tester.binding.setSurfaceSize(const Size(390, 844));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
-
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.lightTheme,
-          home: const MediaQuery(
-            data: MediaQueryData(
-              size: Size(390, 844),
-              textScaler: TextScaler.linear(2.0),
-            ),
-            child: Scaffold(
-              body: SingleChildScrollView(
-                padding: EdgeInsets.all(16),
-                child: VungTauMapPicker(showPresetChips: true),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
-
-      expect(tester.takeException(), isNull);
-      expect(find.text('Bãi Sau'), findsOneWidget);
-      expect(find.text('Bãi Trước'), findsOneWidget);
     });
 
     testWidgets(

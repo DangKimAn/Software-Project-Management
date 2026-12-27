@@ -384,19 +384,28 @@ class _BlogScreenState extends ConsumerState<BlogScreen> {
                       final foldedQuery = _foldAccents(query);
                       final filtered = foldedQuery.isEmpty
                           ? posts
-                          : posts
-                              .where(
-                                (p) =>
-                                    _foldAccents(p.title)
-                                        .contains(foldedQuery) ||
-                                    _foldAccents(p.excerpt)
-                                        .contains(foldedQuery) ||
-                                    _foldAccents(p.category)
-                                        .contains(foldedQuery) ||
-                                    _foldAccents(p.location)
-                                        .contains(foldedQuery),
-                              )
-                              .toList();
+                          : posts.where((p) {
+                              final localized =
+                                  LocaleFormatters.localizeBlogPost(
+                                p,
+                                localeCode: localeCode,
+                                l10n: context.l10n,
+                              );
+                              return _foldAccents(p.title)
+                                      .contains(foldedQuery) ||
+                                  _foldAccents(p.excerpt)
+                                      .contains(foldedQuery) ||
+                                  _foldAccents(p.category)
+                                      .contains(foldedQuery) ||
+                                  _foldAccents(p.location)
+                                      .contains(foldedQuery) ||
+                                  _foldAccents(localized.title)
+                                      .contains(foldedQuery) ||
+                                  _foldAccents(localized.excerpt)
+                                      .contains(foldedQuery) ||
+                                  _foldAccents(localized.category)
+                                      .contains(foldedQuery);
+                            }).toList();
 
                       if (filtered.isEmpty) {
                         final hasActiveFilter =
@@ -422,6 +431,9 @@ class _BlogScreenState extends ConsumerState<BlogScreen> {
                           _selectedCategory == 'Tất cả' &&
                           query.isEmpty &&
                           pagination.page == 1;
+                      final gridPosts = showFeaturedHero
+                          ? filtered.skip(1).toList()
+                          : filtered;
 
                       return SliverToBoxAdapter(
                         child: Center(
@@ -455,7 +467,7 @@ class _BlogScreenState extends ConsumerState<BlogScreen> {
                                       return Wrap(
                                         spacing: spacing,
                                         runSpacing: spacing,
-                                        children: filtered.map((post) {
+                                        children: gridPosts.map((post) {
                                           return SizedBox(
                                             width: cardWidth,
                                             child: BlogPostCard(
@@ -760,7 +772,10 @@ class _BlogPaginationBar extends StatelessWidget {
                 ? () => onPageSelected(currentPage - 1)
                 : null,
             style: OutlinedButton.styleFrom(
-              minimumSize: const Size(40, 40),
+              minimumSize: const Size(
+                AppSpacing.touchTarget,
+                AppSpacing.touchTarget,
+              ),
               padding: EdgeInsets.zero,
               shape: const CircleBorder(),
               side: BorderSide(
@@ -787,7 +802,8 @@ class _BlogPaginationBar extends StatelessWidget {
                   minHeight: 48,
                 ),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: AppSpacing.s16),
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color: p == currentPage
@@ -823,7 +839,10 @@ class _BlogPaginationBar extends StatelessWidget {
                 ? () => onPageSelected(currentPage + 1)
                 : null,
             style: OutlinedButton.styleFrom(
-              minimumSize: const Size(40, 40),
+              minimumSize: const Size(
+                AppSpacing.touchTarget,
+                AppSpacing.touchTarget,
+              ),
               padding: EdgeInsets.zero,
               shape: const CircleBorder(),
               side: BorderSide(

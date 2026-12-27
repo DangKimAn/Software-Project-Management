@@ -184,7 +184,8 @@ describe("Audit Contract & Classification Regression Tests", () => {
         const status = await adminFeesService.getCurrentPlatformFeeStatus();
         assert.equal(status.totalPlatformRevenue, 2500000);
         assert.ok(capturedSql.includes("'paid', 'confirmed', 'checked_in', 'checked_out', 'completed'"));
-        assert.ok(capturedSql.includes("FROM refunds r"));
+        assert.ok(capturedSql.includes("FROM refunds"));
+        assert.ok(capturedSql.includes("succeeded_refund_amount"));
     });
 
     it("allows host to read reviews of their own non-active listing via /api/host/listings/:id/reviews", async () => {

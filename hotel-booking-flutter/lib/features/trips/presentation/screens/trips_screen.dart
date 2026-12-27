@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../app/di/providers.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_radii.dart';
 import '../../../../app/theme/app_spacing.dart';
 import '../../../../app/theme/app_typography.dart';
 // CONFLICT-RESOLVED: Bổ sung danh mục ngân hàng Việt Nam từ develop để phục vụ biểu mẫu hoàn tiền khi hủy đơn đã thanh toán.
@@ -17,6 +18,7 @@ import '../../../../shared/widgets/app_error_view.dart';
 import '../../../../shared/widgets/app_header.dart';
 import '../../../../shared/widgets/app_image.dart';
 import '../../../../shared/widgets/app_loading.dart';
+import '../../../../shared/widgets/isolated_countdown_text.dart';
 import '../../../../l10n/l10n.dart';
 import '../../../auth/presentation/view_models/auth_notifier.dart';
 import '../../domain/entities/booking.dart';
@@ -40,47 +42,36 @@ class _TripsScreenState extends ConsumerState<TripsScreen>
   late final TabController _tabController;
   final Set<String> _expandedBookingIds = {};
   Timer? _autoRefreshTimer;
-  Timer? _holdCountdownTimer;
-
-  // Giải thuật đồng bộ nhịp đếm ngược 1 giây cho các đơn giữ chỗ chờ thanh toán:
-  // Chỉ bật bộ đếm khi danh sách thực sự có đơn `pending_payment` còn hạn > 0 giây và tự hủy ngay khi hết đơn chờ,
-  // giúp giao diện đếm ngược mượt theo thời gian thực mà không tiêu tốn CPU khi không có đơn giữ chỗ.
-  void _syncHoldCountdownTimer(List<Booking> bookings) {
-    final hasActiveHold = bookings.any(
-      (b) =>
-          b.effectiveStatus == 'pending_payment' &&
-          b.computeRemainingPaymentSeconds() > 0,
-    );
-    if (hasActiveHold && _holdCountdownTimer == null) {
-      _holdCountdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (!mounted) {
-          _holdCountdownTimer?.cancel();
-          _holdCountdownTimer = null;
-          return;
-        }
-        setState(() {});
-      });
-    } else if (!hasActiveHold && _holdCountdownTimer != null) {
-      _holdCountdownTimer?.cancel();
-      _holdCountdownTimer = null;
-    }
-  }
+  bool _tickersEnabled = true;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
-    // 60-second automatic refresh matching Source goc Trips/index.tsx
-    _autoRefreshTimer = Timer.periodic(const Duration(seconds: 60), (_) {
-      if (mounted) {
-        ref.invalidate(myBookingsProvider);
-      }
-    });
+  }
+
+  // Giải thuật tự động tạm dừng chu kỳ làm mới 60 giây khi tab Chuyến đi bị ẩn trong `IndexedStack`:
+  // Dựa vào `TickerMode.of(context)` để chỉ chạy `_autoRefreshTimer` khi người dùng thực sự đang xem màn hình Chuyến đi,
+  // triệt tiêu hoàn toàn các lượt gọi API và rebuild nền vô ích khi người dùng đang lướt Trang chủ hoặc Tin nhắn.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = TickerMode.valuesOf(context).enabled;
+    _tickersEnabled = enabled;
+    if (enabled && _autoRefreshTimer == null) {
+      _autoRefreshTimer = Timer.periodic(const Duration(seconds: 60), (_) {
+        if (mounted && _tickersEnabled) {
+          ref.invalidate(myBookingsProvider);
+        }
+      });
+    } else if (!enabled && _autoRefreshTimer != null) {
+      _autoRefreshTimer?.cancel();
+      _autoRefreshTimer = null;
+    }
   }
 
   @override
   void dispose() {
-    _holdCountdownTimer?.cancel();
     _autoRefreshTimer?.cancel();
     _tabController.dispose();
     super.dispose();
@@ -124,6 +115,11 @@ class _TripsScreenState extends ConsumerState<TripsScreen>
     final accountNameController = TextEditingController();
     VietnamBank? selectedBank;
     bool hasValidated = false;
+    final refundEst = booking.estimatePolicyRefund();
+    // Giải thuật yêu cầu thông tin ngân hàng hoàn tiền theo số tiền hoàn thực tế:
+    // Chỉ hiển thị và bắt buộc nhập STK khi đơn đã thanh toán VÀ số tiền hoàn dự kiến theo chính sách > 0 VND.
+    final needsRefundBankInfo =
+        booking.isPaid && refundEst.estimatedRefundVnd > 0;
 
     String? validateReason() {
       final text = reasonController.text.trim();
@@ -141,7 +137,7 @@ class _TripsScreenState extends ConsumerState<TripsScreen>
     }
 
     String? validateBank() {
-      if (!booking.isPaid) return null;
+      if (!needsRefundBankInfo) return null;
       if (selectedBank == null && bankNameController.text.trim().isEmpty) {
         return isEn
             ? 'Please select a receiving bank'
@@ -151,25 +147,25 @@ class _TripsScreenState extends ConsumerState<TripsScreen>
     }
 
     String? validateAccountNumber() {
-      if (!booking.isPaid) return null;
+      if (!needsRefundBankInfo) return null;
       final text = accountNumberController.text.trim();
       if (text.isEmpty) {
         return isEn
             ? 'Account number is required'
             : (isKo ? '계좌번호를 입력해주세요' : 'Vui lòng nhập số tài khoản');
       }
-      if (!RegExp(r'^\d{10,12}$').hasMatch(text)) {
+      if (!RegExp(r'^\d{6,20}$').hasMatch(text)) {
         return isEn
-            ? 'Account number must be 10 to 12 digits'
+            ? 'Account number must be 6 to 20 digits'
             : (isKo
-                ? '계좌번호는 10~12자리 숫자여야 합니다'
-                : 'Số tài khoản phải gồm 10 đến 12 chữ số');
+                ? '계좌번호는 6~20자리 숫자여야 합니다'
+                : 'Số tài khoản phải gồm 6 đến 20 chữ số');
       }
       return null;
     }
 
     String? validateAccountName() {
-      if (!booking.isPaid) return null;
+      if (!needsRefundBankInfo) return null;
       final text = accountNameController.text.trim();
       if (text.isEmpty) {
         return isEn
@@ -193,482 +189,512 @@ class _TripsScreenState extends ConsumerState<TripsScreen>
       return null;
     }
 
-    final shouldCancel = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (dialogCtx, setModalState) {
-          return AlertDialog(
-            title: Text(
-                isEn ? 'Cancel booking' : (isKo ? '예약 취소' : 'Hủy đặt phòng')),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    isEn
-                        ? 'Are you sure you want to cancel your booking at "${booking.propertyName}"?'
-                        : (isKo
-                            ? '"${booking.propertyName}" 예약을 취소하시겠습니까?'
-                            : 'Bạn có chắc chắn muốn hủy đặt phòng tại "${booking.propertyName}"?'),
-                    style: AppTypography.body,
-                  ),
-                  const SizedBox(height: AppSpacing.s16),
-                  TextField(
-                    controller: reasonController,
-                    maxLines: 2,
-                    inputFormatters: [
-                      LengthLimitingTextInputFormatter(250),
-                    ],
-                    onChanged: (_) {
-                      if (hasValidated) setModalState(() {});
-                    },
-                    style: const TextStyle(fontSize: 13, height: 1.3),
-                    decoration: InputDecoration(
-                      labelText: isEn
-                          ? 'Cancellation reason (required)'
-                          : (isKo ? '취소 사유 (필수)' : 'Lý do hủy (bắt buộc)'),
-                      hintText: isEn
-                          ? 'Change of personal plans, work schedule...'
+    bool? shouldCancel;
+    try {
+      shouldCancel = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (dialogCtx, setModalState) {
+            Future<void> openBankPicker() async {
+              final picked = await _showBankPickerDialog(
+                context,
+                currentSelection: selectedBank,
+                isEn: isEn,
+              );
+              if (picked != null) {
+                setModalState(() {
+                  selectedBank = picked;
+                  bankNameController.text =
+                      '${picked.shortName} (${picked.code})';
+                });
+                if (hasValidated) setModalState(() {});
+              }
+            }
+
+            return AlertDialog(
+              title: Text(
+                  isEn ? 'Cancel booking' : (isKo ? '예약 취소' : 'Hủy đặt phòng')),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isEn
+                          ? 'Are you sure you want to cancel your booking at "${booking.propertyName}"?'
                           : (isKo
-                              ? '개인 일정 변경...'
-                              : 'Thay đổi kế hoạch cá nhân, bận việc...'),
-                      isDense: true,
-                      errorText: hasValidated ? validateReason() : null,
-                      errorMaxLines: 2,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: const BorderSide(color: AppColors.border),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: const BorderSide(color: AppColors.border),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: const BorderSide(
-                            color: AppColors.textStrong, width: 1.5),
-                      ),
-                      errorBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: const BorderSide(color: AppColors.error),
-                      ),
-                      focusedErrorBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: const BorderSide(
-                            color: AppColors.error, width: 1.5),
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 10),
+                              ? '"${booking.propertyName}" 예약을 취소하시겠습니까?'
+                              : 'Bạn có chắc chắn muốn hủy đặt phòng tại "${booking.propertyName}"?'),
+                      style: AppTypography.body,
                     ),
-                  ),
-                  if (booking.isPaid) ...[
                     const SizedBox(height: AppSpacing.s16),
-                    Builder(
-                      builder: (_) {
-                        final refundEst = booking.estimatePolicyRefund();
-                        final policyTitle = switch (refundEst.policyKey) {
-                          'flexible' => isEn
-                              ? 'Flexible policy'
-                              : (isKo ? '유연 환불 정책' : 'Chính sách Linh hoạt'),
-                          'strict' => isEn
-                              ? 'Strict policy'
-                              : (isKo ? '엄격 환불 정책' : 'Chính sách Nghiêm ngặt'),
-                          _ => isEn
-                              ? 'Moderate policy'
-                              : (isKo ? '보통 환불 정책' : 'Chính sách Trung bình'),
-                        };
-                        return Container(
-                          padding: const EdgeInsets.all(AppSpacing.s12),
-                          decoration: BoxDecoration(
-                            color: AppColors.surfaceBase,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: AppColors.border),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    policyTitle,
-                                    style: AppTypography.caption.copyWith(
-                                      color: AppColors.textStrong,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  Text(
-                                    '${refundEst.refundPct}%',
-                                    style: AppTypography.caption.copyWith(
-                                      color: AppColors.primary,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 6),
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: [
-                                  Text(
-                                    isEn
-                                        ? 'Estimated refund:'
-                                        : (isKo
-                                            ? '환불 예상 금액:'
-                                            : 'Số tiền hoàn dự kiến:'),
-                                    style: AppTypography.caption.copyWith(
-                                      color: AppColors.textMuted,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
-                                  Column(
-                                    crossAxisAlignment: CrossAxisAlignment.end,
-                                    children: [
-                                      Text(
-                                        formatter.formatExactVnd(
-                                          refundEst.estimatedRefundVnd,
-                                        ),
-                                        style: const TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w700,
-                                          color: AppColors.primary,
-                                        ),
+                    TextField(
+                      controller: reasonController,
+                      maxLines: 2,
+                      inputFormatters: [
+                        LengthLimitingTextInputFormatter(250),
+                      ],
+                      onChanged: (_) {
+                        if (hasValidated) setModalState(() {});
+                      },
+                      style: const TextStyle(fontSize: 13, height: 1.3),
+                      decoration: InputDecoration(
+                        labelText: isEn
+                            ? 'Cancellation reason (required)'
+                            : (isKo ? '취소 사유 (필수)' : 'Lý do hủy (bắt buộc)'),
+                        hintText: isEn
+                            ? 'Change of personal plans, work schedule...'
+                            : (isKo
+                                ? '개인 일정 변경...'
+                                : 'Thay đổi kế hoạch cá nhân, bận việc...'),
+                        isDense: true,
+                        errorText: hasValidated ? validateReason() : null,
+                        errorMaxLines: 2,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: const BorderSide(color: AppColors.border),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: const BorderSide(color: AppColors.border),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: const BorderSide(
+                              color: AppColors.textStrong, width: 1.5),
+                        ),
+                        errorBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: const BorderSide(color: AppColors.error),
+                        ),
+                        focusedErrorBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: const BorderSide(
+                              color: AppColors.error, width: 1.5),
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 10),
+                      ),
+                    ),
+                    if (booking.isPaid) ...[
+                      const SizedBox(height: AppSpacing.s16),
+                      Builder(
+                        builder: (_) {
+                          final policyTitle = switch (refundEst.policyKey) {
+                            'flexible' => isEn
+                                ? 'Flexible policy'
+                                : (isKo ? '유연 환불 정책' : 'Chính sách Linh hoạt'),
+                            'strict' => isEn
+                                ? 'Strict policy'
+                                : (isKo
+                                    ? '엄격 환불 정책'
+                                    : 'Chính sách Nghiêm ngặt'),
+                            _ => isEn
+                                ? 'Moderate policy'
+                                : (isKo ? '보통 환불 정책' : 'Chính sách Trung bình'),
+                          };
+                          return Container(
+                            padding: const EdgeInsets.all(AppSpacing.s12),
+                            decoration: BoxDecoration(
+                              color: AppColors.surfaceBase,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: AppColors.border),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      policyTitle,
+                                      style: AppTypography.caption.copyWith(
+                                        color: AppColors.textStrong,
+                                        fontWeight: FontWeight.w700,
                                       ),
-                                      if (formatter
-                                          .effectiveCurrency.isForeign) ...[
-                                        const SizedBox(height: 2),
+                                    ),
+                                    Text(
+                                      '${refundEst.refundPct}%',
+                                      style: AppTypography.caption.copyWith(
+                                        color: AppColors.primary,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  crossAxisAlignment: CrossAxisAlignment.center,
+                                  children: [
+                                    Text(
+                                      isEn
+                                          ? 'Estimated refund:'
+                                          : (isKo
+                                              ? '환불 예상 금액:'
+                                              : 'Số tiền hoàn dự kiến:'),
+                                      style: AppTypography.caption.copyWith(
+                                        color: AppColors.textMuted,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                    Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.end,
+                                      children: [
                                         Text(
-                                          '≈ ${formatter.format(refundEst.estimatedRefundVnd).formatted}',
+                                          formatter.formatExactVnd(
+                                            refundEst.estimatedRefundVnd,
+                                          ),
                                           style: const TextStyle(
-                                            fontSize: 11,
-                                            color: AppColors.textMuted,
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppColors.primary,
                                           ),
                                         ),
+                                        if (formatter
+                                            .effectiveCurrency.isForeign) ...[
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            '≈ ${formatter.format(refundEst.estimatedRefundVnd).formatted}',
+                                            style: const TextStyle(
+                                              fontSize: 11,
+                                              color: AppColors.textMuted,
+                                            ),
+                                          ),
+                                        ],
                                       ],
-                                    ],
-                                  ),
-                                ],
-                              ),
-                              const Padding(
-                                padding: EdgeInsets.symmetric(vertical: 8),
-                                child:
-                                    Divider(height: 1, color: AppColors.border),
-                              ),
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Icon(
-                                    LucideIcons.shieldCheck,
-                                    size: 16,
-                                    color: AppColors.textStrong,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      isEn
-                                          ? 'This booking was paid. Please provide your bank details so Admin can review and disburse your refund via Napas 24/7.'
-                                          : (isKo
-                                              ? '결제 완료된 예약입니다. 관리자가 검토 후 Napas 24/7로 송금할 수 있도록 계좌 정보를 입력해주세요.'
-                                              : 'Đơn này đã thanh toán. Vui lòng cung cấp số tài khoản ngân hàng để Admin duyệt và hoàn tiền tự động qua Napas 24/7.'),
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        color: AppColors.textStrong,
-                                        height: 1.4,
+                                    ),
+                                  ],
+                                ),
+                                const Padding(
+                                  padding: EdgeInsets.symmetric(vertical: 8),
+                                  child: Divider(
+                                      height: 1, color: AppColors.border),
+                                ),
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Icon(
+                                      LucideIcons.shieldCheck,
+                                      size: 16,
+                                      color: AppColors.textStrong,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        needsRefundBankInfo
+                                            ? (isEn
+                                                ? 'This booking was paid. Please provide your bank details so Admin can review and disburse your refund via Napas 24/7.'
+                                                : (isKo
+                                                    ? '결제 완료된 예약입니다. 관리자가 검토 후 Napas 24/7로 송금할 수 있도록 계좌 정보를 입력해주세요.'
+                                                    : 'Đơn này đã thanh toán. Vui lòng cung cấp số tài khoản ngân hàng để Admin duyệt và hoàn tiền tự động qua Napas 24/7.'))
+                                            : (isEn
+                                                ? 'Per the cancellation policy, cancelling now is not eligible for a refund.'
+                                                : (isKo
+                                                    ? '환불 정책에 따라 현재 시점 취소 시 환불 금액이 없습니다.'
+                                                    : 'Theo chính sách hủy phòng, hủy tại thời điểm này không phát sinh khoản hoàn tiền.')),
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: AppColors.textStrong,
+                                          height: 1.4,
+                                        ),
                                       ),
                                     ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                    if (needsRefundBankInfo) ...[
+                      const SizedBox(height: AppSpacing.s12),
+                      TextField(
+                        controller: bankNameController,
+                        readOnly: true,
+                        onTap: openBankPicker,
+                        decoration: InputDecoration(
+                          labelText: isEn
+                              ? 'Bank name (required)'
+                              : 'Tên ngân hàng (bắt buộc)',
+                          hintText: isEn
+                              ? 'Select bank (e.g. MB, VCB, Techcombank...)'
+                              : 'Chọn ngân hàng (VD: MB, VCB, Techcombank...)',
+                          isDense: true,
+                          errorText: hasValidated ? validateBank() : null,
+                          errorMaxLines: 2,
+                          prefixIcon: selectedBank != null
+                              ? Padding(
+                                  padding: const EdgeInsets.all(8.0),
+                                  child: _BankLogoWidget(
+                                    bank: selectedBank!,
+                                    size: 22,
                                   ),
-                                ],
-                              ),
-                            ],
+                                )
+                              : const Icon(
+                                  LucideIcons.building2,
+                                  size: 18,
+                                  color: AppColors.textMuted,
+                                ),
+                          suffixIcon: bankNameController.text.isNotEmpty
+                              ? IconButton(
+                                  icon: const Icon(LucideIcons.x,
+                                      size: 16, color: AppColors.textMuted),
+                                  onPressed: () {
+                                    setModalState(() {
+                                      bankNameController.clear();
+                                      selectedBank = null;
+                                    });
+                                    if (hasValidated) setModalState(() {});
+                                  },
+                                )
+                              : const Icon(
+                                  LucideIcons.chevronDown,
+                                  size: 18,
+                                  color: AppColors.textMuted,
+                                ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide:
+                                const BorderSide(color: AppColors.border),
                           ),
-                        );
-                      },
-                    ),
-                    const SizedBox(height: AppSpacing.s12),
-                    InkWell(
-                      onTap: () async {
-                        final picked = await _showBankPickerDialog(
-                          context,
-                          currentSelection: selectedBank,
-                          isEn: isEn,
-                        );
-                        if (picked != null) {
-                          setModalState(() {
-                            selectedBank = picked;
-                            bankNameController.text =
-                                '${picked.shortName} (${picked.code})';
-                          });
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide:
+                                const BorderSide(color: AppColors.border),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide: const BorderSide(
+                                color: AppColors.textStrong, width: 1.5),
+                          ),
+                          errorBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide:
+                                const BorderSide(color: AppColors.error),
+                          ),
+                          focusedErrorBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide: const BorderSide(
+                                color: AppColors.error, width: 1.5),
+                          ),
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 10),
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.s8),
+                      TextField(
+                        controller: accountNumberController,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(20),
+                        ],
+                        onChanged: (_) {
                           if (hasValidated) setModalState(() {});
-                        }
-                      },
-                      borderRadius: BorderRadius.circular(8),
-                      child: IgnorePointer(
-                        child: TextField(
-                          controller: bankNameController,
-                          readOnly: true,
-                          decoration: InputDecoration(
-                            labelText: isEn
-                                ? 'Bank name (required)'
-                                : 'Tên ngân hàng (bắt buộc)',
-                            hintText: isEn
-                                ? 'Select bank (e.g. MB, VCB, Techcombank...)'
-                                : 'Chọn ngân hàng (VD: MB, VCB, Techcombank...)',
-                            isDense: true,
-                            errorText: hasValidated ? validateBank() : null,
-                            errorMaxLines: 2,
-                            prefixIcon: selectedBank != null
-                                ? Padding(
-                                    padding: const EdgeInsets.all(8.0),
-                                    child: _BankLogoWidget(
-                                      bank: selectedBank!,
-                                      size: 22,
-                                    ),
-                                  )
-                                : const Icon(
-                                    LucideIcons.building2,
-                                    size: 18,
-                                    color: AppColors.textMuted,
-                                  ),
-                            suffixIcon: bankNameController.text.isNotEmpty
-                                ? IconButton(
-                                    icon: const Icon(LucideIcons.x,
-                                        size: 16, color: AppColors.textMuted),
-                                    onPressed: () {
-                                      setModalState(() {
-                                        bankNameController.clear();
-                                        selectedBank = null;
-                                      });
-                                      if (hasValidated) setModalState(() {});
-                                    },
-                                  )
-                                : const Icon(
-                                    LucideIcons.chevronDown,
-                                    size: 18,
-                                    color: AppColors.textMuted,
-                                  ),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(8),
-                              borderSide:
-                                  const BorderSide(color: AppColors.border),
-                            ),
-                            enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(8),
-                              borderSide:
-                                  const BorderSide(color: AppColors.border),
-                            ),
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(8),
-                              borderSide: const BorderSide(
-                                  color: AppColors.textStrong, width: 1.5),
-                            ),
-                            errorBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(8),
-                              borderSide:
-                                  const BorderSide(color: AppColors.error),
-                            ),
-                            focusedErrorBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(8),
-                              borderSide: const BorderSide(
-                                  color: AppColors.error, width: 1.5),
-                            ),
-                            contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 10),
+                        },
+                        decoration: InputDecoration(
+                          labelText: isEn
+                              ? 'Account number (6 - 20 digits)'
+                              : 'Số tài khoản (6 - 20 số)',
+                          hintText:
+                              isEn ? 'e.g. 190368686868' : 'VD: 190368686868',
+                          helperText: isEn
+                              ? 'Required: 6 to 20 digits'
+                              : 'Bắt buộc: 6 đến 20 chữ số',
+                          errorText:
+                              hasValidated ? validateAccountNumber() : null,
+                          errorMaxLines: 2,
+                          isDense: true,
+                          prefixIcon: const Icon(
+                            LucideIcons.creditCard,
+                            size: 18,
+                            color: AppColors.textMuted,
                           ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.s8),
-                    TextField(
-                      controller: accountNumberController,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [
-                        FilteringTextInputFormatter.digitsOnly,
-                        LengthLimitingTextInputFormatter(12),
-                      ],
-                      onChanged: (_) {
-                        if (hasValidated) setModalState(() {});
-                      },
-                      decoration: InputDecoration(
-                        labelText: isEn
-                            ? 'Account number (10 - 12 digits)'
-                            : 'Số tài khoản (10 - 12 số)',
-                        hintText: isEn ? 'e.g. 0987654321' : 'VD: 0987654321',
-                        helperText: isEn
-                            ? 'Required: 10 to 12 digits'
-                            : 'Bắt buộc: 10 đến 12 chữ số',
-                        errorText:
-                            hasValidated ? validateAccountNumber() : null,
-                        errorMaxLines: 2,
-                        isDense: true,
-                        prefixIcon: const Icon(
-                          LucideIcons.creditCard,
-                          size: 18,
-                          color: AppColors.textMuted,
-                        ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          borderSide: const BorderSide(color: AppColors.border),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          borderSide: const BorderSide(color: AppColors.border),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          borderSide: const BorderSide(
-                              color: AppColors.textStrong, width: 1.5),
-                        ),
-                        errorBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          borderSide: const BorderSide(color: AppColors.error),
-                        ),
-                        focusedErrorBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          borderSide: const BorderSide(
-                              color: AppColors.error, width: 1.5),
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 10),
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.s8),
-                    TextField(
-                      controller: accountNameController,
-                      textCapitalization: TextCapitalization.characters,
-                      inputFormatters: [
-                        FilteringTextInputFormatter.deny(RegExp(r'[0-9]')),
-                        TextInputFormatter.withFunction(
-                          (oldValue, newValue) => TextEditingValue(
-                            text: newValue.text.toUpperCase(),
-                            selection: newValue.selection,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide:
+                                const BorderSide(color: AppColors.border),
                           ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide:
+                                const BorderSide(color: AppColors.border),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide: const BorderSide(
+                                color: AppColors.textStrong, width: 1.5),
+                          ),
+                          errorBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide:
+                                const BorderSide(color: AppColors.error),
+                          ),
+                          focusedErrorBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide: const BorderSide(
+                                color: AppColors.error, width: 1.5),
+                          ),
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 10),
                         ),
-                        LengthLimitingTextInputFormatter(50),
-                      ],
-                      onChanged: (_) {
-                        if (hasValidated) setModalState(() {});
-                      },
-                      decoration: InputDecoration(
-                        labelText: isEn
-                            ? 'Account owner name (no numbers)'
-                            : 'Tên chủ tài khoản (không chứa số)',
-                        hintText:
-                            isEn ? 'e.g. NGUYEN VAN A' : 'VD: NGUYEN VAN A',
-                        helperText: isEn
-                            ? 'Required: Letters only (auto-uppercase)'
-                            : 'Bắt buộc: Chỉ chữ cái (tự động in hoa)',
-                        errorText: hasValidated ? validateAccountName() : null,
-                        errorMaxLines: 2,
-                        isDense: true,
-                        prefixIcon: const Icon(
-                          LucideIcons.user,
-                          size: 18,
-                          color: AppColors.textMuted,
-                        ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          borderSide: const BorderSide(color: AppColors.border),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          borderSide: const BorderSide(color: AppColors.border),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          borderSide: const BorderSide(
-                              color: AppColors.textStrong, width: 1.5),
-                        ),
-                        errorBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          borderSide: const BorderSide(color: AppColors.error),
-                        ),
-                        focusedErrorBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          borderSide: const BorderSide(
-                              color: AppColors.error, width: 1.5),
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 10),
                       ),
-                    ),
+                      const SizedBox(height: AppSpacing.s8),
+                      TextField(
+                        controller: accountNameController,
+                        textCapitalization: TextCapitalization.characters,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.deny(RegExp(r'[0-9]')),
+                          TextInputFormatter.withFunction(
+                            (oldValue, newValue) => TextEditingValue(
+                              text: newValue.text.toUpperCase(),
+                              selection: newValue.selection,
+                            ),
+                          ),
+                          LengthLimitingTextInputFormatter(50),
+                        ],
+                        onChanged: (_) {
+                          if (hasValidated) setModalState(() {});
+                        },
+                        decoration: InputDecoration(
+                          labelText: isEn
+                              ? 'Account owner name (no numbers)'
+                              : 'Tên chủ tài khoản (không chứa số)',
+                          hintText:
+                              isEn ? 'e.g. NGUYEN VAN A' : 'VD: NGUYEN VAN A',
+                          helperText: isEn
+                              ? 'Required: Letters only (auto-uppercase)'
+                              : 'Bắt buộc: Chỉ chữ cái (tự động in hoa)',
+                          errorText:
+                              hasValidated ? validateAccountName() : null,
+                          errorMaxLines: 2,
+                          isDense: true,
+                          prefixIcon: const Icon(
+                            LucideIcons.user,
+                            size: 18,
+                            color: AppColors.textMuted,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide:
+                                const BorderSide(color: AppColors.border),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide:
+                                const BorderSide(color: AppColors.border),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide: const BorderSide(
+                                color: AppColors.textStrong, width: 1.5),
+                          ),
+                          errorBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide:
+                                const BorderSide(color: AppColors.error),
+                          ),
+                          focusedErrorBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide: const BorderSide(
+                                color: AppColors.error, width: 1.5),
+                          ),
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 10),
+                        ),
+                      ),
+                    ],
                   ],
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(false),
-                child: Text(
-                    isEn ? 'Keep booking' : (isKo ? '예약 유지' : 'Giữ đặt phòng')),
-              ),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.primary,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
                 ),
-                onPressed: () {
-                  setModalState(() {
-                    hasValidated = true;
-                  });
-                  final hasError = validateReason() != null ||
-                      validateBank() != null ||
-                      validateAccountNumber() != null ||
-                      validateAccountName() != null;
-                  if (hasError) return;
-                  Navigator.of(ctx).pop(true);
-                },
-                child: Text(isEn
-                    ? 'Confirm cancellation'
-                    : (isKo ? '취소 확인' : 'Xác nhận hủy')),
               ),
-            ],
-          );
-        },
-      ),
-    );
-
-    if (shouldCancel == true && mounted) {
-      try {
-        // CONFLICT-RESOLVED: Ủy quyền hủy đơn qua TripsActionsViewModel (chuẩn MVVM của HEAD) kèm thông tin tài khoản hoàn tiền từ develop.
-        await ref.read(tripsActionsViewModelProvider).cancelBooking(
-              bookingId: booking.id,
-              reason: reasonController.text.trim(),
-              bankName: bankNameController.text.trim(),
-              accountNumber: accountNumberController.text.trim(),
-              accountName: accountNameController.text.trim(),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(false),
+                  child: Text(isEn
+                      ? 'Keep booking'
+                      : (isKo ? '예약 유지' : 'Giữ đặt phòng')),
+                ),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                  onPressed: () {
+                    setModalState(() {
+                      hasValidated = true;
+                    });
+                    final hasError = validateReason() != null ||
+                        validateBank() != null ||
+                        validateAccountNumber() != null ||
+                        validateAccountName() != null;
+                    if (hasError) return;
+                    Navigator.of(ctx).pop(true);
+                  },
+                  child: Text(isEn
+                      ? 'Confirm cancellation'
+                      : (isKo ? '취소 확인' : 'Xác nhận hủy')),
+                ),
+              ],
             );
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(isEn
-                  ? 'Booking cancelled successfully.'
-                  : (isKo
-                      ? '예약이 성공적으로 취소되었습니다.'
-                      : 'Đã hủy đặt phòng thành công.')),
-            ),
-          );
-        }
-      } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                isEn
-                    ? 'Cannot cancel: ${e.toString().replaceFirst('Exception: ', '')}'
+          },
+        ),
+      );
+
+      if (shouldCancel == true && mounted) {
+        try {
+          final bankCodePayload = needsRefundBankInfo
+              ? (selectedBank?.code ?? bankNameController.text.trim())
+              : '';
+          final accountNumberPayload =
+              needsRefundBankInfo ? accountNumberController.text.trim() : '';
+          final accountNamePayload =
+              needsRefundBankInfo ? accountNameController.text.trim() : '';
+          await ref.read(tripsActionsViewModelProvider).cancelBooking(
+                bookingId: booking.id,
+                reason: reasonController.text.trim(),
+                bankName: bankCodePayload,
+                accountNumber: accountNumberPayload,
+                accountName: accountNamePayload,
+              );
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(isEn
+                    ? 'Booking cancelled successfully.'
                     : (isKo
-                        ? '취소 실패: ${e.toString().replaceFirst('Exception: ', '')}'
-                        : 'Không thể hủy: ${e.toString().replaceFirst('Exception: ', '')}'),
+                        ? '예약이 성공적으로 취소되었습니다.'
+                        : 'Đã hủy đặt phòng thành công.')),
               ),
-            ),
-          );
+            );
+          }
+        } catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  isEn
+                      ? 'Cannot cancel: ${e.toString().replaceFirst('Exception: ', '')}'
+                      : (isKo
+                          ? '취소 실패: ${e.toString().replaceFirst('Exception: ', '')}'
+                          : 'Không thể hủy: ${e.toString().replaceFirst('Exception: ', '')}'),
+                ),
+              ),
+            );
+          }
         }
       }
+    } finally {
+      reasonController.dispose();
+      bankNameController.dispose();
+      accountNumberController.dispose();
+      accountNameController.dispose();
     }
   }
 
@@ -862,24 +888,19 @@ class _TripsScreenState extends ConsumerState<TripsScreen>
                   return TabBarView(
                     controller: _tabController,
                     children: [
-                      Builder(
-                        builder: (_) {
-                          _syncHoldCountdownTimer(activeBookings);
-                          return _buildBookingList(
-                            bookings: activeBookings,
-                            emptyTitle: isEn
-                                ? 'No upcoming trips'
-                                : (isKo
-                                    ? '예정된 여행이 없습니다'
-                                    : 'Chưa có chuyến đi sắp tới'),
-                            emptyDescription: isEn
-                                ? 'You have no upcoming vacations. Explore and book a villa now!'
-                                : (isKo
-                                    ? '예정된 여행이 없습니다. 지금 빌라를 둘러보고 예약해보세요!'
-                                    : 'Bạn chưa có kỳ nghỉ nào sắp diễn ra. Hãy khám phá và đặt villa ngay!'),
-                            locale: locale,
-                          );
-                        },
+                      _buildBookingList(
+                        bookings: activeBookings,
+                        emptyTitle: isEn
+                            ? 'No upcoming trips'
+                            : (isKo
+                                ? '예정된 여행이 없습니다'
+                                : 'Chưa có chuyến đi sắp tới'),
+                        emptyDescription: isEn
+                            ? 'You have no upcoming vacations. Explore and book a villa now!'
+                            : (isKo
+                                ? '예정된 여행이 없습니다. 지금 빌라를 둘러보고 예약해보세요!'
+                                : 'Bạn chưa có kỳ nghỉ nào sắp diễn ra. Hãy khám phá và đặt villa ngay!'),
+                        locale: locale,
                       ),
                       _buildBookingList(
                         bookings: completedBookings,
@@ -993,7 +1014,6 @@ class _TripsScreenState extends ConsumerState<TripsScreen>
 
     final isExpanded = _expandedBookingIds.contains(booking.id);
     final pb = booking.priceBreakdown;
-    final remainingHoldSeconds = booking.computeRemainingPaymentSeconds();
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -1132,25 +1152,38 @@ class _TripsScreenState extends ConsumerState<TripsScreen>
                       ),
                       const SizedBox(width: 6),
                       Expanded(
-                        child: Text(
-                          remainingHoldSeconds > 0
-                              ? (isEn
-                                  ? 'Hold time remaining: ${_formatHoldCountdown(remainingHoldSeconds)}'
-                                  : (isKo
-                                      ? '예약 대기 시간: ${_formatHoldCountdown(remainingHoldSeconds)}'
-                                      : 'Giữ chỗ còn: ${_formatHoldCountdown(remainingHoldSeconds)}'))
-                              : (isEn
-                                  ? '15-minute hold time expired'
-                                  : (isKo
-                                      ? '예약 대기 시간(15분) 만료'
-                                      : 'Đã hết thời gian giữ chỗ 15 phút')),
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: remainingHoldSeconds > 0
-                                ? AppColors.textSecondary
-                                : AppColors.error,
-                          ),
+                        child: IsolatedCountdownText(
+                          sourceKey:
+                              '${booking.id}_${booking.paymentDeadline?.toIso8601String()}_${booking.remainingPaymentSeconds}',
+                          computeRemainingSeconds:
+                              booking.computeRemainingPaymentSeconds,
+                          onExpired: () {
+                            if (mounted) {
+                              ref.invalidate(myBookingsProvider);
+                            }
+                          },
+                          builder: (context, secs) {
+                            return Text(
+                              secs > 0
+                                  ? (isEn
+                                      ? 'Hold time remaining: ${_formatHoldCountdown(secs)}'
+                                      : (isKo
+                                          ? '예약 대기 시간: ${_formatHoldCountdown(secs)}'
+                                          : 'Giữ chỗ còn: ${_formatHoldCountdown(secs)}'))
+                                  : (isEn
+                                      ? '15-minute hold time expired'
+                                      : (isKo
+                                          ? '예약 대기 시간(15분) 만료'
+                                          : 'Đã hết thời gian giữ chỗ 15 phút')),
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: secs > 0
+                                    ? AppColors.textSecondary
+                                    : AppColors.error,
+                              ),
+                            );
+                          },
                         ),
                       ),
                     ],
@@ -1587,22 +1620,38 @@ class _ReviewModalDialogState extends State<_ReviewModalDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
+      shape: const RoundedRectangleBorder(
+        borderRadius: AppRadii.roundedModal,
       ),
-      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-      titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 10),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-      actionsPadding: const EdgeInsets.fromLTRB(20, 8, 20, 14),
+      insetPadding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.s24,
+        vertical: AppSpacing.s16,
+      ),
+      titlePadding: const EdgeInsets.fromLTRB(
+        AppSpacing.s20,
+        AppSpacing.s20,
+        AppSpacing.s20,
+        AppSpacing.s12,
+      ),
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.s20,
+        vertical: AppSpacing.s4,
+      ),
+      actionsPadding: const EdgeInsets.fromLTRB(
+        AppSpacing.s20,
+        AppSpacing.s8,
+        AppSpacing.s20,
+        AppSpacing.s16,
+      ),
       title: Text(
         widget.isEn
             ? 'Review your stay at ${widget.booking.propertyName}'
             : (widget.isKo
                 ? '${widget.booking.propertyName} 숙박 후기 작성'
                 : 'Đánh giá kỳ nghỉ tại ${widget.booking.propertyName}'),
-        style: const TextStyle(
+        style: AppTypography.cardTitle.copyWith(
           fontSize: 16,
-          fontWeight: FontWeight.bold,
+          fontWeight: FontWeight.w700,
         ),
       ),
       content: SingleChildScrollView(

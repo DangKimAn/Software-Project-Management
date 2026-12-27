@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../app/theme/app_colors.dart';
@@ -7,6 +8,7 @@ import '../../../../app/theme/app_spacing.dart';
 import '../../../../app/theme/app_typography.dart';
 import '../../../../l10n/l10n.dart';
 import '../../../../shared/widgets/app_image.dart';
+import '../../../auth/presentation/view_models/auth_notifier.dart';
 import '../../domain/entities/support_page_models.dart';
 import '../../domain/support_catalog.dart';
 import '../widgets/support_api_forms.dart';
@@ -15,7 +17,8 @@ import '../widgets/support_page_shell.dart';
 import '../widgets/support_section_cards.dart';
 
 /// Màn hình đích thống nhất cho các mục Hỗ trợ, Chính sách, Giới thiệu & Khám phá từ Footer.
-class SupportInfoScreen extends StatelessWidget {
+/// Tự động điều chỉnh CTA theo vai trò (`Admin`, `Host`, `Guest`) để không điều hướng chéo sai quyền.
+class SupportInfoScreen extends ConsumerWidget {
   final SupportPageType pageType;
 
   const SupportInfoScreen({
@@ -24,8 +27,13 @@ class SupportInfoScreen extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
+    final authUser = ref.watch(
+      authNotifierProvider.select((s) => s.valueOrNull),
+    );
+    final isAdmin = authUser?.isAdmin == true;
+    final isHost = authUser != null && authUser.isHost && !authUser.isAdmin;
 
     switch (pageType) {
       case SupportPageType.bookingGuide:
@@ -78,8 +86,10 @@ class SupportInfoScreen extends StatelessWidget {
           ),
           ctaTitle: l10n.supportCancelCtaTitle,
           ctaDescription: l10n.supportCancelCtaDesc,
-          primaryActionLabel: l10n.supportCancelPrimaryAction,
-          onPrimaryAction: () => context.go('/account/trips'),
+          primaryActionLabel:
+              isAdmin ? l10n.navAdminPortal : l10n.supportCancelPrimaryAction,
+          onPrimaryAction: () =>
+              context.go(isAdmin ? '/admin' : '/account/trips'),
           secondaryActionLabel: l10n.supportCancelSecondaryAction,
           onSecondaryAction: () => context.push('/ho-tro/cau-hoi-thuong-gap'),
         );
@@ -98,16 +108,25 @@ class SupportInfoScreen extends StatelessWidget {
                 SupportStepTimelineCard(step: step),
                 const SizedBox(height: AppSpacing.md),
               ],
-              const SizedBox(height: AppSpacing.sm),
-              const FeedbackReportFormCard(),
+              if (!isAdmin) ...[
+                const SizedBox(height: AppSpacing.sm),
+                const FeedbackReportFormCard(),
+              ],
             ],
           ),
           ctaTitle: l10n.supportComplaintsCtaTitle,
           ctaDescription: l10n.supportComplaintsCtaDesc,
-          primaryActionLabel: l10n.supportComplaintsPrimaryAction,
-          onPrimaryAction: () => context.push('/lien-he'),
+          primaryActionLabel: isAdmin
+              ? l10n.navAdminPortal
+              : l10n.supportComplaintsPrimaryAction,
+          onPrimaryAction: () =>
+              isAdmin ? context.go('/admin/bao-cao') : context.push('/lien-he'),
           secondaryActionLabel: l10n.supportComplaintsSecondaryAction,
-          onSecondaryAction: () => context.go('/messages'),
+          onSecondaryAction: () => context.go(
+            isAdmin
+                ? '/admin/tin-nhan'
+                : (isHost ? '/host/tin-nhan' : '/messages'),
+          ),
         );
 
       case SupportPageType.faq:
@@ -139,8 +158,16 @@ class SupportInfoScreen extends StatelessWidget {
           ctaDescription: l10n.supportAboutCtaDesc,
           primaryActionLabel: l10n.supportAboutPrimaryAction,
           onPrimaryAction: () => context.push('/tim-kiem'),
-          secondaryActionLabel: l10n.supportAboutSecondaryAction,
-          onSecondaryAction: () => context.push('/tro-thanh-host'),
+          secondaryActionLabel: isAdmin
+              ? null
+              : (isHost
+                  ? l10n.navHostPortal
+                  : l10n.supportAboutSecondaryAction),
+          onSecondaryAction: isAdmin
+              ? null
+              : () => isHost
+                  ? context.go('/chu-nha')
+                  : context.push('/tro-thanh-host'),
         );
 
       case SupportPageType.exploreVungTau:

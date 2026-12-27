@@ -108,6 +108,14 @@ export const getUploadRateLimiter = () =>
         { userAware: true },
     );
 
+/** Bộ giới hạn tần suất cho 2 điểm cuối nút Apps Script đồng bộ Google Sheets chống lạm dụng. */
+export const getSheetButtonRateLimiter = () =>
+    buildLimiter(
+        1,
+        resolveRouteMax(30),
+        "Too many Google Sheets sync button requests. Please try again later.",
+    );
+
 /** Bộ giới hạn tần suất khởi tạo đơn đặt phòng chống giữ chỗ hàng loạt. */
 export const getBookingCreateRateLimiter = () =>
     buildLimiter(

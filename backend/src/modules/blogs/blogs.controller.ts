@@ -36,6 +36,7 @@ export const getPublicBlogs: RequestHandler = asyncHandler(async (req, res) => {
     const query = getValidatedQuery<ListBlogsQuery>(req);
     const result = await listPublicBlogs(query);
 
+    res.set("Cache-Control", "public, max-age=60, stale-while-revalidate=300");
     return sendSuccess(res, {
         data: result,
     });
@@ -48,6 +49,7 @@ export const getPublicBlog: RequestHandler = asyncHandler(async (req, res) => {
     const params = getValidatedParams<{ slug: string }>(req);
     const result = await getPublicBlogBySlug(params.slug);
 
+    res.set("Cache-Control", "public, max-age=60, stale-while-revalidate=300");
     return sendSuccess(res, {
         data: result,
     });

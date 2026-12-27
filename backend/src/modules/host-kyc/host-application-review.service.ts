@@ -3,6 +3,7 @@
 import { QueryTypes, type Transaction } from "sequelize";
 
 import { ApiError } from "../../common/api-error";
+import { getColumnType } from "../../common/db-schema";
 import sequelize from "../../config/database";
 import HostApplication, {
     type HostApplicationStatus,
@@ -59,12 +60,17 @@ export const getDocumentsForApplication = (applicationId: number, transaction?: 
 /**
  * Truy vấn hồ sơ đăng ký Chủ nhà theo `applicationId` phục vụ nghiệp vụ xét duyệt của Admin hoặc ném lỗi `404` nếu không tồn tại.
  */
-const getApplicationForAdminOrThrow = async (applicationId: number, transaction?: Transaction) => {
+const getApplicationForAdminOrThrow = async (
+    applicationId: number,
+    transaction?: Transaction,
+    options: { lockForUpdate?: boolean } = {},
+) => {
     const application = await HostApplication.findOne({
         where: {
             applicationId,
         },
         transaction,
+        ...(transaction && options.lockForUpdate ? { lock: transaction.LOCK.UPDATE } : {}),
     });
 
     if (!application) {
@@ -80,6 +86,33 @@ const getApplicationForAdminOrThrow = async (applicationId: number, transaction?
  * 2. Lọc trạng thái hợp lệ theo danh sách trắng `hostApplicationStatusValues` và truy vấn song song (`Promise.all`)
  *    dữ liệu kết nối `host_applications` - `users` - số lượng `host_identity_documents` cùng tổng số bản ghi bằng SQL tham số hóa.
  */
+const SUPPLEMENT_REASON_PREFIX = "[Yêu cầu bổ sung hồ sơ]";
+
+/**
+ * Chuẩn hóa trạng thái và lý do hiển thị cho hồ sơ KYC, đảm bảo tương thích ngược với cả bản ghi ENUM cũ (`rejected` + tiền tố) lẫn ENUM mới (`supplement_required`).
+ */
+const normalizeApplicationStatusForResponse = (
+    rawStatus: HostApplicationStatus,
+    rawReason: string | null,
+): { status: HostApplicationStatus; rejectReason: string | null } => {
+    const trimmedReason = rawReason?.trim() ?? null;
+    if (
+        rawStatus === "rejected" &&
+        trimmedReason &&
+        trimmedReason.startsWith(SUPPLEMENT_REASON_PREFIX)
+    ) {
+        const cleaned = trimmedReason.slice(SUPPLEMENT_REASON_PREFIX.length).trim();
+        return {
+            status: "supplement_required",
+            rejectReason: cleaned || trimmedReason,
+        };
+    }
+    return {
+        status: rawStatus,
+        rejectReason: rawReason,
+    };
+};
+
 export const listAdminHostApplications = async (
     admin: AuthenticatedUser,
     query: AdminHostApplicationsQuery,
@@ -96,7 +129,14 @@ export const listAdminHostApplications = async (
             : undefined;
     const { page, limit } = toKycPagination(query.page, query.limit, 20);
     const offset = (page - 1) * limit;
-    const whereSql = status ? "WHERE ha.status = :status" : "";
+    const whereSql =
+        status === "supplement_required"
+            ? "WHERE (ha.status = 'supplement_required' OR (ha.status = 'rejected' AND ha.rejection_reason LIKE '[Yêu cầu bổ sung hồ sơ]%'))"
+            : status === "rejected"
+                ? "WHERE ha.status = 'rejected' AND (ha.rejection_reason IS NULL OR ha.rejection_reason NOT LIKE '[Yêu cầu bổ sung hồ sơ]%')"
+                : status
+                    ? "WHERE ha.status = :status"
+                    : "";
     const replacements = { status, limit, offset };
 
     const [items, counts] = await Promise.all([
@@ -167,30 +207,33 @@ export const listAdminHostApplications = async (
     ]);
 
     return {
-        items: items.map((item) => ({
-            id: Number(item.applicationId),
-            applicationId: Number(item.applicationId),
-            userId: Number(item.userId),
-            contactName: item.contactName,
-            contactEmail: item.contactEmail,
-            phone: item.phone,
-            profileType: item.profileType,
-            businessAddress: item.businessAddress,
-            status: item.status,
-            rejectReason: item.rejectReason,
-            reviewedBy: item.reviewedBy,
-            reviewedAt: item.reviewedAt,
-            createdAt: item.createdAt,
-            updatedAt: item.updatedAt,
-            documentCount: Number(item.documentCount ?? 0),
-            user: {
-                id: Number(item.userId),
-                name: item.userName,
-                email: item.userEmail,
-                phone: item.userPhone,
-                avatarUrl: item.userAvatarUrl ?? null,
-            },
-        })),
+        items: items.map((item) => {
+            const normalized = normalizeApplicationStatusForResponse(item.status, item.rejectReason);
+            return {
+                id: Number(item.applicationId),
+                applicationId: Number(item.applicationId),
+                userId: Number(item.userId),
+                contactName: item.contactName,
+                contactEmail: item.contactEmail,
+                phone: item.phone,
+                profileType: item.profileType,
+                businessAddress: item.businessAddress,
+                status: normalized.status,
+                rejectReason: normalized.rejectReason,
+                reviewedBy: item.reviewedBy,
+                reviewedAt: item.reviewedAt,
+                createdAt: item.createdAt,
+                updatedAt: item.updatedAt,
+                documentCount: Number(item.documentCount ?? 0),
+                user: {
+                    id: Number(item.userId),
+                    name: item.userName,
+                    email: item.userEmail,
+                    phone: item.userPhone,
+                    avatarUrl: item.userAvatarUrl ?? null,
+                },
+            };
+        }),
         pagination: {
             page,
             limit,
@@ -229,6 +272,7 @@ export const getAdminHostApplicationDetail = async (
             applicationId,
             documentId: Number(document.id),
             adminUserId: admin.id,
+            ttlSeconds: expiresIn,
         });
         const fileUrl = `/api/admin/host-applications/${applicationId}/documents/${document.id}/file`;
         return {
@@ -249,6 +293,11 @@ export const getAdminHostApplicationDetail = async (
         };
     });
 
+    const normalizedDetail = normalizeApplicationStatusForResponse(
+        application.status,
+        application.rejectionReason,
+    );
+
     return {
         id: Number(application.applicationId),
         applicationId: Number(application.applicationId),
@@ -259,8 +308,8 @@ export const getAdminHostApplicationDetail = async (
         profileType: application.entityType,
         businessAddress: application.businessAddress,
         note: application.notes,
-        status: application.status,
-        rejectReason: application.rejectionReason,
+        status: normalizedDetail.status,
+        rejectReason: normalizedDetail.rejectReason,
         reviewedBy: application.reviewedByUserId,
         reviewedAt: application.reviewedAt,
         createdAt: application.createdAt,
@@ -295,7 +344,12 @@ export const approveHostApplication = async (
     }
 
     return sequelize.transaction(async (transaction) => {
-        const application = await getApplicationForAdminOrThrow(applicationId, transaction);
+        const application = await getApplicationForAdminOrThrow(applicationId, transaction, {
+            lockForUpdate: true,
+        });
+        if (Number(application.userId) === Number(admin.id)) {
+            throw new ApiError(403, "Administrators cannot review their own host application");
+        }
         if (application.status !== "pending") {
             throw new ApiError(409, "Host application has already been reviewed");
         }
@@ -320,7 +374,12 @@ export const approveHostApplication = async (
         );
 
         await markUserAsApprovedHost(application.userId, transaction, application.contactName);
-        await notifyHostApplicationApproved(applicationId, application.userId, transaction);
+        await notifyHostApplicationApproved(
+            applicationId,
+            application.userId,
+            transaction,
+            application.reviewedAt ?? application.updatedAt,
+        );
         await writeAuditLog({
             actorId: Number(admin.id),
             action: "host_application.approve",
@@ -380,7 +439,12 @@ export const rejectHostApplication = async (
     }
 
     return sequelize.transaction(async (transaction) => {
-        const application = await getApplicationForAdminOrThrow(applicationId, transaction);
+        const application = await getApplicationForAdminOrThrow(applicationId, transaction, {
+            lockForUpdate: true,
+        });
+        if (Number(application.userId) === Number(admin.id)) {
+            throw new ApiError(403, "Administrators cannot review their own host application");
+        }
         if (application.status !== "pending") {
             throw new ApiError(409, "Host application has already been reviewed");
         }
@@ -402,7 +466,13 @@ export const rejectHostApplication = async (
         );
 
         await updateUserHostApplicationStatus(application.userId, "rejected", transaction);
-        await notifyHostApplicationRejected(applicationId, application.userId, reason, transaction);
+        await notifyHostApplicationRejected(
+            applicationId,
+            application.userId,
+            reason,
+            transaction,
+            application.reviewedAt ?? application.updatedAt,
+        );
         await writeAuditLog({
             actorId: Number(admin.id),
             action: "host_application.reject",
@@ -431,8 +501,9 @@ export type RequestMoreInfoHostApplicationInput = {
 
 /**
  * Giải thuật yêu cầu bổ sung chứng từ KYC cho hồ sơ Chủ nhà đang chờ duyệt (`requestMoreInfoHostApplication`):
- * - Ràng buộc quyền Admin và ghi chú hướng dẫn bổ sung rõ ràng (`1..1800` ký tự).
- * - Đánh dấu tiền tố `[Yêu cầu bổ sung hồ sơ]` trên `rejectionReason` và chuyển trạng thái để ứng viên nộp lại ngay mà không vi phạm ràng buộc ENUM hiện hữu, kèm thông báo và nhật ký kiểm toán (`TC-090`).
+ * 1. Kiểm tra quyền Admin, chặn tự xét duyệt và khóa dòng hồ sơ `FOR UPDATE` ở trạng thái `pending`.
+ * 2. Tự động kiểm tra cột ENUM `host_applications.status`: nếu đã di trú `'supplement_required'` thì ghi trực tiếp,
+ *    nếu chưa thì lưu tương thích `rejected` kèm tiền tố `[Yêu cầu bổ sung hồ sơ]` và luôn ghi hành động kiểm toán riêng `host_application.request_more_info`.
  */
 export const requestMoreInfoHostApplication = async (
     admin: AuthenticatedUser,
@@ -440,6 +511,10 @@ export const requestMoreInfoHostApplication = async (
     input: RequestMoreInfoHostApplicationInput,
     context: AdminActionContext = {},
 ) => {
+    if (!admin.roles.includes("admin")) {
+        throw new ApiError(403, "Forbidden");
+    }
+
     const rawNote = (input.note ?? input.reason ?? "").trim();
     if (!rawNote) {
         throw new ApiError(422, "Validation error", [
@@ -449,9 +524,76 @@ export const requestMoreInfoHostApplication = async (
             },
         ]);
     }
+    if (rawNote.length > 1900) {
+        throw new ApiError(422, "Validation error", [
+            {
+                path: "reason",
+                msg: "reason must be at most 1900 characters",
+            },
+        ]);
+    }
+
     const prefixedReason = rawNote.startsWith("[Yêu cầu bổ sung hồ sơ]")
         ? rawNote.slice(0, 2000)
         : `[Yêu cầu bổ sung hồ sơ] ${rawNote}`.slice(0, 2000);
 
-    return rejectHostApplication(admin, applicationId, { reason: prefixedReason }, context);
+    return sequelize.transaction(async (transaction) => {
+        const application = await getApplicationForAdminOrThrow(applicationId, transaction, {
+            lockForUpdate: true,
+        });
+        if (Number(application.userId) === Number(admin.id)) {
+            throw new ApiError(403, "Administrators cannot review their own host application");
+        }
+        if (application.status !== "pending") {
+            throw new ApiError(409, "Host application has already been reviewed");
+        }
+
+        const statusColType = await getColumnType("host_applications", "status", transaction);
+        const supportsSupplementEnum = Boolean(statusColType?.includes("'supplement_required'"));
+        const targetStatus: HostApplicationStatus = supportsSupplementEnum
+            ? "supplement_required"
+            : "rejected";
+
+        application.status = targetStatus;
+        application.rejectionReason = supportsSupplementEnum ? rawNote : prefixedReason;
+        application.reviewedByUserId = Number(admin.id);
+        application.reviewedAt = new Date();
+        await application.save({ transaction });
+
+        await HostIdentityDocument.update(
+            { status: "rejected" },
+            {
+                where: { applicationId },
+                transaction,
+            },
+        );
+
+        await updateUserHostApplicationStatus(application.userId, targetStatus, transaction);
+        await notifyHostApplicationRejected(
+            applicationId,
+            application.userId,
+            prefixedReason,
+            transaction,
+            application.reviewedAt ?? application.updatedAt,
+        );
+        await writeAuditLog({
+            actorId: Number(admin.id),
+            action: "host_application.request_more_info",
+            targetType: "host_application",
+            targetId: applicationId,
+            metadata: {
+                userId: application.userId,
+                note: rawNote,
+            },
+            ipAddress: context.ipAddress,
+            userAgent: context.userAgent,
+            transaction,
+        });
+
+        return {
+            id: Number(application.applicationId),
+            applicationId: Number(application.applicationId),
+            status: "supplement_required" as HostApplicationStatus,
+        };
+    });
 };
