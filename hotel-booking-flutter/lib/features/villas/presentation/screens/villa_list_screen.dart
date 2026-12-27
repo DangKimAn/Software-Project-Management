@@ -1,23 +1,34 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../app/di/providers.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_motion.dart';
+import '../../../../app/theme/app_spacing.dart';
 import '../../../../app/theme/app_typography.dart';
-import '../../../../shared/animations/fade_slide_in.dart';
+import '../../../../l10n/l10n.dart';
 import '../../../../shared/animations/shimmer_loading.dart';
 import '../../../../shared/animations/source_animations.dart';
 import '../../../../shared/widgets/app_empty_view.dart';
 import '../../../../shared/widgets/app_error_view.dart';
-import '../../../../shared/widgets/app_header_footer.dart';
-import '../../../../shared/widgets/vung_tau_map_picker.dart';
+import '../../../../shared/widgets/app_header.dart';
 import '../../../search/presentation/widgets/source_search_bar.dart';
 import '../widgets/property_card.dart';
 
+/// Màn hình danh sách tìm kiếm và khám phá biệt thự tích hợp thanh lọc theo khu vực Vũng Tàu và phân trang.
+///
 /// Complete port of `Source goc/frontend/src/views/pages/Search/SearchPage.tsx`.
 class VillaListScreen extends ConsumerStatefulWidget {
-  const VillaListScreen({super.key});
+  /// Tham số truy vấn URL khởi tạo khi mở trực tiếp trang tìm kiếm có bộ lọc trên đường dẫn.
+  final Map<String, String> initialQueryParameters;
+
+  /// Khởi tạo màn hình danh sách biệt thự `VillaListScreen`.
+  const VillaListScreen({
+    super.key,
+    this.initialQueryParameters = const <String, String>{},
+  });
 
   @override
   ConsumerState<VillaListScreen> createState() => _VillaListScreenState();
@@ -26,20 +37,58 @@ class VillaListScreen extends ConsumerStatefulWidget {
 class _VillaListScreenState extends ConsumerState<VillaListScreen> {
   final ScrollController _scrollController = ScrollController();
   late final ScrollVisibilityTracker _scrollTracker;
-  bool _isHeaderVisible = true;
-  bool _showInlineMap = false;
+  // Giải thuật cô lập ẩn/hiện Header bằng `ValueNotifier` để không rebuild cả trang khi cuộn:
+  final ValueNotifier<bool> _isHeaderVisibleNotifier =
+      ValueNotifier<bool>(true);
+  bool _hydratedFromUrl = false;
 
   @override
   void initState() {
     super.initState();
     _scrollTracker = ScrollVisibilityTracker(
       onChanged: (isVisible, _) {
-        if (mounted && _isHeaderVisible != isVisible) {
-          setState(() => _isHeaderVisible = isVisible);
+        if (mounted && _isHeaderVisibleNotifier.value != isVisible) {
+          _isHeaderVisibleNotifier.value = isVisible;
         }
       },
     );
     _scrollController.addListener(_onScroll);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _hydratedFromUrl) return;
+      _hydratedFromUrl = true;
+      if (widget.initialQueryParameters.isNotEmpty) {
+        // Hydrate từ trạng thái bộ lọc sạch `const VillaFilterState()` để deep link không dính bộ lọc cũ của phiên trước.
+        final next = VillaFilterState.fromQueryParameters(
+          widget.initialQueryParameters,
+          base: const VillaFilterState(),
+        );
+        ref.read(villaFilterProvider.notifier).state = next;
+      } else {
+        _syncFilterToUrl(ref.read(villaFilterProvider));
+      }
+    });
+  }
+
+  /// Giải thuật đồng bộ hai chiều trạng thái bộ lọc với thanh địa chỉ trình duyệt (`URL Query Sync`):
+  /// Chỉ cập nhật `context.replace(...)` khi tập tham số mới khác với query hiện tại trên `GoRouterState`,
+  /// giúp người dùng F5 hoặc sao chép liên kết tìm kiếm đều giữ nguyên mọi tiêu chí lọc và phân trang.
+  void _syncFilterToUrl(VillaFilterState next) {
+    try {
+      final router = GoRouter.maybeOf(context);
+      if (router == null) return;
+      final currentUri = GoRouterState.of(context).uri;
+      final path = currentUri.path.isNotEmpty ? currentUri.path : '/tim-kiem';
+      final nextParams = next.toQueryParameters();
+      final nextUri = Uri(
+        path: path,
+        queryParameters: nextParams.isEmpty ? null : nextParams,
+      );
+      if (currentUri.toString() != nextUri.toString()) {
+        Router.neglect(context, () => router.replace<void>(nextUri.toString()));
+      }
+    } catch (_) {
+      // Bỏ qua trong môi trường kiểm thử widget không gắn GoRouterState.
+    }
   }
 
   void _onScroll() {
@@ -53,26 +102,44 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
   @override
   void dispose() {
     _scrollController.removeListener(_onScroll);
+    _isHeaderVisibleNotifier.dispose();
     _scrollController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<VillaFilterState>(villaFilterProvider, (prev, next) {
+      if (prev != next) {
+        _syncFilterToUrl(next);
+      }
+    });
     final paginatedAsync = ref.watch(villaPaginatedProvider);
     final filter = ref.watch(villaFilterProvider);
-    final favorites = ref.watch(favoritesProvider);
+    final activeL10n =
+        lookupAppLocalizations(Locale(ref.watch(localeProvider)));
 
     return Scaffold(
       backgroundColor: AppColors.surfaceBase,
       body: Column(
         children: [
-          AnimatedSize(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            child: _isHeaderVisible
-                ? const AppTopHeader(currentPath: '/search')
-                : const SizedBox.shrink(),
+          ValueListenableBuilder<bool>(
+            valueListenable: _isHeaderVisibleNotifier,
+            builder: (context, isVisible, headerChild) {
+              return ClipRect(
+                child: AnimatedAlign(
+                  alignment: Alignment.bottomCenter,
+                  heightFactor: isVisible ? 1.0 : 0.0,
+                  duration: AppMotion.resolveDuration(
+                    context,
+                    AppMotion.fast,
+                  ),
+                  curve: AppMotion.appleEaseOut,
+                  child: headerChild,
+                ),
+              );
+            },
+            child: const AppTopHeader(currentPath: '/search'),
           ),
           Expanded(
             child: RefreshIndicator(
@@ -80,6 +147,9 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
               onRefresh: () async => ref.invalidate(villaPaginatedProvider),
               child: CustomScrollView(
                 controller: _scrollController,
+                scrollCacheExtent: const ScrollCacheExtent.pixels(
+                  AppMotion.defaultListCacheExtent,
+                ),
                 slivers: [
                   // Search Bar & Filter Controls Header
                   SliverToBoxAdapter(
@@ -112,48 +182,29 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
                                     ),
                                     label: Text(
                                       filter.activeFilterCount > 0
-                                          ? 'Bộ lọc (${filter.activeFilterCount})'
-                                          : 'Bộ lọc',
+                                          ? activeL10n.searchFilterActiveBtn(
+                                              filter.activeFilterCount,
+                                            )
+                                          : activeL10n.searchFilterBtn,
                                     ),
-                                  ),
-                                  OutlinedButton.icon(
-                                    onPressed: () => setState(
-                                      () => _showInlineMap = !_showInlineMap,
-                                    ),
-                                    icon: const Icon(
-                                      LucideIcons.map,
-                                      size: 16,
-                                      color: AppColors.iconStrong,
-                                    ),
-                                    label: Text(
-                                      _showInlineMap
-                                          ? 'Ẩn bản đồ Vũng Tàu'
-                                          : 'Bản đồ Vũng Tàu',
-                                    ),
-                                  ),
-                                  OutlinedButton.icon(
-                                    onPressed: () => context.push('/ai-search'),
-                                    icon: const Icon(
-                                      LucideIcons.sparkles,
-                                      size: 16,
-                                      color: AppColors.iconStrong,
-                                    ),
-                                    label: const Text('Tìm bằng AI'),
                                   ),
                                   if (filter.searchQuery.isNotEmpty ||
                                       filter.locationGroup != null ||
-                                      filter.lat != null ||
                                       filter.activeFilterCount > 0 ||
-                                      filter.effectiveGuests > 0)
+                                      filter.effectiveGuests > 0 ||
+                                      filter.checkIn != null ||
+                                      filter.checkOut != null ||
+                                      filter.pets > 0 ||
+                                      filter.infants > 0)
                                     TextButton(
                                       onPressed: () {
                                         ref
                                             .read(villaFilterProvider.notifier)
                                             .state = const VillaFilterState();
                                       },
-                                      child: const Text(
-                                        'Xóa toàn bộ lọc',
-                                        style: TextStyle(
+                                      child: Text(
+                                        activeL10n.searchClearAllBtn,
+                                        style: const TextStyle(
                                           color: AppColors.primary,
                                           fontWeight: FontWeight.w700,
                                         ),
@@ -161,32 +212,6 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
                                     ),
                                 ],
                               ),
-                              if (_showInlineMap) ...[
-                                const SizedBox(height: 14),
-                                VungTauMapPicker(
-                                  initialLat: filter.lat ??
-                                      VungTauMapConstants.defaultLat,
-                                  initialLng: filter.lng ??
-                                      VungTauMapConstants.defaultLng,
-                                  radiusMeters: filter.radius ??
-                                      VungTauMapConstants.defaultRadiusMeters,
-                                  height: 280,
-                                  onLocationChanged: (lat, lng, label) {
-                                    ref
-                                        .read(villaFilterProvider.notifier)
-                                        .update(
-                                          (s) => s.copyWith(
-                                            lat: lat,
-                                            lng: lng,
-                                            radius: VungTauMapConstants
-                                                .defaultRadiusMeters,
-                                            clearLocationGroup: true,
-                                            page: 1,
-                                          ),
-                                        );
-                                  },
-                                ),
-                              ],
                             ],
                           ),
                         ),
@@ -208,10 +233,9 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
                           child: Padding(
                             padding: const EdgeInsets.symmetric(vertical: 48),
                             child: AppEmptyView(
-                              title: 'Không tìm thấy biệt thự phù hợp',
-                              description:
-                                  'Hãy thử xóa bộ lọc hoặc mở rộng khu vực tìm kiếm tại Vũng Tàu.',
-                              actionText: 'Đặt lại bộ lọc',
+                              title: activeL10n.emptyList,
+                              description: activeL10n.emptyListDesc,
+                              actionText: activeL10n.ctaResetFilter,
                               onAction: () {
                                 ref.read(villaFilterProvider.notifier).state =
                                     const VillaFilterState();
@@ -232,7 +256,9 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    'Tìm thấy ${pagination.totalItems} nơi lưu trú tại Vũng Tàu',
+                                    activeL10n.searchFoundStaysCount(
+                                      pagination.totalItems,
+                                    ),
                                     style: AppTypography.cardTitle.copyWith(
                                       fontSize: 16,
                                     ),
@@ -240,6 +266,9 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
                                   const SizedBox(height: 14),
                                   LayoutBuilder(
                                     builder: (context, constraints) {
+                                      // Giải thuật chia cột lưới đáp ứng theo chiều rộng vùng chứa (Responsive Grid Column Sizing):
+                                      // Tự động chuyển đổi 3 cột (>= 960px), 2 cột (>= 620px) hoặc 1 cột trên thiết bị di động,
+                                      // tính chính xác bề rộng mỗi thẻ cardW = (maxWidth - gap * (cols - 1)) / cols kèm hiệu ứng xuất hiện lệch pha.
                                       final cols = constraints.maxWidth >= 960
                                           ? 3
                                           : constraints.maxWidth >= 620
@@ -256,31 +285,13 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
                                           villas.length,
                                           (index) {
                                             final villa = villas[index];
-                                            final isFav =
-                                                favorites.contains(villa.id);
                                             return SizedBox(
                                               width: cardW,
-                                              child: FadeSlideIn(
-                                                delay: Duration(
-                                                  milliseconds:
-                                                      (index % 8) * 50,
-                                                ),
-                                                child: PropertyCard(
-                                                  villa: villa,
-                                                  isFavorite: isFav,
-                                                  onFavoriteToggle: () {
-                                                    ref
-                                                        .read(
-                                                          favoritesProvider
-                                                              .notifier,
-                                                        )
-                                                        .toggleFavorite(
-                                                          villa.id,
-                                                        );
-                                                  },
-                                                  onTap: () => context.push(
-                                                    '/villa/${villa.id}',
-                                                  ),
+                                              child: PropertyCard(
+                                                villa: villa,
+                                                onTap: () => context.push(
+                                                  '/villa/${villa.id}',
+                                                  extra: villa,
                                                 ),
                                               ),
                                             );
@@ -290,16 +301,27 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
                                     },
                                   ),
                                   if (pagination.totalPages > 1) ...[
-                                    const SizedBox(height: 28),
+                                    const SizedBox(height: AppSpacing.s24),
                                     Center(
                                       child: Wrap(
-                                        spacing: 14,
-                                        runSpacing: 8,
+                                        spacing: AppSpacing.s12,
+                                        runSpacing: AppSpacing.s8,
                                         alignment: WrapAlignment.center,
                                         crossAxisAlignment:
                                             WrapCrossAlignment.center,
                                         children: [
                                           OutlinedButton(
+                                            style: OutlinedButton.styleFrom(
+                                              minimumSize: const Size(
+                                                AppSpacing.touchTarget,
+                                                AppSpacing.touchTarget,
+                                              ),
+                                              padding: EdgeInsets.zero,
+                                              shape: const CircleBorder(),
+                                              side: const BorderSide(
+                                                color: AppColors.border,
+                                              ),
+                                            ),
                                             onPressed: pagination.hasPrev
                                                 ? () {
                                                     ref
@@ -314,15 +336,30 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
                                                         );
                                                   }
                                                 : null,
-                                            child: const Text('Trang trước'),
+                                            child: const Text('<'),
                                           ),
                                           Text(
-                                            'Trang ${pagination.page} / ${pagination.totalPages}',
-                                            style: const TextStyle(
+                                            activeL10n.paginationPageOf(
+                                              pagination.page,
+                                              pagination.totalPages,
+                                            ),
+                                            style: AppTypography.bodyMedium
+                                                .copyWith(
                                               fontWeight: FontWeight.w700,
                                             ),
                                           ),
                                           OutlinedButton(
+                                            style: OutlinedButton.styleFrom(
+                                              minimumSize: const Size(
+                                                AppSpacing.touchTarget,
+                                                AppSpacing.touchTarget,
+                                              ),
+                                              padding: EdgeInsets.zero,
+                                              shape: const CircleBorder(),
+                                              side: const BorderSide(
+                                                color: AppColors.border,
+                                              ),
+                                            ),
                                             onPressed: pagination.hasNext
                                                 ? () {
                                                     ref
@@ -337,7 +374,7 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
                                                         );
                                                   }
                                                 : null,
-                                            child: const Text('Trang sau'),
+                                            child: const Text('>'),
                                           ),
                                         ],
                                       ),
@@ -369,8 +406,6 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
                       ),
                     ),
                   ),
-
-                  const SliverToBoxAdapter(child: AppFooter()),
                 ],
               ),
             ),

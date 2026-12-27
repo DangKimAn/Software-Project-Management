@@ -1,3 +1,6 @@
+/**
+ * Mô hình Sequelize quản lý đánh giá chất lượng lưu trú và điểm xếp hạng sao gắn với kỳ nghỉ đã hoàn tất.
+ */
 import {
     CreationOptional,
     DataTypes,
@@ -145,7 +148,10 @@ const defaultReviewFindOne = ReviewModel.findOne.bind(ReviewModel) as (
 
 const Review = ReviewModel as ReviewWithHelpers;
 
-Review.find = (filter = {}) => buildDocumentQuery<ReviewModel, ReviewRecord>(ReviewModel, filter);
+export const defaultReviewFind = (filter: SimpleFilter<ReviewRecord> = {}) =>
+    buildDocumentQuery<ReviewModel, ReviewRecord>(ReviewModel, filter);
+
+Review.find = defaultReviewFind;
 
 Review.findOne = (options?: FindOptions | SimpleFilter<ReviewRecord>) => {
     if (!options || isFindOptions(options)) {

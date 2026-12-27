@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hotel_booking_flutter/core/date/booking_date.dart';
+import 'package:hotel_booking_flutter/l10n/l10n.dart';
 import 'package:hotel_booking_flutter/core/storage/preferences_service.dart';
 import 'package:hotel_booking_flutter/features/search/presentation/widgets/booking_date_range_picker.dart';
 import 'package:hotel_booking_flutter/features/villa_detail/presentation/widgets/booking_action_bar.dart';
@@ -12,7 +13,7 @@ import 'package:hotel_booking_flutter/features/villas/presentation/widgets/prope
 import 'package:hotel_booking_flutter/shared/animations/fade_slide_in.dart';
 import 'package:hotel_booking_flutter/shared/animations/source_animations.dart';
 import 'package:hotel_booking_flutter/shared/widgets/villa_badge.dart';
-import 'package:hotel_booking_flutter/shared/widgets/vung_tau_map_picker.dart';
+import 'package:hotel_booking_flutter/shared/constants/vung_tau_location_groups.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -23,13 +24,13 @@ void main() {
     await initializeDateFormatting('vi', null);
   });
 
-  group('1. 8 Location Groups & Map Normalization (BUG-09)', () {
-    test('VungTauMapConstants has exact 8 canonical location groups', () {
-      expect(VungTauMapConstants.locationGroups.length, 8);
+  group('1. 8 Location Groups Normalization (BUG-09)', () {
+    test('VungTauLocationGroups has exact 8 canonical location groups', () {
+      expect(VungTauLocationGroups.locationGroups.length, 8);
       final keys =
-          VungTauMapConstants.locationGroups.map((g) => g.key).toList();
+          VungTauLocationGroups.locationGroups.map((g) => g.key).toList();
       final labels =
-          VungTauMapConstants.locationGroups.map((g) => g.label).toList();
+          VungTauLocationGroups.locationGroups.map((g) => g.label).toList();
 
       expect(keys, [
         'bai_sau',
@@ -56,25 +57,25 @@ void main() {
     test(
         'resolveLocationGroupName maps keys, ids, and labels to canonical names',
         () {
-      for (final group in VungTauMapConstants.locationGroups) {
+      for (final group in VungTauLocationGroups.locationGroups) {
         expect(
-          VungTauMapConstants.resolveLocationGroupName(group.key),
+          VungTauLocationGroups.resolveLocationGroupName(group.key),
           group.label,
         );
         expect(
-          VungTauMapConstants.resolveLocationGroupName(group.id),
+          VungTauLocationGroups.resolveLocationGroupName(group.id),
           group.label,
         );
         expect(
-          VungTauMapConstants.resolveLocationGroupName(group.label),
+          VungTauLocationGroups.resolveLocationGroupName(group.label),
           group.label,
         );
         expect(
-          VungTauMapConstants.resolveLocationGroupKey(group.label),
+          VungTauLocationGroups.resolveLocationGroupKey(group.label),
           group.key,
         );
       }
-      expect(VungTauMapConstants.resolveLocationGroupName('unknown'), isNull);
+      expect(VungTauLocationGroups.resolveLocationGroupName('unknown'), isNull);
     });
   });
 
@@ -135,6 +136,9 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
+          locale: const Locale('vi'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
             body: SingleChildScrollView(
               child: BookingDateRangePicker(
@@ -176,6 +180,9 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
+          locale: const Locale('vi'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
             body: SingleChildScrollView(
               child: BookingDateRangePicker(
@@ -270,9 +277,10 @@ void main() {
       // 2 extra guests * 150,000 * 3 nights + 200,000 flat surcharge = 1,100,000
       expect(pricing.extraGuestTotal, 1100000);
       expect(pricing.cleaningFee, 100000);
-      // 10% of (8,000,000 + 1,100,000) = 910,000
-      expect(pricing.serviceFee, 910000);
-      expect(pricing.finalTotal, 10110000);
+      // 10% of (roomSubtotal 8,000,000 + perNightExtraGuestFee 900,000) = 890,000
+      // (flat surcharge 200,000 is excluded from percentage service fee, matching Backend booking-pricing.service.ts)
+      expect(pricing.serviceFee, 890000);
+      expect(pricing.finalTotal, 10090000);
     });
 
     testWidgets(
@@ -318,12 +326,14 @@ void main() {
     test(
         'computeForMonths calculates checkIn and checkOut across selected months',
         () {
+      // Giải thuật kiểm chứng giới hạn tối đa 30 đêm ở chế độ tìm kiếm theo tháng:
+      // Từ ngày tham chiếu 2026-05-10, khoảng chọn [5, 6] được kẹp tối đa 30 đêm -> checkOut = 2026-06-09 để tương thích maxNights = 30 trên máy chủ.
       final range = SearchDateModeHelper.computeForMonths(
         [5, 6],
         referenceToday: const BookingDate(year: 2026, month: 5, day: 10),
       );
       expect(range.checkIn, const BookingDate(year: 2026, month: 5, day: 10));
-      expect(range.checkOut, const BookingDate(year: 2026, month: 7, day: 1));
+      expect(range.checkOut, const BookingDate(year: 2026, month: 6, day: 9));
     });
 
     test('computeForFlexible calculates weekend, week, and month durations',
@@ -357,64 +367,13 @@ void main() {
     });
   });
 
-  group('8. AI Search Rejection & Parity (Section 11)', () {
-    test('maps all 6+ rejection codes to distinct title, description, and tips',
-        () {
-      const reasons = [
-        'QUERY_TOO_SHORT',
-        'LOW_INFORMATION_QUERY',
-        'UNSUPPORTED_DOMAIN',
-        'UNSUPPORTED_LOCATION',
-        'OFF_DOMAIN_DESTINATIONS',
-        'NO_APPROVED_LISTINGS',
-        'NO_VIABLE_MATCH',
-      ];
-
-      for (final reason in reasons) {
-        final copy = AiSearchRejectionCopy.resolve(reason);
-        expect(copy.title, isNotEmpty);
-        expect(copy.description, isNotEmpty);
-        expect(copy.tips, isNotEmpty);
-      }
-      expect(
-        AiSearchRejectionCopy.resolve('QUERY_TOO_SHORT').title,
-        contains('ngắn'),
-      );
-      expect(
-        AiSearchRejectionCopy.resolve('UNSUPPORTED_LOCATION').title,
-        contains('Vũng Tàu'),
-      );
-    });
-
-    test(
-        'SemanticSearchResponse identifies rejected mode and filters debug reasons',
-        () {
-      const response = SemanticSearchResponse(
-        query: 'abc',
-        mode: 'rejected',
-        reason: 'LOW_INFORMATION_QUERY',
-        message: 'Truy vấn chưa rõ',
-        items: [],
-      );
-      expect(response.isRejected, isTrue);
-
-      final filteredReasons = VillaSearchQueryNormalizer.filterMatchedReasons([
-        'Có hồ bơi riêng',
-        'semantic(0.84)',
-        'clip_score: 0.71',
-        'Sức chứa 10 khách',
-      ]);
-      expect(filteredReasons, ['Có hồ bơi riêng', 'Sức chứa 10 khách']);
-    });
-  });
-
   group('9. Popular Destinations & Recently Viewed (BUG-37, BUG-41)', () {
     test(
         'Popular destination location groups resolve independently per area without mutating shared state',
         () {
-      final baiSau = VungTauMapConstants.resolveLocationGroupName('bai_sau');
+      final baiSau = VungTauLocationGroups.resolveLocationGroupName('bai_sau');
       final baiTruoc =
-          VungTauMapConstants.resolveLocationGroupName('bai_truoc');
+          VungTauLocationGroups.resolveLocationGroupName('bai_truoc');
       expect(baiSau, 'Bãi Sau');
       expect(baiTruoc, 'Bãi Trước');
       expect(baiSau, isNot(baiTruoc));
@@ -473,6 +432,9 @@ void main() {
     testWidgets('MobileSpecSummary hides zero-valued specs', (tester) async {
       await tester.pumpWidget(
         const MaterialApp(
+          locale: Locale('vi'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
             body: MobileSpecSummary(
               specs: VillaSpecs(
@@ -497,7 +459,7 @@ void main() {
   group('11, 12 & 13. Responsive 320px Overflow, Strict Icons & Animations',
       () {
     testWidgets(
-        'PropertyCard, VillaBadge, BookingDateRangePicker, and VungTauMapPicker render at 320px without overflow',
+        'PropertyCard, VillaBadge, and BookingDateRangePicker render at 320px without overflow',
         (tester) async {
       tester.view.physicalSize = const Size(320, 900);
       tester.view.devicePixelRatio = 1.0;
@@ -521,6 +483,9 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
+          locale: const Locale('vi'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
             body: SingleChildScrollView(
               child: Column(
@@ -533,11 +498,6 @@ void main() {
                   BookingDateRangePicker(
                     minDate: const BookingDate(year: 2026, month: 5, day: 10),
                     onRangeSelected: (_) {},
-                  ),
-                  VungTauMapPicker(
-                    initialLat: 10.3460,
-                    initialLng: 107.0843,
-                    onLocationChanged: (_, __, ___) {},
                   ),
                 ],
               ),
@@ -553,7 +513,7 @@ void main() {
     });
 
     testWidgets(
-        'CalFadeIn, MonthInSwitcher, SearchPopIn, MapMarkerPulse, and FadeSlideIn trigger without errors',
+        'CalFadeIn, MonthInSwitcher, SearchPopIn, and FadeSlideIn trigger without errors',
         (tester) async {
       await tester.pumpWidget(
         const MaterialApp(
@@ -566,7 +526,6 @@ void main() {
                   child: Text('May 2026'),
                 ),
                 SearchPopIn(child: Text('Search Popover')),
-                MapMarkerPulse(child: Text('Pin')),
                 FadeSlideIn(child: Text('Card')),
               ],
             ),
@@ -578,7 +537,6 @@ void main() {
       expect(find.text('Calendar'), findsOneWidget);
       expect(find.text('May 2026'), findsOneWidget);
       expect(find.text('Search Popover'), findsOneWidget);
-      expect(find.text('Pin'), findsOneWidget);
       expect(find.text('Card'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ui' as ui;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../constants/app_constants.dart';
 
@@ -415,13 +416,14 @@ class _InMemoryPrefsBacking {
     _data.remove(key);
     return true;
   }
+
+  Iterable<String> getKeys() => _data.keys.toList();
 }
 
 class PreferencesService {
   static const String _keyRecentlyViewed = 'recently_viewed_listings';
   static const String _keySearchHistory = 'booking_search_history';
   static const String _keyBookingQueue = 'booking_queue_items';
-  static const String _keyLastAiQuery = 'lastAiSearchQuery';
   static const String _keyPendingBookingIntent = 'pending_booking_intent';
   static const String _keyAccountProfile = 'account_profile_extra';
   static const String _keyGuestFavorites = 'guest_favorite_villa_ids';
@@ -443,7 +445,9 @@ class PreferencesService {
   final _InMemoryPrefsBacking? _memory;
   final Set<void Function()> _sessionStateListeners = <void Function()>{};
   bool _isAuthenticatedSession = false;
-  List<String>? _justSyncedAuthoritativeIds;
+
+  /// Cho phép dịch vụ cục bộ (như lưu bản nháp KYC theo `userId`) truy cập trực tiếp `SharedPreferences` đã khởi tạo.
+  SharedPreferences? get rawSharedPreferences => _prefs;
 
   PreferencesService(SharedPreferences prefs)
       : _prefs = prefs,
@@ -533,12 +537,70 @@ class PreferencesService {
   }
 
   // --- Locale ---
+  /// Resolves the app default locale based on the device's system language:
+  /// - Vietnamese ('vi') -> 'vi'
+  /// - Korean ('ko') -> 'ko'
+  /// - English ('en') -> 'en'
+  /// - Any other language -> defaults to 'en'
+  static String resolveDefaultLocale([String? systemLanguageCode]) {
+    final code = (systemLanguageCode ?? _detectSystemLanguageCode())
+        .toLowerCase()
+        .trim();
+    if (code.startsWith('vi')) return 'vi';
+    if (code.startsWith('ko')) return 'ko';
+    if (code.startsWith('en')) return 'en';
+    return 'en';
+  }
+
+  static String _detectSystemLanguageCode() {
+    try {
+      return ui.PlatformDispatcher.instance.locale.languageCode;
+    } catch (_) {
+      return 'en';
+    }
+  }
+
   String getLocale() {
-    return _getString(AppConstants.storageLocaleKey) ?? 'vi';
+    final saved = _getString(AppConstants.storageLocaleKey);
+    if (saved != null && saved.trim().isNotEmpty) {
+      return saved.trim();
+    }
+    return 'vi';
   }
 
   Future<bool> setLocale(String languageCode) {
     return _setString(AppConstants.storageLocaleKey, languageCode.trim());
+  }
+
+  // --- Currency Preference & FX Rate Snapshot Cache (Preserved across sessions & upgrades) ---
+  String? getCurrencyPreferenceRaw() {
+    return _getString(AppConstants.storageCurrencyPreferenceKey);
+  }
+
+  Future<bool> setCurrencyPreferenceRaw(String serializedJson) {
+    return _setString(
+      AppConstants.storageCurrencyPreferenceKey,
+      serializedJson,
+    );
+  }
+
+  Future<bool> clearCurrencyPreference() {
+    return _remove(AppConstants.storageCurrencyPreferenceKey);
+  }
+
+  String? getExchangeRateSnapshotRaw() {
+    return _getString(AppConstants.storageExchangeRateSnapshotKey);
+  }
+
+  Future<bool> setExchangeRateSnapshotRaw(String serializedJson) {
+    return _setString(
+      AppConstants.storageExchangeRateSnapshotKey,
+      serializedJson,
+    );
+  }
+
+  Future<bool> clearExchangeRateSnapshot() {
+    return _remove(AppConstants.storageExchangeRateSnapshotKey);
   }
 
   // --- Favorites / Wishlist (with Guest -> Auth Migration & Account Isolation) ---
@@ -552,12 +614,6 @@ class PreferencesService {
   }
 
   Future<bool> setFavorites(List<String> villaIds) async {
-    if (_justSyncedAuthoritativeIds != null) {
-      final authoritative = _justSyncedAuthoritativeIds!;
-      _justSyncedAuthoritativeIds = null;
-      return _setStringList(AppConstants.storageFavoritesKey, authoritative);
-    }
-
     final invalid = _isAuthenticatedSession
         ? getInvalidWishlistIds().toSet()
         : const <String>{};
@@ -570,6 +626,16 @@ class PreferencesService {
       await _setBool(_keyWishlistSynced, false);
     }
     return _setStringList(AppConstants.storageFavoritesKey, normalized);
+  }
+
+  /// Loại bỏ một `listingId` khỏi danh sách đen không hợp lệ khi chỗ nghỉ được mở bán lại hoặc người dùng thả tim thành công.
+  Future<void> clearInvalidWishlistId(String listingId) async {
+    final trimmed = listingId.trim();
+    if (trimmed.isEmpty) return;
+    final current = getInvalidWishlistIds();
+    if (!current.contains(trimmed)) return;
+    final next = current.where((id) => id != trimmed).toList(growable: false);
+    await _setStringList(_keyWishlistInvalidIds, next);
   }
 
   /// Returns local guest favorites that have not yet been migrated to the server.
@@ -630,7 +696,6 @@ class PreferencesService {
     ]);
 
     _isAuthenticatedSession = true;
-    _justSyncedAuthoritativeIds = merged;
     await _setBool(_keyWishlistSynced, true);
     if (userId != null && userId.isNotEmpty) {
       await _setString(_keyWishlistSyncedUserId, userId);
@@ -795,10 +860,11 @@ class PreferencesService {
 
   // --- Account Profile Extra Fields (`accountProfileStorage.ts`) ---
   Map<String, dynamic> getAccountProfile([String? userId]) {
-    final key = (userId != null && userId.isNotEmpty)
-        ? '${_keyAccountProfile}_$userId'
+    final normalizedUserId = userId?.trim() ?? '';
+    final key = normalizedUserId.isNotEmpty
+        ? '${_keyAccountProfile}_$normalizedUserId'
         : _keyAccountProfile;
-    final raw = _getString(key) ?? _getString(_keyAccountProfile);
+    final raw = _getString(key);
     if (raw == null || raw.isEmpty) return <String, dynamic>{};
     try {
       final decoded = jsonDecode(raw);
@@ -814,11 +880,11 @@ class PreferencesService {
     Map<String, dynamic>? profileData,
   ]) async {
     if (profileOrUserId is String && profileData != null) {
-      final key = profileOrUserId.isNotEmpty
-          ? '${_keyAccountProfile}_$profileOrUserId'
+      final normalizedUserId = profileOrUserId.trim();
+      final key = normalizedUserId.isNotEmpty
+          ? '${_keyAccountProfile}_$normalizedUserId'
           : _keyAccountProfile;
       await _setString(key, jsonEncode(profileData));
-      await _setString(_keyAccountProfile, jsonEncode(profileData));
     } else if (profileOrUserId is Map) {
       await _setString(
         _keyAccountProfile,
@@ -827,13 +893,42 @@ class PreferencesService {
     }
   }
 
-  // --- AI Search Last Query ---
-  String getLastAiSearchQuery() {
-    return _getString(_keyLastAiQuery) ?? '';
+  // --- Unsaved Profile Draft Storage (strictly isolated from synced `account_profile_*`) ---
+  static const String _keyProfileUnsavedDraftPrefix = 'profile_unsaved_draft';
+
+  // Giải thuật đọc bản nháp hồ sơ chưa lưu theo đúng `userId`, tách biệt hoàn toàn với khóa
+  // hồ sơ đã đồng bộ `account_profile_*` để không làm sai lệch trạng thái máy chủ hoặc rò rỉ PII.
+  Map<String, dynamic>? getProfileDraft(String userId) {
+    final normalizedUserId = userId.trim();
+    if (normalizedUserId.isEmpty) return null;
+    final raw =
+        _getString('${_keyProfileUnsavedDraftPrefix}_$normalizedUserId');
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return Map<String, dynamic>.from(decoded);
+      }
+    } catch (_) {}
+    return null;
   }
 
-  Future<void> setLastAiSearchQuery(String query) async {
-    await _setString(_keyLastAiQuery, query.trim());
+  Future<void> saveProfileDraft(
+    String userId,
+    Map<String, dynamic> draftData,
+  ) async {
+    final normalizedUserId = userId.trim();
+    if (normalizedUserId.isEmpty) return;
+    await _setString(
+      '${_keyProfileUnsavedDraftPrefix}_$normalizedUserId',
+      jsonEncode(draftData),
+    );
+  }
+
+  Future<void> clearProfileDraft(String userId) async {
+    final normalizedUserId = userId.trim();
+    if (normalizedUserId.isEmpty) return;
+    await _remove('${_keyProfileUnsavedDraftPrefix}_$normalizedUserId');
   }
 
   // --- Pending Booking Intent (when unauthenticated user clicks "Đặt ngay") ---
@@ -862,16 +957,30 @@ class PreferencesService {
   /// Clears session-scoped storage on logout matching `authService.ts`
   Future<void> clearSessionData() async {
     _isAuthenticatedSession = false;
-    _justSyncedAuthoritativeIds = null;
     await _remove(AppConstants.storageFavoritesKey);
     await _remove(_keyGuestFavorites);
     await _remove(_keyWishlistSynced);
     await _remove(_keyWishlistSyncedUserId);
     await _remove(_keyWishlistInvalidIds);
     await _remove(_keyBookingQueue);
+    await _remove(_keyRecentlyViewed);
     await _remove(_keySearchHistory);
-    await _remove(_keyLastAiQuery);
     await _remove(_keyPendingBookingIntent);
+    await _remove(_keyAccountProfile);
+    await _remove('host_onboarding_kyc_draft_v2');
+    await _remove('host_last_active_section_slug');
+
+    final existingKeys =
+        _prefs?.getKeys() ?? _memory?.getKeys() ?? const <String>[];
+    for (final key in existingKeys.toList()) {
+      if (key.startsWith('${_keyAccountProfile}_') ||
+          key.startsWith('${_keyProfileUnsavedDraftPrefix}_') ||
+          key.startsWith('host_onboarding_kyc_draft_v2_') ||
+          key.startsWith('host_last_active_section_slug_')) {
+        await _remove(key);
+      }
+    }
+
     _notifySessionStateChanged();
   }
 }

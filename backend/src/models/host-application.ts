@@ -1,3 +1,6 @@
+/**
+ * Mô hình Sequelize lưu hồ sơ đăng ký trở thành chủ nhà (KYC) và trạng thái xét duyệt của quản trị viên.
+ */
 import {
     CreationOptional,
     DataTypes,
@@ -20,7 +23,12 @@ import {
 export const hostEntityTypeValues = ["individual", "business"] as const;
 export type HostEntityType = (typeof hostEntityTypeValues)[number];
 
-export const hostApplicationStatusValues = ["pending", "approved", "rejected"] as const;
+export const hostApplicationStatusValues = [
+    "pending",
+    "approved",
+    "rejected",
+    "supplement_required",
+] as const;
 export type HostApplicationStatus = (typeof hostApplicationStatusValues)[number];
 
 export type HostApplicationRecord = {

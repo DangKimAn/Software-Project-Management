@@ -1,3 +1,6 @@
+/**
+ * Mô hình Sequelize quản lý thực thể tài khoản người dùng cốt lõi: định danh, mật khẩu băm, trạng thái KYC và khóa bảo mật.
+ */
 import {
     CreationOptional,
     DataTypes,
@@ -17,7 +20,7 @@ import {
     SimpleFilter,
 } from "./mysql-helpers";
 
-export const userRoleValues = ["guest", "host", "moderator", "admin"] as const;
+export const userRoleValues = ["guest", "host", "admin"] as const;
 export type UserRole = (typeof userRoleValues)[number];
 
 export const userStatusValues = ["active", "inactive", "blocked", "suspended", "deleted", "locked"] as const;
@@ -37,7 +40,7 @@ export type UserRecord = {
     isEmailVerified: boolean;
     isPhoneVerified: boolean;
     isHostVerified: boolean;
-    hostApplicationStatus: "pending" | "approved" | "rejected" | null;
+    hostApplicationStatus: "pending" | "approved" | "rejected" | "supplement_required" | null;
     status: UserStatus;
     lastLoginAt: Date | null;
     deletedAt: Date | null;
@@ -78,7 +81,9 @@ class UserModel extends Model<
     declare isEmailVerified: CreationOptional<boolean>;
     declare isPhoneVerified: CreationOptional<boolean>;
     declare isHostVerified: CreationOptional<boolean>;
-    declare hostApplicationStatus: CreationOptional<"pending" | "approved" | "rejected" | null>;
+    declare hostApplicationStatus: CreationOptional<
+        "pending" | "approved" | "rejected" | "supplement_required" | null
+    >;
     declare status: UserStatus;
     declare lastLoginAt: CreationOptional<Date | null>;
     declare deletedAt: CreationOptional<Date | null>;
@@ -177,7 +182,7 @@ UserModel.init(
             field: "is_host_verified",
         },
         hostApplicationStatus: {
-            type: DataTypes.ENUM("pending", "approved", "rejected"),
+            type: DataTypes.ENUM("pending", "approved", "rejected", "supplement_required"),
             allowNull: true,
             field: "host_application_status",
         },

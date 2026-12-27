@@ -1,3 +1,6 @@
+/**
+ * Mô hình Sequelize quản lý lô quyết toán và chi trả doanh thu cho chủ nhà theo quy trình đối soát Maker-Checker.
+ */
 import {
     CreationOptional,
     DataTypes,
@@ -92,7 +95,7 @@ HostPayoutBatchModel.init(
             field: "payout_account_id",
         },
         amount: {
-            type: DataTypes.DECIMAL(12, 2),
+            type: DataTypes.DECIMAL(15, 2),
             allowNull: false,
         },
         currency: {

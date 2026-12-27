@@ -1,34 +1,40 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../app/di/providers.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_motion.dart';
+import '../../../../app/theme/app_radii.dart';
+import '../../../../app/theme/app_spacing.dart';
+import '../../../../app/theme/app_typography.dart';
+import '../../../../core/haptics/app_haptics.dart';
+import '../../../../core/media/app_media_helper.dart';
 import '../../../../core/storage/preferences_service.dart';
-import '../../../../core/utils/currency_formatter.dart';
-import '../../../../shared/animations/source_animations.dart';
+import '../../../../l10n/l10n.dart';
+import '../../../../shared/animations/pressable_scale.dart';
+import '../../../../shared/animations/shimmer_loading.dart';
 import '../../../../shared/widgets/app_error_view.dart';
-import '../../../../shared/widgets/app_header_footer.dart';
+import '../../../../shared/widgets/app_footer.dart';
+import '../../../../shared/widgets/app_header.dart';
 import '../../../../shared/widgets/app_image.dart';
-import '../../../blog/data/blog_repository.dart';
+import '../../../blog/presentation/view_models/blog_view_model.dart';
 import '../../../search/presentation/widgets/source_search_bar.dart';
 import '../../../villas/domain/entities/villa.dart';
+import '../view_models/home_view_model.dart';
 
-/// Dedicated provider for Popular Destinations on HomeScreen (`PopularDestinationsSection.tsx`)
-/// independent of `villaFilterProvider` / `villaListProvider` so Search filters never pollute Home.
-final popularDestinationsProvider = FutureProvider<List<Villa>>((ref) async {
-  final repository = ref.watch(villaRepositoryProvider);
-  return repository.getVillas(
-    page: 1,
-    limit: 36,
-    sort: 'newest',
-  );
-});
+export '../view_models/home_view_model.dart';
 
+/// Màn hình Trang chủ kết hợp ảnh bìa lớn, thẻ tìm kiếm nổi, danh sách đã xem gần đây, điểm đến yêu thích và cẩm nang du lịch.
+///
+/// Tự động ghim thanh tìm kiếm thu gọn lên `AppTopHeader` khi người dùng cuộn qua vùng tìm kiếm chính ở đầu trang.
+///
 /// Complete 1:1 port of `Source goc/frontend/src/views/pages/Home/HomePage.tsx`,
 /// `Hero.tsx`, `SearchBar.tsx` (`variant="home"`), `RecentlyViewedSection.tsx`,
 /// `PopularDestinationsSection.tsx`, `PopularDestinationCard.tsx`, and `BlogHighlightsSection.tsx`.
 class HomeScreen extends ConsumerStatefulWidget {
+  /// Khởi tạo màn hình Trang chủ `HomeScreen`.
   const HomeScreen({super.key});
 
   @override
@@ -37,50 +43,83 @@ class HomeScreen extends ConsumerStatefulWidget {
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   final ScrollController _scrollController = ScrollController();
-  late final ScrollVisibilityTracker _scrollTracker;
-  bool _isSearchVisible = true;
-  bool _isPinnedByScroll = false;
-  bool _isScrolledPastHero = false;
+  final ScrollController _recentScrollController = ScrollController();
+  final ScrollController _popularScrollController = ScrollController();
+  final GlobalKey _bodySearchKey = GlobalKey();
+  // Giải thuật cô lập trạng thái cuộn của Header (`ValueNotifier` thay cho `setState` toàn trang):
+  // Khi cuộn vượt ngưỡng ảnh Hero hoặc mốc ghim thanh tìm kiếm, chỉ cập nhật `ValueListenableBuilder`
+  // bọc riêng `AppTopHeader`, giữ `CustomScrollView` và toàn bộ danh sách bên dưới 0 lần rebuild giữa cú cuộn.
+  final ValueNotifier<({bool pastHero, bool pinned})> _headerScrollState =
+      ValueNotifier<({bool pastHero, bool pinned})>(
+    (pastHero: false, pinned: false),
+  );
   bool _isDestinationGridMode = false;
   int _destinationGridPage =
       0; // 0-indexed like `PopularDestinationsSection.tsx`
-  static const int _destinationPageSize = 6;
+  static const int _destinationPageSize = 8;
+  double _recentCardStepWidth = 220.0;
+  double _popularCardStepWidth = 220.0;
 
   @override
   void initState() {
     super.initState();
-    _scrollTracker = ScrollVisibilityTracker(
-      onChanged: (isVisible, isPinned) {
-        if (mounted &&
-            (_isSearchVisible != isVisible || _isPinnedByScroll != isPinned)) {
-          setState(() {
-            _isSearchVisible = isVisible;
-            _isPinnedByScroll = isPinned;
-          });
-        }
-      },
-    );
     _scrollController.addListener(_onScroll);
   }
 
   void _onScroll() {
     if (!_scrollController.hasClients) return;
+    // Giải thuật ghim thanh tìm kiếm theo ngưỡng cuộn dọc (Scroll-Threshold Header Pinning):
+    // Phân biệt ngưỡng đổi nền thanh điều hướng (pastHero: 120px desktop / 80px mobile)
+    // và ngưỡng ghim thanh tìm kiếm thu gọn lên đỉnh (searchTriggerOffset: 300px desktop / 200px mobile).
     final offset = _scrollController.offset;
-    final viewport = MediaQuery.sizeOf(context).height;
-    _scrollTracker.onScroll(offset, viewport);
-    final pastHero = offset > 80;
-    if (pastHero != _isScrolledPastHero && mounted) {
-      setState(() {
-        _isScrolledPastHero = pastHero;
-      });
+
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final isDesktop = screenWidth >= 768;
+    final pastHero = offset > (isDesktop ? 120.0 : 80.0);
+
+    // Pin header search bar when scrolling past the hero search area (matches Airbnb / Header.tsx)
+    final searchTriggerOffset = isDesktop ? 300.0 : 200.0;
+    final isPinned = offset >= searchTriggerOffset;
+
+    final current = _headerScrollState.value;
+    if ((pastHero != current.pastHero || isPinned != current.pinned) &&
+        mounted) {
+      _headerScrollState.value = (pastHero: pastHero, pinned: isPinned);
     }
   }
 
   @override
   void dispose() {
     _scrollController.removeListener(_onScroll);
+    _headerScrollState.dispose();
     _scrollController.dispose();
+    _recentScrollController.dispose();
+    _popularScrollController.dispose();
     super.dispose();
+  }
+
+  void _scrollRecentlyViewed(int direction) {
+    if (!_recentScrollController.hasClients) return;
+    final position = _recentScrollController.position;
+    final target = (position.pixels + (direction * _recentCardStepWidth))
+        .clamp(position.minScrollExtent, position.maxScrollExtent);
+    _recentScrollController.animateTo(
+      target,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  void _scrollPopularDestinations(int direction) {
+    if (!_popularScrollController.hasClients) return;
+    final position = _popularScrollController.position;
+    final target = (position.pixels + (direction * _popularCardStepWidth))
+        .clamp(position.minScrollExtent, position.maxScrollExtent);
+    _popularScrollController.animateTo(
+      target,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   /// Exact greeting logic from `SearchBar.tsx` (`getGreetingByHour`).
@@ -92,13 +131,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return 'Tối';
   }
 
+  String _greeting(String currentLocale) {
+    if (currentLocale == 'vi') {
+      return 'Chào buổi ${_greetingByHour()}!';
+    }
+    final l10n = lookupAppLocalizations(Locale(currentLocale));
+    final hour = DateTime.now().hour;
+    if (hour >= 5 && hour < 12) return l10n.greetingMorning;
+    if (hour >= 12 && hour < 18) return l10n.greetingAfternoon;
+    return l10n.greetingEvening;
+  }
+
   @override
   Widget build(BuildContext context) {
     final popularVillasAsync = ref.watch(popularDestinationsProvider);
     final recentlyViewed = ref.watch(recentlyViewedProvider);
     final blogsAsync = ref.watch(blogHighlightsProvider);
-    final shouldShowPinnedSearch =
-        _isSearchVisible && _isPinnedByScroll && !_isDestinationGridMode;
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -112,10 +160,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             },
             child: CustomScrollView(
               controller: _scrollController,
+              scrollCacheExtent: const ScrollCacheExtent.pixels(
+                AppMotion.defaultListCacheExtent,
+              ),
               slivers: [
                 // 1. Hero + Overlapping Floating Search Card (`Hero.tsx` + `SearchBar.tsx`)
                 SliverToBoxAdapter(
-                  child: _buildHeroAndSearchCard(context),
+                  child: RepaintBoundary(
+                    child: _buildHeroAndSearchCard(context),
+                  ),
                 ),
 
                 // 2. Recently Viewed Section (`RecentlyViewedSection.tsx` + `ListingCard.tsx`)
@@ -139,258 +192,309 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
                 // 5. Footer (`Footer.tsx`)
                 const SliverToBoxAdapter(
-                  child: AppFooter(),
+                  child: RepaintBoundary(child: AppFooter()),
                 ),
               ],
             ),
           ),
 
-          // Fixed / Overlay Top Header + Scroll-pinned SearchBar (`MainLayout.tsx` + `Header.tsx`)
+          // Fixed / Overlay Top Header isolated via ValueListenableBuilder (zero full-page rebuild while scrolling)
           Positioned(
             top: 0,
             left: 0,
             right: 0,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AppTopHeader(
+            child: ValueListenableBuilder<({bool pastHero, bool pinned})>(
+              valueListenable: _headerScrollState,
+              builder: (context, headerState, _) {
+                final shouldShowPinnedSearch = headerState.pinned;
+                return AppTopHeader(
                   currentPath: '/',
-                  isOverlayTop: !_isScrolledPastHero && !shouldShowPinnedSearch,
-                ),
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 240),
-                  child: shouldShowPinnedSearch
-                      ? Container(
-                          key: const ValueKey('pinned_search'),
-                          width: double.infinity,
-                          decoration: const BoxDecoration(
-                            color: Colors.white,
-                            border: Border(
-                              bottom: BorderSide(color: Color(0xFFE4E4E7)),
-                            ),
-                          ),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 10,
-                          ),
-                          child: Center(
-                            child: SourceSearchBar(
-                              isCompact: true,
-                              onSearchSubmitted: () =>
-                                  context.push('/tim-kiem'),
-                            ),
-                          ),
+                  isOverlayTop:
+                      !headerState.pastHero && !shouldShowPinnedSearch,
+                  centerSearchTrigger: shouldShowPinnedSearch
+                      ? SourceSearchBar(
+                          isCompact: true,
+                          isInHeader: true,
+                          onSearchSubmitted: () => context.push('/tim-kiem'),
                         )
-                      : const SizedBox.shrink(),
+                      : null,
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Matches `Hero.tsx` + `SearchBar.tsx` (`variant="home"`).
+  Widget _buildHeroAndSearchCard(BuildContext context) {
+    final currentLocale = ref.watch(localeProvider);
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final isDesktop = screenWidth >= 768;
+    final heroHeight = isDesktop ? 390.0 : 215.0;
+    final cardOverlap = isDesktop ? 84.0 : 56.0;
+
+    // Giải thuật chồng thẻ tìm kiếm lên ảnh Hero không dùng Transform.translate âm (khắc phục BUG-T20-02):
+    // Đặt ảnh bìa Hero ở lớp Positioned cố định chiều cao heroHeight phía sau, còn thẻ tìm kiếm đặt trong
+    // Padding(top: heroHeight - cardOverlap) để Stack đo đúng chiều cao bố cục thực tế, triệt tiêu khoảng trắng thừa.
+    return Container(
+      color: Colors.white,
+      child: Stack(
+        children: [
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: heroHeight,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                // Hero Banner Image (`Hero.tsx`)
+                const AppImage(
+                  url: 'assets/images/NDT05929-HDR1.jpg',
+                  fit: BoxFit.cover,
+                  alignment: Alignment(0, 0.35),
+                  maxDecodeWidthPx: AppMediaHelper.maxHeroDecodeDimensionPx,
+                ),
+                // Subtle top scrim for navbar legibility
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: const [0.0, 0.45, 1.0],
+                      colors: [
+                        const Color(0xFF020617).withValues(alpha: 0.58),
+                        const Color(0xFF020617).withValues(alpha: 0.18),
+                        Colors.transparent,
+                      ],
+                    ),
+                  ),
                 ),
               ],
             ),
           ),
-        ],
-      ),
-    );
-  }
 
-  /// Matches `Hero.tsx` (`h-[48vh] md:h-[60vh]`, `NDT05929-HDR1.jpg`) +
-  /// `SearchBar.tsx` (`variant="home"` overlapping bottom with `rounded-[34px] md:rounded-[40px]`).
-  Widget _buildHeroAndSearchCard(BuildContext context) {
-    final screenWidth = MediaQuery.sizeOf(context).width;
-    final isDesktop = screenWidth >= 768;
-    final heroHeight = isDesktop ? 500.0 : 360.0;
-    final cardOverlap = isDesktop ? 136.0 : 96.0;
-
-    return Container(
-      color: Colors.white,
-      padding: const EdgeInsets.only(bottom: 24),
-      child: Column(
-        children: [
-          Stack(
-            clipBehavior: Clip.none,
-            children: [
-              // Hero Banner Image (`Hero.tsx`)
-              SizedBox(
-                height: heroHeight,
-                width: double.infinity,
-                child: const AppImage(
-                  url: 'assets/images/NDT05929-HDR1.jpg',
-                  fit: BoxFit.cover,
-                  alignment: Alignment(0, 0.35),
-                ),
-              ),
-              // Subtle top scrim for navbar legibility (`bg-gradient-to-b from-slate-950/60 via-slate-950/20 to-transparent`)
-              Container(
-                height: heroHeight,
-                width: double.infinity,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    stops: const [0.0, 0.45, 1.0],
-                    colors: [
-                      const Color(0xFF020617).withValues(alpha: 0.58),
-                      const Color(0xFF020617).withValues(alpha: 0.18),
-                      Colors.transparent,
+          // Floating White Search Card (`SearchBar.tsx`) — chồng trực tiếp bằng Padding trong Stack để thu hồi không gian layout
+          Padding(
+            padding: EdgeInsets.only(
+              top: heroHeight - cardOverlap,
+              left: isDesktop ? AppSpacing.s24 : AppSpacing.s12,
+              right: isDesktop ? AppSpacing.s24 : AppSpacing.s12,
+            ),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1024),
+                child: Container(
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(
+                      isDesktop ? AppRadii.heroCardDesktop : AppRadii.modal,
+                    ),
+                  ),
+                  padding: EdgeInsets.fromLTRB(
+                    isDesktop ? AppSpacing.s32 : AppSpacing.s12,
+                    isDesktop ? AppSpacing.s24 : AppSpacing.s20,
+                    isDesktop ? AppSpacing.s32 : AppSpacing.s12,
+                    isDesktop ? AppSpacing.s12 : AppSpacing.s4,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _greeting(currentLocale),
+                        textAlign: TextAlign.center,
+                        style: (isDesktop
+                                ? AppTypography.displayLarge
+                                    .copyWith(fontSize: 34)
+                                : AppTypography.displayMedium)
+                            .copyWith(
+                          letterSpacing: -0.6,
+                          color: const Color(0xFF0F172A),
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.s8),
+                      Text(
+                        currentLocale == 'vi'
+                            ? 'Trân trọng được chào đón bạn tại thành phố biển Vũng Tàu'
+                            : lookupAppLocalizations(Locale(currentLocale))
+                                .homeWelcomeSubtitle,
+                        textAlign: TextAlign.center,
+                        style: (isDesktop
+                                ? AppTypography.bodyLarge
+                                : AppTypography.bodyMedium)
+                            .copyWith(
+                          color: const Color(0xFF64748B),
+                        ),
+                      ),
+                      SizedBox(
+                        height: isDesktop ? AppSpacing.s20 : AppSpacing.s16,
+                      ),
+                      SourceSearchBar(
+                        key: _bodySearchKey,
+                        onSearchSubmitted: () => context.push('/tim-kiem'),
+                      ),
                     ],
                   ),
                 ),
               ),
-            ],
-          ),
-
-          // Floating White Search Card (`SearchBar.tsx`)
-          if (!_isDestinationGridMode)
-            Transform.translate(
-              offset: Offset(0, -cardOverlap),
-              child: Padding(
-                padding: EdgeInsets.only(
-                  left: isDesktop ? 24 : 16,
-                  right: isDesktop ? 24 : 16,
-                ),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 1024),
-                    child: Container(
-                      width: double.infinity,
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius:
-                            BorderRadius.circular(isDesktop ? 32 : 28),
-                      ),
-                      padding: EdgeInsets.fromLTRB(
-                        isDesktop ? 32 : 16,
-                        isDesktop ? 28 : 20,
-                        isDesktop ? 32 : 16,
-                        isDesktop ? 24 : 20,
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            'Chào buổi ${_greetingByHour()}!',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: isDesktop ? 38 : 26,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -0.6,
-                              color: const Color(0xFF0F172A),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            'Trân trọng được chào đón bạn tại thành phố biển Vũng Tàu',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: isDesktop ? 18 : 14,
-                              fontWeight: FontWeight.w400,
-                              color: const Color(0xFF64748B),
-                            ),
-                          ),
-                          SizedBox(height: isDesktop ? 24 : 18),
-                          SourceSearchBar(
-                            onSearchSubmitted: () => context.push('/tim-kiem'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
             ),
+          ),
         ],
       ),
     );
   }
 
-  /// Matches `RecentlyViewedSection.tsx` & `ListingCard.tsx` (`bg-white py-12 sm:py-14`, `max-w-[74rem]`, `rounded-3xl`).
+  /// Recently Viewed section styled consistently with Popular Destinations:
+  /// single-row header (eyebrow + title on left, compact clear pill on right)
+  /// and horizontal scrollable compact cards with `<` / `>` carousel buttons.
   Widget _buildRecentlyViewedSection(
     BuildContext context,
     List<RecentlyViewedItem> items,
   ) {
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final isDesktop = screenWidth >= 768;
+    final recentItems = items.take(8).toList();
+
     return Container(
       width: double.infinity,
       decoration: const BoxDecoration(
         color: Colors.white,
         border: Border(bottom: BorderSide(color: AppColors.divider)),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 36),
+      padding: EdgeInsets.fromLTRB(
+        isDesktop ? 24 : 16,
+        isDesktop ? 28 : 20,
+        isDesktop ? 24 : 16,
+        isDesktop ? 40 : 28,
+      ),
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1184),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Wrap(
-                spacing: 12,
-                runSpacing: 8,
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.end,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  const Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'LỊCH SỬ XEM',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 2.0,
-                          color: Color(0xFF06B6D4),
+                  // CONFLICT-RESOLVED: Kết hợp bố cục Expanded chống tràn chữ của HEAD với hỗ trợ đa ngôn ngữ động từ develop và giữ một nút xóa lịch sử duy nhất (_ClearRecentlyViewedButton).
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          ref.watch(localeProvider) == 'vi'
+                              ? 'LỊCH SỬ XEM'
+                              : lookupAppLocalizations(
+                                  Locale(ref.watch(localeProvider)),
+                                ).homeRecentlyViewedTitle.toUpperCase(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 1.8,
+                            color: AppColors.primary,
+                          ),
                         ),
-                      ),
-                      SizedBox(height: 8),
-                      Text(
-                        'Đã xem gần đây',
-                        style: TextStyle(
-                          fontSize: 28,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.5,
-                          color: Color(0xFF18181B),
+                        const SizedBox(height: 6),
+                        Text(
+                          ref.watch(localeProvider) == 'vi'
+                              ? 'Đã xem gần đây'
+                              : lookupAppLocalizations(
+                                  Locale(ref.watch(localeProvider)),
+                                ).homeRecentlyViewedTitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: isDesktop ? 26 : 20,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.4,
+                            color: const Color(0xFF0F172A),
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                  TextButton(
-                    onPressed: () =>
-                        ref.read(recentlyViewedProvider.notifier).clear(),
-                    child: const Text(
-                      'Xóa lịch sử xem',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: Color(0xFF71717A),
-                      ),
+                      ],
                     ),
+                  ),
+                  const SizedBox(width: 12),
+                  _ClearRecentlyViewedButton(
+                    onTap: () =>
+                        ref.read(recentlyViewedProvider.notifier).clear(),
                   ),
                 ],
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 16),
               LayoutBuilder(
                 builder: (context, constraints) {
-                  final cols = constraints.maxWidth >= 1024
-                      ? 4
-                      : (constraints.maxWidth >= 720
-                          ? 3
-                          : (constraints.maxWidth >= 480 ? 2 : 1));
-                  const gap = 16.0;
-                  final cardWidth =
-                      (constraints.maxWidth - (gap * (cols - 1))) / cols;
+                  final double cardW;
+                  if (constraints.maxWidth >= 1100) {
+                    cardW = (constraints.maxWidth - (16 * 3)) / 4;
+                  } else if (constraints.maxWidth >= 820) {
+                    cardW = (constraints.maxWidth - (16 * 2)) / 3;
+                  } else if (constraints.maxWidth >= 540) {
+                    cardW = (constraints.maxWidth - 14) / 2.4;
+                  } else {
+                    cardW = ((constraints.maxWidth - 12) / 2.15)
+                        .clamp(150.0, 210.0);
+                  }
+                  _recentCardStepWidth = cardW + 12.0;
 
-                  return Wrap(
-                    spacing: gap,
-                    runSpacing: gap,
-                    children: items.take(8).map((item) {
-                      return SizedBox(
-                        width: cardWidth,
-                        child: _ListingCardWidget(
-                          id: item.id,
-                          name: item.title,
-                          address: item.location,
-                          pricePerNight: item.pricePerNight,
-                          rating: item.rating,
-                          imageUrl: item.imageUrl,
-                          onTap: () => context.push('/villa/${item.id}'),
+                  return SizedBox(
+                    width: constraints.maxWidth,
+                    child: Stack(
+                      alignment: AlignmentDirectional.centerStart,
+                      clipBehavior: Clip.none,
+                      children: [
+                        SingleChildScrollView(
+                          key: const ValueKey<String>(
+                            'recently-viewed-horizontal-scroll',
+                          ),
+                          controller: _recentScrollController,
+                          scrollDirection: Axis.horizontal,
+                          clipBehavior: Clip.none,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              for (var i = 0; i < recentItems.length; i++) ...[
+                                if (i > 0) const SizedBox(width: 12),
+                                SizedBox(
+                                  width: cardW,
+                                  child: _PopularDestinationCard
+                                      .fromRecentlyViewed(
+                                    item: recentItems[i],
+                                    onTap: () => context
+                                        .push('/villa/${recentItems[i].id}'),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
                         ),
-                      );
-                    }).toList(),
+                        if (recentItems.length > 2) ...[
+                          Positioned(
+                            left: -6,
+                            child: _CarouselNavButton(
+                              icon: LucideIcons.chevronLeft,
+                              tooltip: 'Căn đã xem trước',
+                              elevated: true,
+                              onTap: () => _scrollRecentlyViewed(-1),
+                            ),
+                          ),
+                          Positioned(
+                            right: -6,
+                            child: _CarouselNavButton(
+                              icon: LucideIcons.chevronRight,
+                              tooltip: 'Căn đã xem tiếp theo',
+                              elevated: true,
+                              onTap: () => _scrollRecentlyViewed(1),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                   );
                 },
               ),
@@ -401,7 +505,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  /// Matches `PopularDestinationsSection.tsx` & `PopularDestinationCard.tsx` with solid white background and horizontal divider.
+  /// Popular Destinations section with visible top section header,
+  /// arrow toggle on the right, and compact cards.
   Widget _buildPopularDestinationsSection(
     BuildContext context,
     AsyncValue<List<Villa>> villasAsync,
@@ -414,42 +519,39 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       decoration: const BoxDecoration(
         color: Colors.white,
         border: Border(
-          top: BorderSide(color: AppColors.divider),
           bottom: BorderSide(color: AppColors.divider),
         ),
       ),
-      padding: EdgeInsets.symmetric(
-        horizontal: isDesktop ? 24 : 16,
-        vertical: isDesktop ? 72 : 48,
+      padding: EdgeInsets.fromLTRB(
+        isDesktop ? 24 : 16,
+        isDesktop ? 28 : 20,
+        isDesktop ? 24 : 16,
+        isDesktop ? 40 : 28,
       ),
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1184),
           child: villasAsync.when(
-            loading: () => const Padding(
-              padding: EdgeInsets.symmetric(vertical: 48),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SizedBox(
-                    width: 32,
-                    height: 32,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 3,
-                      color: Color(0xFF06B6D4),
+            loading: () => LayoutBuilder(
+              builder: (context, constraints) {
+                final cols = constraints.maxWidth >= 960
+                    ? 4
+                    : (constraints.maxWidth >= 540 ? 2 : 1);
+                const gap = 14.0;
+                final cardW =
+                    (constraints.maxWidth - (gap * (cols - 1))) / cols;
+                return Wrap(
+                  spacing: gap,
+                  runSpacing: gap,
+                  children: List.generate(
+                    cols == 1 ? 2 : cols,
+                    (_) => SizedBox(
+                      width: cardW,
+                      child: const ShimmerPropertyCard(),
                     ),
                   ),
-                  SizedBox(height: 16),
-                  Text(
-                    'Đang tải chỗ nghỉ ...',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                      color: Color(0xFF71717A),
-                    ),
-                  ),
-                ],
-              ),
+                );
+              },
             ),
             error: (err, _) => AppErrorView(
               message: err.toString(),
@@ -467,33 +569,126 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   .toList();
 
               return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'ĐIỂM ĐẾN ĐƯỢC YÊU THÍCH',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: isDesktop ? 42 : 26,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.6,
-                      color: const Color(0xFF18181B),
-                    ),
+                  // Section Header: Eyebrow + Title on left, arrow toggle on right
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              ref.watch(localeProvider) == 'vi'
+                                  ? 'ĐIỂM ĐẾN NỔI BẬT'
+                                  : (ref.watch(localeProvider) == 'ko'
+                                      ? '주요 목적지'
+                                      : 'FEATURED DESTINATIONS'),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 1.8,
+                                color: AppColors.primary,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              ref.watch(localeProvider) == 'vi'
+                                  ? 'Điểm đến được yêu thích'
+                                  : lookupAppLocalizations(
+                                          Locale(ref.watch(localeProvider)))
+                                      .homePopularDestinationsTitle,
+                              style: TextStyle(
+                                fontSize: isDesktop ? 26 : 20,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.4,
+                                color: const Color(0xFF0F172A),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Semantics(
+                        button: true,
+                        label: _isDestinationGridMode
+                            ? (ref.watch(localeProvider) == 'vi'
+                                ? 'Thu gọn'
+                                : lookupAppLocalizations(
+                                        Locale(ref.watch(localeProvider)))
+                                    .homeShowLess)
+                            : (ref.watch(localeProvider) == 'vi'
+                                ? 'Xem tất cả'
+                                : lookupAppLocalizations(
+                                        Locale(ref.watch(localeProvider)))
+                                    .homeSeeMoreVillas),
+                        child: Tooltip(
+                          message: _isDestinationGridMode
+                              ? (ref.watch(localeProvider) == 'vi'
+                                  ? 'Thu gọn'
+                                  : lookupAppLocalizations(
+                                          Locale(ref.watch(localeProvider)))
+                                      .homeShowLess)
+                              : (ref.watch(localeProvider) == 'vi'
+                                  ? 'Xem tất cả'
+                                  : lookupAppLocalizations(
+                                          Locale(ref.watch(localeProvider)))
+                                      .homeSeeMoreVillas),
+                          child: InkWell(
+                            onTap: () {
+                              setState(() {
+                                _isDestinationGridMode =
+                                    !_isDestinationGridMode;
+                                _destinationGridPage = 0;
+                              });
+                            },
+                            borderRadius: BorderRadius.circular(999),
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(
+                                minWidth: 44,
+                                minHeight: 44,
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  18,
+                                  4,
+                                  6,
+                                ),
+                                child: Icon(
+                                  _isDestinationGridMode
+                                      ? LucideIcons.chevronUp
+                                      : LucideIcons.arrowRight,
+                                  size: 20,
+                                  color: AppColors.iconStrong,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 28),
+                  const SizedBox(height: 16),
                   if (villas.isEmpty)
                     Container(
                       width: double.infinity,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 20,
-                        vertical: 48,
+                        vertical: 36,
                       ),
                       decoration: BoxDecoration(
                         color: Colors.white,
-                        borderRadius: BorderRadius.circular(24),
+                        borderRadius: BorderRadius.circular(20),
                       ),
-                      child: const Text(
-                        'Chưa có chỗ nghỉ đã duyệt. Hãy đăng nhập host để tạo phòng, sau đó Admin duyệt để hiển thị tại đây.',
+                      child: Text(
+                        lookupAppLocalizations(
+                          Locale(ref.watch(localeProvider)),
+                        ).homeEmptyApprovedVillas,
                         textAlign: TextAlign.center,
-                        style: TextStyle(
+                        style: const TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w500,
                           color: Color(0xFF71717A),
@@ -501,45 +696,107 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       ),
                     )
                   else if (!_isDestinationGridMode)
-                    // Collapsed Horizontal Scrollable Row (`PopularDestinationsSection.tsx`)
+                    // Giải thuật bố cục thích ứng 8 Điểm đến được yêu thích (`featuredItems`):
+                    // Trên màn hình rộng (>= 960px), dàn 8 căn thành lưới cân đối 4 cột x 2 hàng giúp hiển thị trọn vẹn
+                    // không khuyết ô; trên màn hình hẹp hơn, chuyển sang băng chuyền cuộn ngang kèm nút điều hướng.
                     LayoutBuilder(
                       builder: (context, constraints) {
-                        final cardW = constraints.maxWidth >= 1100
-                            ? (constraints.maxWidth - (24 * 3)) / 4
-                            : (constraints.maxWidth >= 820
-                                ? (constraints.maxWidth - (24 * 2)) / 3
-                                : (constraints.maxWidth >= 540
-                                    ? (constraints.maxWidth - 20) / 2
-                                    : constraints.maxWidth * 0.86));
-
-                        return SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              for (var i = 0;
-                                  i < featuredItems.length;
-                                  i++) ...[
-                                if (i > 0) const SizedBox(width: 24),
-                                SizedBox(
-                                  width: cardW,
-                                  child: _PopularDestinationCard(
-                                    villa: featuredItems[i],
-                                    onTap: () => context
-                                        .push('/villa/${featuredItems[i].id}'),
+                        final activeL10n = lookupAppLocalizations(
+                          Locale(ref.watch(localeProvider)),
+                        );
+                        if (constraints.maxWidth >= 960) {
+                          const cols = 4;
+                          const gap = 16.0;
+                          final cardW =
+                              (constraints.maxWidth - (gap * (cols - 1))) /
+                                  cols;
+                          return Wrap(
+                            spacing: gap,
+                            runSpacing: gap,
+                            children: featuredItems.map((villa) {
+                              return SizedBox(
+                                width: cardW,
+                                child: _PopularDestinationCard(
+                                  villa: villa,
+                                  onTap: () => context.push(
+                                    '/villa/${villa.id}',
+                                    extra: villa,
                                   ),
                                 ),
-                              ],
+                              );
+                            }).toList(),
+                          );
+                        }
+
+                        final double cardW;
+                        if (constraints.maxWidth >= 820) {
+                          cardW = (constraints.maxWidth - (16 * 2)) / 3;
+                        } else if (constraints.maxWidth >= 540) {
+                          cardW = (constraints.maxWidth - 14) / 2.4;
+                        } else {
+                          cardW = ((constraints.maxWidth - 12) / 2.15)
+                              .clamp(150.0, 210.0);
+                        }
+                        _popularCardStepWidth = cardW + 12.0;
+
+                        return Stack(
+                          alignment: Alignment.center,
+                          clipBehavior: Clip.none,
+                          children: [
+                            SingleChildScrollView(
+                              controller: _popularScrollController,
+                              scrollDirection: Axis.horizontal,
+                              clipBehavior: Clip.none,
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  for (var i = 0;
+                                      i < featuredItems.length;
+                                      i++) ...[
+                                    if (i > 0) const SizedBox(width: 12),
+                                    SizedBox(
+                                      width: cardW,
+                                      child: _PopularDestinationCard(
+                                        villa: featuredItems[i],
+                                        onTap: () => context.push(
+                                          '/villa/${featuredItems[i].id}',
+                                          extra: featuredItems[i],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            if (featuredItems.length > 2) ...[
+                              Positioned(
+                                left: -6,
+                                child: _CarouselNavButton(
+                                  icon: LucideIcons.chevronLeft,
+                                  tooltip: activeL10n.homePrevVillaTooltip,
+                                  elevated: true,
+                                  onTap: () => _scrollPopularDestinations(-1),
+                                ),
+                              ),
+                              Positioned(
+                                right: -6,
+                                child: _CarouselNavButton(
+                                  icon: LucideIcons.chevronRight,
+                                  tooltip: activeL10n.homeNextVillaTooltip,
+                                  elevated: true,
+                                  onTap: () => _scrollPopularDestinations(1),
+                                ),
+                              ),
                             ],
-                          ),
+                          ],
                         );
                       },
                     )
                   else
-                    // Expanded White Box with rounded-3xl corners
+                    // Expanded Grid View (8 căn / trang — bố cục 4x2 trên desktop, 2x4 trên tablet)
                     Container(
                       width: double.infinity,
-                      padding: EdgeInsets.all(isDesktop ? 28 : 16),
+                      padding: EdgeInsets.all(isDesktop ? 24 : 12),
                       decoration: BoxDecoration(
                         color: Colors.white,
                         borderRadius: BorderRadius.circular(24),
@@ -552,31 +809,68 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             alignment: WrapAlignment.spaceBetween,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
-                              const Text(
-                                'Danh sách chỗ nghỉ đã duyệt',
-                                style: TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w600,
-                                  color: Color(0xFF18181B),
-                                ),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      ref.watch(localeProvider) == 'vi'
+                                          ? 'Danh sách chỗ nghỉ đã duyệt'
+                                          : (ref.watch(localeProvider) == 'ko'
+                                              ? '검수 완료 숙소'
+                                              : 'Verified Stays'),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w600,
+                                        color: Color(0xFF18181B),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFF4F4F5),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      '${villas.length}',
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF52525B),
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                               Text(
-                                'Trang ${safePageIndex + 1} / $totalPages',
+                                lookupAppLocalizations(
+                                  Locale(ref.watch(localeProvider)),
+                                ).paginationPageOf(
+                                  safePageIndex + 1,
+                                  totalPages,
+                                ),
                                 style: const TextStyle(
-                                  fontSize: 14,
+                                  fontSize: 13,
                                   fontWeight: FontWeight.w500,
                                   color: Color(0xFF71717A),
                                 ),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 20),
+                          const SizedBox(height: 16),
                           LayoutBuilder(
                             builder: (context, constraints) {
-                              final cols = constraints.maxWidth >= 900
-                                  ? 3
+                              final cols = constraints.maxWidth >= 960
+                                  ? 4
                                   : (constraints.maxWidth >= 520 ? 2 : 1);
-                              const gap = 24.0;
+                              const gap = 14.0;
                               final cardW =
                                   (constraints.maxWidth - (gap * (cols - 1))) /
                                       cols;
@@ -588,69 +882,69 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                     width: cardW,
                                     child: _PopularDestinationCard(
                                       villa: villa,
-                                      onTap: () =>
-                                          context.push('/villa/${villa.id}'),
+                                      onTap: () => context.push(
+                                        '/villa/${villa.id}',
+                                        extra: villa,
+                                      ),
                                     ),
                                   );
                                 }).toList(),
                               );
                             },
                           ),
+                          const SizedBox(height: 20),
+                          Wrap(
+                            spacing: 12,
+                            runSpacing: 12,
+                            alignment: WrapAlignment.center,
+                            children: [
+                              _PillActionBtn(
+                                label: lookupAppLocalizations(
+                                  Locale(ref.watch(localeProvider)),
+                                ).ctaBack,
+                                leadingIcon: LucideIcons.arrowLeft,
+                                enabled: safePageIndex > 0,
+                                onTap: () {
+                                  setState(() {
+                                    _destinationGridPage = (safePageIndex - 1)
+                                        .clamp(0, totalPages - 1);
+                                  });
+                                },
+                              ),
+                              _PillActionBtn(
+                                label: ref.watch(localeProvider) == 'vi'
+                                    ? 'Xem tiếp'
+                                    : lookupAppLocalizations(
+                                            Locale(ref.watch(localeProvider)))
+                                        .homeSeeNext,
+                                trailingIcon: LucideIcons.arrowRight,
+                                enabled: safePageIndex < totalPages - 1,
+                                onTap: () {
+                                  setState(() {
+                                    _destinationGridPage = (safePageIndex + 1)
+                                        .clamp(0, totalPages - 1);
+                                  });
+                                },
+                              ),
+                              _PillActionBtn(
+                                label: ref.watch(localeProvider) == 'vi'
+                                    ? 'Thu gọn'
+                                    : lookupAppLocalizations(
+                                            Locale(ref.watch(localeProvider)))
+                                        .homeShowLess,
+                                enabled: true,
+                                onTap: () {
+                                  setState(() {
+                                    _isDestinationGridMode = false;
+                                    _destinationGridPage = 0;
+                                  });
+                                },
+                              ),
+                            ],
+                          ),
                         ],
                       ),
                     ),
-                  if (villas.isNotEmpty) ...[
-                    const SizedBox(height: 36),
-                    Wrap(
-                      spacing: 12,
-                      runSpacing: 12,
-                      alignment: WrapAlignment.center,
-                      children: [
-                        if (_isDestinationGridMode)
-                          _PillActionBtn(
-                            label: 'Quay lại',
-                            leadingIcon: LucideIcons.arrowLeft,
-                            enabled: safePageIndex > 0,
-                            onTap: () {
-                              setState(() {
-                                _destinationGridPage = (safePageIndex - 1)
-                                    .clamp(0, totalPages - 1);
-                              });
-                            },
-                          ),
-                        _PillActionBtn(
-                          label: !_isDestinationGridMode
-                              ? 'Xem thêm villa'
-                              : 'Xem tiếp',
-                          trailingIcon: LucideIcons.arrowRight,
-                          enabled: !_isDestinationGridMode ||
-                              safePageIndex < totalPages - 1,
-                          onTap: () {
-                            setState(() {
-                              if (!_isDestinationGridMode) {
-                                _isDestinationGridMode = true;
-                                _destinationGridPage = 0;
-                              } else {
-                                _destinationGridPage = (safePageIndex + 1)
-                                    .clamp(0, totalPages - 1);
-                              }
-                            });
-                          },
-                        ),
-                        if (_isDestinationGridMode)
-                          _PillActionBtn(
-                            label: 'Thu gọn',
-                            enabled: true,
-                            onTap: () {
-                              setState(() {
-                                _isDestinationGridMode = false;
-                                _destinationGridPage = 0;
-                              });
-                            },
-                          ),
-                      ],
-                    ),
-                  ],
                 ],
               );
             },
@@ -693,22 +987,30 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.end,
                 children: [
-                  const Column(
+                  Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'BÀI VIẾT MỚI',
-                        style: TextStyle(
+                        ref.watch(localeProvider) == 'vi'
+                            ? 'BÀI VIẾT MỚI'
+                            : lookupAppLocalizations(
+                                    Locale(ref.watch(localeProvider)))
+                                .homeBlogBadge,
+                        style: const TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w700,
                           letterSpacing: 2.2,
-                          color: Color(0xFF0891B2),
+                          color: AppColors.primary,
                         ),
                       ),
-                      SizedBox(height: 8),
+                      const SizedBox(height: 8),
                       Text(
-                        'Kinh nghiệm lưu trú nổi bật',
-                        style: TextStyle(
+                        ref.watch(localeProvider) == 'vi'
+                            ? 'Kinh nghiệm lưu trú nổi bật'
+                            : lookupAppLocalizations(
+                                    Locale(ref.watch(localeProvider)))
+                                .homeBlogTitle,
+                        style: const TextStyle(
                           fontSize: 30,
                           fontWeight: FontWeight.w700,
                           letterSpacing: -0.6,
@@ -722,9 +1024,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'Nội dung tập trung vào nhu cầu thực tế khi đặt villa tại Vũng Tàu, từ nhóm gia đình đến nhóm bạn đông người.',
-                          style: TextStyle(
+                        // CONFLICT-RESOLVED: Giữ giới hạn dòng maxLines chống tràn của HEAD kết hợp chuỗi đa ngôn ngữ động từ develop.
+                        Text(
+                          ref.watch(localeProvider) == 'vi'
+                              ? 'Nội dung tập trung vào nhu cầu thực tế khi đặt villa tại Vũng Tàu, từ nhóm gia đình đến nhóm bạn đông người.'
+                              : lookupAppLocalizations(
+                                  Locale(ref.watch(localeProvider)),
+                                ).homeBlogSubtitle,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
                             fontSize: 14,
                             height: 1.7,
                             color: Color(0xFF64748B),
@@ -735,19 +1044,28 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           onTap: () => context.push('/cam-nang'),
                           child: ConstrainedBox(
                             constraints: const BoxConstraints(minHeight: 48),
-                            child: const Row(
+                            child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Text(
-                                  'Xem tất cả bài viết',
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w600,
-                                    color: Color(0xFF0891B2),
+                                // CONFLICT-RESOLVED: Bọc Flexible chống tràn chữ trên màn hình nhỏ kết hợp bản dịch động từ develop.
+                                Flexible(
+                                  child: Text(
+                                    ref.watch(localeProvider) == 'vi'
+                                        ? 'Xem tất cả bài viết'
+                                        : lookupAppLocalizations(
+                                            Locale(ref.watch(localeProvider)),
+                                          ).homeBlogSeeAll,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppColors.primary,
+                                    ),
                                   ),
                                 ),
-                                SizedBox(width: 8),
-                                Icon(
+                                const SizedBox(width: 8),
+                                const Icon(
                                   LucideIcons.arrowRight,
                                   size: 14,
                                   color: AppColors.iconStrong,
@@ -770,10 +1088,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(24),
                   ),
-                  child: const Center(
+                  child: Center(
                     child: Text(
-                      'Đang tải bài viết...',
-                      style: TextStyle(
+                      ref.watch(localeProvider) == 'vi'
+                          ? 'Đang tải bài viết...'
+                          : (ref.watch(localeProvider) == 'ko'
+                              ? '글을 불러오는 중...'
+                              : 'Loading articles...'),
+                      style: const TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w500,
                         color: Color(0xFF64748B),
@@ -788,9 +1110,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(24),
                   ),
-                  child: const Text(
-                    'Không tải được bài viết mới.',
-                    style: TextStyle(
+                  child: Text(
+                    ref.watch(localeProvider) == 'vi'
+                        ? 'Không tải được bài viết mới.'
+                        : (ref.watch(localeProvider) == 'ko'
+                            ? '새 글을 불러올 수 없습니다.'
+                            : 'Unable to load new articles.'),
+                    style: const TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w500,
                       color: Color(0xFFB45309),
@@ -806,10 +1132,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         color: Colors.white,
                         borderRadius: BorderRadius.circular(24),
                       ),
-                      child: const Center(
+                      child: Center(
                         child: Text(
-                          'Chưa có bài viết nổi bật.',
-                          style: TextStyle(
+                          ref.watch(localeProvider) == 'vi'
+                              ? 'Chưa có bài viết nổi bật.'
+                              : (ref.watch(localeProvider) == 'ko'
+                                  ? '추천 글이 아직 없습니다.'
+                                  : 'No featured articles yet.'),
+                          style: const TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w500,
                             color: Color(0xFF64748B),
@@ -851,254 +1181,409 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 }
 
-/// Exact port of `PopularDestinationCard.tsx` in Flat Minimal UI (no rating pill badge, no card border).
-class _PopularDestinationCard extends StatelessWidget {
-  final Villa villa;
+/// Circular `<` / `>` navigation button for horizontal villa carousels.
+class _CarouselNavButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
   final VoidCallback onTap;
+  final bool elevated;
 
-  const _PopularDestinationCard({
-    required this.villa,
+  const _CarouselNavButton({
+    required this.icon,
+    required this.tooltip,
     required this.onTap,
+    this.elevated = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final thumbUrl = villa.imageUrls.isNotEmpty
-        ? villa.imageUrls.first
-        : 'assets/images/19tranphu.jpg';
-
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            AspectRatio(
-              aspectRatio: 4 / 3,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(24),
-                child: AppImage(
-                  url: thumbUrl,
-                  fit: BoxFit.cover,
+    return Semantics(
+      button: true,
+      label: tooltip,
+      child: Tooltip(
+        message: tooltip,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(999),
+            child: Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: const Color(0xFFDDDDDD)),
+                boxShadow: elevated
+                    ? const [
+                        BoxShadow(
+                          color: Color(0x1F0F172A),
+                          blurRadius: 10,
+                          offset: Offset(0, 3),
+                        ),
+                      ]
+                    : const [
+                        BoxShadow(
+                          color: Color(0x0D0F172A),
+                          blurRadius: 6,
+                          offset: Offset(0, 2),
+                        ),
+                      ],
+              ),
+              child: Center(
+                child: Icon(
+                  icon,
+                  size: 18,
+                  color: AppColors.iconStrong,
                 ),
               ),
             ),
-            const SizedBox(height: 12),
-            // Name on left + Orange Star & Rating + Price on right
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    villa.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF18181B),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(
-                      LucideIcons.star,
-                      size: 14,
-                      color: AppColors.iconStrong,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      villa.rating.toStringAsFixed(1),
-                      style: const TextStyle(
-                        color: AppColors.textPrimary,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(width: 12),
-                Text(
-                  CurrencyFormatter.formatVnd(villa.basePriceVnd ?? 0),
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF18181B),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            // Address row (`mt-1 flex items-center gap-2 text-sm text-zinc-600`)
-            Row(
-              children: [
-                const Icon(
-                  LucideIcons.mapPin,
-                  size: 14,
-                  color: AppColors.iconMuted,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    villa.address.isNotEmpty ? villa.address : villa.tagline,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      color: Color(0xFF52525B),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// Exact port of `ListingCard.tsx` in Flat Minimal UI (no rating pill badge, no card border).
-class _ListingCardWidget extends StatelessWidget {
-  final String id;
-  final String name;
-  final String address;
-  final int pricePerNight;
-  final double rating;
-  final String imageUrl;
+/// Compact right-aligned pill action for clearing recently viewed history
+/// without wrapping below the section title.
+class _ClearRecentlyViewedButton extends ConsumerWidget {
   final VoidCallback onTap;
 
-  const _ListingCardWidget({
-    required this.id,
-    required this.name,
-    required this.address,
-    required this.pricePerNight,
-    required this.rating,
-    required this.imageUrl,
+  const _ClearRecentlyViewedButton({
     required this.onTap,
   });
 
   @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          AspectRatio(
-            aspectRatio: 4 / 3,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(24),
-              child: AppImage(url: imageUrl, fit: BoxFit.cover),
+  Widget build(BuildContext context, WidgetRef ref) {
+    // CONFLICT-RESOLVED: Chuyển _ClearRecentlyViewedButton sang ConsumerWidget để đồng bộ nhãn xóa lịch sử theo ngôn ngữ động từ develop.
+    final currentLocale = ref.watch(localeProvider);
+    final fullLabel = currentLocale == 'vi'
+        ? 'Xóa lịch sử xem'
+        : (currentLocale == 'ko' ? '기록 지우기' : 'Clear history');
+    final shortLabel = currentLocale == 'vi' ? 'Xóa lịch sử' : fullLabel;
+    return Semantics(
+      button: true,
+      label: fullLabel,
+      child: Tooltip(
+        message: fullLabel,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minWidth: 44,
+              minHeight: 44,
+              maxWidth: 168,
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF0F172A),
-                        ),
-                      ),
+            child: Align(
+              alignment: Alignment.bottomRight,
+              child: Material(
+                color: const Color(0xFFF8FAFC),
+                shape: const StadiumBorder(
+                  side: BorderSide(color: Color(0xFFE2E8F0)),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  key: const ValueKey<String>('clear-recently-viewed-btn'),
+                  onTap: onTap,
+                  customBorder: const StadiumBorder(),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.s12,
+                      vertical: AppSpacing.s8,
                     ),
-                    const SizedBox(width: 8),
-                    Row(
+                    child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         const Icon(
-                          LucideIcons.star,
+                          LucideIcons.trash2,
                           size: 14,
+                          color: AppColors.iconMuted,
+                        ),
+                        const SizedBox(width: AppSpacing.s4),
+                        Flexible(
+                          child: Text(
+                            shortLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.labelMedium.copyWith(
+                              color: const Color(0xFF475569),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Popular Destination Card styled after the reference card UI (rounded card, top image with circular heart icon, title + mapPin location + price/rating).
+class _PopularDestinationCard extends ConsumerWidget {
+  final String villaId;
+  final String title;
+  final String location;
+  final int? basePriceVnd;
+  final double rating;
+  final int reviewCount;
+  final int? bedrooms;
+  final int? maxGuests;
+  final String imageUrl;
+  final VoidCallback onTap;
+
+  _PopularDestinationCard({
+    required Villa villa,
+    required this.onTap,
+  })  : villaId = villa.id,
+        title = villa.name,
+        location = villa.address.isNotEmpty
+            ? villa.address
+            : (villa.tagline.isNotEmpty ? villa.tagline : 'Vũng Tàu'),
+        basePriceVnd = villa.basePriceVnd,
+        rating = villa.rating,
+        reviewCount = villa.reviewCount,
+        bedrooms = villa.specs.bedrooms > 0 ? villa.specs.bedrooms : null,
+        maxGuests = villa.specs.maxGuests > 0 ? villa.specs.maxGuests : null,
+        imageUrl = villa.imageUrls.isNotEmpty
+            ? villa.imageUrls.first
+            : 'assets/images/19tranphu.jpg';
+
+  _PopularDestinationCard.fromRecentlyViewed({
+    required RecentlyViewedItem item,
+    required this.onTap,
+  })  : villaId = item.id,
+        title = item.title,
+        location = item.location.isNotEmpty ? item.location : 'Vũng Tàu',
+        basePriceVnd = item.pricePerNight,
+        rating = item.rating,
+        reviewCount = 0,
+        bedrooms = null,
+        maxGuests = null,
+        imageUrl = item.imageUrl.isNotEmpty
+            ? item.imageUrl
+            : 'assets/images/19tranphu.jpg';
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final formatter = ref.watch(moneyFormatterProvider);
+    final currentLocale = ref.watch(localeProvider);
+    final activeL10n = lookupAppLocalizations(Locale(currentLocale));
+
+    return RepaintBoundary(
+      child: PressableScale(
+        onTap: onTap,
+        scaleDown: 0.98,
+        enableHaptic: true,
+        child: Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x0D0F172A),
+                blurRadius: 12,
+                offset: Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AspectRatio(
+                aspectRatio: 1.15,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ClipRRect(
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(17),
+                      ),
+                      child: AppImage(
+                        url: imageUrl,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                    Positioned(
+                      top: 8,
+                      right: 8,
+                      child: _IsolatedCardFavoriteHeart(
+                        villaId: villaId,
+                        addLabel: activeL10n.homeFavoriteAdd,
+                        removeLabel: activeL10n.homeFavoriteRemove,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 10, 10, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.s4),
+                    Row(
+                      children: [
+                        const Icon(
+                          LucideIcons.mapPin,
+                          size: 14,
+                          color: AppColors.iconMuted,
+                        ),
+                        const SizedBox(width: AppSpacing.s4),
+                        Expanded(
+                          child: Text(
+                            location,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.caption.copyWith(
+                              color: const Color(0xFF64748B),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (bedrooms != null && maxGuests != null) ...[
+                      const SizedBox(height: AppSpacing.s4),
+                      Text(
+                        activeL10n.homeCardSpecsSummary(bedrooms!, maxGuests!),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.caption.copyWith(
+                          fontWeight: FontWeight.w500,
+                          color: const Color(0xFF475569),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: AppSpacing.s8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            formatter.formatPriceOrContact(
+                              basePriceVnd,
+                              context: MoneyDisplayContext.villaCard,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.caption.copyWith(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.s4),
+                        const Icon(
+                          LucideIcons.star,
+                          size: 12,
                           color: AppColors.iconStrong,
                         ),
-                        const SizedBox(width: 4),
+                        const SizedBox(width: AppSpacing.s4),
                         Text(
-                          rating.toStringAsFixed(1),
-                          style: const TextStyle(
+                          reviewCount > 0
+                              ? '${rating.toStringAsFixed(1)} ($reviewCount)'
+                              : rating.toStringAsFixed(1),
+                          style: AppTypography.caption.copyWith(
                             color: AppColors.textPrimary,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ],
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
-                RichText(
-                  text: TextSpan(
-                    style: DefaultTextStyle.of(context).style,
-                    children: [
-                      TextSpan(
-                        text: CurrencyFormatter.formatVnd(pricePerNight),
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF0891B2),
-                        ),
-                      ),
-                      const TextSpan(
-                        text: ' / đêm',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w400,
-                          color: Color(0xFF94A3B8),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Padding(
-                      padding: EdgeInsets.only(top: 2),
-                      child: Icon(
-                        LucideIcons.mapPin,
-                        size: 14,
-                        color: AppColors.iconMuted,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        address,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          height: 1.4,
-                          color: Color(0xFF64748B),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Nút tim yêu thích cô lập bằng `Riverpod .select`: bấm tim chỉ rebuild duy nhất đĩa 32x32px này,
+/// không rebuild bất kỳ thẻ villa hay section nào khác trên Trang chủ.
+class _IsolatedCardFavoriteHeart extends ConsumerWidget {
+  final String villaId;
+  final String addLabel;
+  final String removeLabel;
+
+  const _IsolatedCardFavoriteHeart({
+    required this.villaId,
+    required this.addLabel,
+    required this.removeLabel,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isFavorite = ref.watch(
+      favoritesProvider.select((favs) => favs.contains(villaId)),
+    );
+    return Semantics(
+      button: true,
+      label: isFavorite ? removeLabel : addLabel,
+      child: GestureDetector(
+        onTap: () async {
+          AppHaptics.light();
+          final errMsg = await ref
+              .read(favoritesProvider.notifier)
+              .toggleFavorite(villaId);
+          if (errMsg != null && context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(errMsg)),
+            );
+          }
+        },
+        child: AnimatedContainer(
+          duration: AppMotion.resolveDuration(context, AppMotion.fast),
+          curve: AppMotion.appleEaseOut,
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(
+            color: isFavorite
+                ? AppColors.primary
+                : Colors.white.withValues(alpha: 0.92),
+            borderRadius: BorderRadius.circular(999),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x14000000),
+                blurRadius: 6,
+                offset: Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Center(
+            child: Icon(
+              LucideIcons.heart,
+              size: 15,
+              color: isFavorite ? Colors.white : AppColors.iconStrong,
             ),
           ),
-        ],
+        ),
       ),
     );
   }
 }
 
 /// Exact port of `BlogPostCard.tsx` in Flat Minimal UI (no category badge box, no card border).
-class _BlogPostCardWidget extends StatelessWidget {
+class _BlogPostCardWidget extends ConsumerWidget {
   final BlogPost post;
   final VoidCallback onTap;
 
@@ -1108,108 +1593,143 @@ class _BlogPostCardWidget extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(24),
-            child: SizedBox(
-              height: 192,
-              width: double.infinity,
-              child: AppImage(
-                url: post.coverImage,
-                fit: BoxFit.cover,
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16),
+  // CONFLICT-RESOLVED: Kết hợp Semantics/ValueKey/Flexible chống tràn của HEAD với LocaleFormatters.localizeBlogPost đa ngôn ngữ động từ develop.
+  Widget build(BuildContext context, WidgetRef ref) {
+    final currentLocale = ref.watch(localeProvider);
+    final localizedPost = LocaleFormatters.localizeBlogPost(
+      post,
+      localeCode: currentLocale,
+      l10n: context.l10n,
+    );
+    final displayReadTime = localizedPost.readTime;
+    final displayCategory = localizedPost.category;
+    final displayTitle = localizedPost.title;
+    final displayExcerpt = localizedPost.excerpt;
+    final displayLocation = localizedPost.location;
+
+    return RepaintBoundary(
+      child: Semantics(
+        button: true,
+        label: '$displayTitle, $displayCategory',
+        child: PressableScale(
+          scaleDown: 0.985,
+          enableHaptic: true,
+          onTap: onTap,
+          child: KeyedSubtree(
+            key: ValueKey<String>('home-blog-card-${post.slug}'),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Text(
-                      post.category,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF0891B2),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    const Text(
-                      '•',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Color(0xFF94A3B8),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      post.readTime,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: Color(0xFF64748B),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                SizedBox(
-                  height: 54,
-                  child: Text(
-                    post.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      height: 1.45,
-                      color: Color(0xFF020617),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(24),
+                  child: SizedBox(
+                    height: 192,
+                    width: double.infinity,
+                    child: AppImage(
+                      url: post.coverImage,
+                      fit: BoxFit.cover,
                     ),
                   ),
                 ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  height: 76,
-                  child: Text(
-                    post.excerpt,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      height: 1.65,
-                      color: Color(0xFF475569),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    const Icon(
-                      LucideIcons.mapPin,
-                      size: 14,
-                      color: AppColors.iconStrong,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      post.location,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF0891B2),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              displayCategory,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.primary,
+                              ),
+                            ),
+                          ),
+                          if (displayReadTime.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            const Text(
+                              '•',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Color(0xFF94A3B8),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 132),
+                              child: Text(
+                                displayReadTime,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Color(0xFF64748B),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: 10),
+                      Text(
+                        displayTitle,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          height: 1.4,
+                          color: Color(0xFF020617),
+                        ),
+                      ),
+                      if (displayExcerpt.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          displayExcerpt,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            height: 1.55,
+                            color: Color(0xFF475569),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          const Icon(
+                            LucideIcons.mapPin,
+                            size: 14,
+                            color: AppColors.iconStrong,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              displayLocation,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.primary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }

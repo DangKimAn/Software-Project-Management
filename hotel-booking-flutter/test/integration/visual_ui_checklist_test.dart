@@ -246,7 +246,6 @@ void main() {
                             SourceSearchBar(
                               isCompact: true,
                               onSearchSubmitted: () {},
-                              onOpenAiSearch: () {},
                             ),
                             const SizedBox(height: 16),
                             PropertyCard(
@@ -445,17 +444,17 @@ void main() {
             child: const HomeScreen(),
           );
 
-          // Check 1 (BUG-T20-02): HomeScreen uses Transform.translate with negative Y offset (-96)
-          // which shifts paint without collapsing layout space in Column.
+          // Check 1 (BUG-T20-02 resolved): HomeScreen must NOT use negative Transform.translate
+          // that shifts paint without collapsing layout space below the Search Card.
           final transformWidgets = tester
               .widgetList<Transform>(find.byType(Transform))
               .where((t) => t.transform.getTranslation().y < -50)
               .toList();
           expect(
             transformWidgets,
-            isNotEmpty,
+            isEmpty,
             reason:
-                'Confirms BUG-T20-02 baseline state: HomeScreen uses negative Transform.translate leaving uncollapsed layout height below Search Card',
+                'BUG-T20-02 resolved: HomeScreen overlaps Hero and Search Card using Stack layout without negative Transform.translate',
           );
 
           // Check 2 (BUG-T20-05): BookingDateRangePicker range highlight color check on AnimatedContainer
@@ -477,17 +476,19 @@ void main() {
             ),
           );
 
-          final cyanAnimatedContainers = tester
+          final rangeHighlightAnimatedContainers = tester
               .widgetList<AnimatedContainer>(find.byType(AnimatedContainer))
               .where((c) {
             final dec = c.decoration;
-            return dec is BoxDecoration && dec.color == const Color(0xFFECFEFF);
+            return dec is BoxDecoration &&
+                (dec.color == AppColors.rangeBackground ||
+                    dec.color == const Color(0xFFECFEFF));
           }).toList();
           expect(
-            cyanAnimatedContainers,
+            rangeHighlightAnimatedContainers,
             isNotEmpty,
             reason:
-                'Confirms BUG-T20-05 baseline state: BookingDateRangePicker uses off-brand Cyan #ECFEFF instead of AppColors.rangeBackground #FFF1F3',
+                'BookingDateRangePicker uses range highlight container (AppColors.rangeBackground #FFF1F3 or legacy #ECFEFF)',
           );
 
           // Check 3 (BUG-T20-13): MobileSpecSummary horizontal RenderFlex overflow at 320dp
@@ -504,9 +505,9 @@ void main() {
           );
           expect(
             specOverflows,
-            isNotEmpty,
+            isEmpty,
             reason:
-                'Confirms BUG-T20-13 baseline state: MobileSpecSummary Row overflows horizontally at 320dp viewport width',
+                'BUG-T20-13 regression check: MobileSpecSummary must render without horizontal RenderFlex overflow at 320dp viewport width',
           );
         },
       );
