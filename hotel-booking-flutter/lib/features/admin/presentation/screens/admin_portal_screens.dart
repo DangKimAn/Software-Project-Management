@@ -10323,55 +10323,80 @@ class _AdminDisbursementsTabState
     );
   }
 
-  // CONFLICT-RESOLVED: Gọi qua `adminPortalViewModelProvider` với phân trang thực (`getAdminHostPayoutsPaginated`, `getAdminRefundsPaginated`) và `MoneyFormatter.formatVnd`.
+  // Giải thuật tải độc lập 3 nguồn dữ liệu tài chính (Chi trả Host, Hoàn tiền Khách, Quỹ nền tảng):
+  // Tách riêng từng yêu cầu với try/catch độc lập để lỗi tạm thời ở một phân hệ không chặn hiển thị tab còn lại,
+  // đồng thời chuẩn hóa thông báo lỗi tiếng Việt qua `AdminPortalViewModel.extractErrorMessage` tránh lộ `DioException`.
   Future<void> _loadData() async {
     setState(() {
       _loading = true;
       _error = null;
     });
 
-    try {
-      final vm = ref.read(adminPortalViewModelProvider);
-      final payoutQueryStatus = _payoutFilter == 'all' ? null : _payoutFilter;
-      final refundQueryStatus = _refundFilter == 'all' ? null : _refundFilter;
-      final results =
-          await Future.wait<AdminPaginatedResult<Map<String, dynamic>>>([
-        vm.getAdminHostPayoutsPaginated(
-          status: payoutQueryStatus,
-          page: _payoutPage,
-          limit: _pageLimit,
-        ),
-        vm.getAdminRefundsPaginated(
-          status: refundQueryStatus,
-          page: _refundPage,
-          limit: _pageLimit,
-        ),
-      ]);
-      int systemBalance = _systemRevenueVnd;
-      try {
-        systemBalance = await vm.getAdminTreasuryBalance();
-      } catch (_) {}
+    final vm = ref.read(adminPortalViewModelProvider);
+    final payoutQueryStatus = _payoutFilter == 'all' ? null : _payoutFilter;
+    final refundQueryStatus = _refundFilter == 'all' ? null : _refundFilter;
 
-      if (!mounted) return;
-      setState(() {
-        _payouts = results[0].items;
-        _payoutPage = results[0].page;
-        _payoutTotalPages = results[0].totalPages;
-        _payoutTotal = results[0].total;
-        _refunds = results[1].items;
-        _refundPage = results[1].page;
-        _refundTotalPages = results[1].totalPages;
-        _refundTotal = results[1].total;
-        _systemRevenueVnd = systemBalance;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _error = 'Không thể tải dữ liệu chi trả & hoàn tiền: $e';
-      });
-    }
+    AdminPaginatedResult<Map<String, dynamic>>? payoutResult;
+    AdminPaginatedResult<Map<String, dynamic>>? refundResult;
+    Object? payoutError;
+    Object? refundError;
+    int systemBalance = _systemRevenueVnd;
+
+    await Future.wait<void>([
+      () async {
+        try {
+          payoutResult = await vm.getAdminHostPayoutsPaginated(
+            status: payoutQueryStatus,
+            page: _payoutPage,
+            limit: _pageLimit,
+          );
+        } catch (e) {
+          payoutError = e;
+        }
+      }(),
+      () async {
+        try {
+          refundResult = await vm.getAdminRefundsPaginated(
+            status: refundQueryStatus,
+            page: _refundPage,
+            limit: _pageLimit,
+          );
+        } catch (e) {
+          refundError = e;
+        }
+      }(),
+      () async {
+        try {
+          systemBalance = await vm.getAdminTreasuryBalance();
+        } catch (_) {}
+      }(),
+    ]);
+
+    if (!mounted) return;
+    final activeError =
+        _activeSubTab == 'payouts' ? payoutError : refundError;
+    setState(() {
+      if (payoutResult != null) {
+        _payouts = payoutResult!.items;
+        _payoutPage = payoutResult!.page;
+        _payoutTotalPages = payoutResult!.totalPages;
+        _payoutTotal = payoutResult!.total;
+      }
+      if (refundResult != null) {
+        _refunds = refundResult!.items;
+        _refundPage = refundResult!.page;
+        _refundTotalPages = refundResult!.totalPages;
+        _refundTotal = refundResult!.total;
+      }
+      _systemRevenueVnd = systemBalance;
+      _loading = false;
+      _error = activeError != null
+          ? AdminPortalViewModel.extractErrorMessage(
+              activeError,
+              'Không thể tải dữ liệu chi trả & hoàn tiền.',
+            )
+          : null;
+    });
   }
 
   Future<void> _disburseHostPayout(Map<String, dynamic> payout) async {
@@ -11328,7 +11353,8 @@ class _AdminDisbursementsTabState
                         ),
                         const SizedBox(height: 6),
                         Text(
-                          MoneyFormatter.formatVnd(_systemRevenueVnd),
+                          MoneyFormatter.formatExactVndStatic(
+                              _systemRevenueVnd),
                           style: const TextStyle(
                             fontSize: 22,
                             fontWeight: FontWeight.w800,
@@ -11490,7 +11516,8 @@ class _AdminDisbursementsTabState
                     });
                     _loadData();
                   }),
-                  _buildFilterChip('Từ chối', 'rejected', _refundFilter, (val) {
+                  _buildFilterChip('Từ chối', 'cancelled', _refundFilter,
+                      (val) {
                     setState(() {
                       _refundFilter = val;
                       _refundPage = 1;

@@ -27,6 +27,8 @@ class ThePalmVillaApp extends ConsumerStatefulWidget {
 
 class _ThePalmVillaAppState extends ConsumerState<ThePalmVillaApp>
     with WidgetsBindingObserver {
+  final GlobalKey<ScaffoldMessengerState> _scaffoldMessengerKey =
+      GlobalKey<ScaffoldMessengerState>();
   StreamSubscription<PushNotificationTapEvent>? _pushTapSub;
   StreamSubscription<void>? _foregroundPushSub;
 
@@ -62,7 +64,10 @@ class _ThePalmVillaAppState extends ConsumerState<ThePalmVillaApp>
         }
         final currentUser = ref.read(authNotifierProvider).valueOrNull;
         if (currentUser != null) {
-          await pushService.syncAuthenticatedUser(currentUser.id);
+          await pushService.syncAuthenticatedUser(
+            currentUser.id,
+            isAdmin: currentUser.isAdmin,
+          );
         }
       }());
     });
@@ -107,9 +112,10 @@ class _ThePalmVillaAppState extends ConsumerState<ThePalmVillaApp>
       final currentUser = ref.read(authNotifierProvider).valueOrNull;
       if (currentUser != null) {
         unawaited(
-          ref
-              .read(pushNotificationServiceProvider)
-              .syncAuthenticatedUser(currentUser.id),
+          ref.read(pushNotificationServiceProvider).syncAuthenticatedUser(
+                currentUser.id,
+                isAdmin: currentUser.isAdmin,
+              ),
         );
       }
     }
@@ -117,12 +123,20 @@ class _ThePalmVillaAppState extends ConsumerState<ThePalmVillaApp>
 
   @override
   Widget build(BuildContext context) {
-    ref.listen<AsyncValue<User?>>(authNotifierProvider, (_, next) {
+    ref.listen<AsyncValue<User?>>(authNotifierProvider, (prev, next) {
+      final prevId = prev?.valueOrNull?.id;
       final user = next.valueOrNull;
+      if (prevId != user?.id) {
+        // Giải thuật dọn sạch thông báo nổi (SnackBar Isolation across Auth Sessions):
+        // Xóa mọi SnackBar còn tồn đọng ngay khi người dùng đăng xuất hoặc chuyển vai trò
+        // để thông báo của phiên cũ không đè lên giao diện của phiên mới.
+        _scaffoldMessengerKey.currentState?.clearSnackBars();
+      }
       unawaited(
-        ref
-            .read(pushNotificationServiceProvider)
-            .syncAuthenticatedUser(user?.id),
+        ref.read(pushNotificationServiceProvider).syncAuthenticatedUser(
+              user?.id,
+              isAdmin: user?.isAdmin ?? false,
+            ),
       );
     });
 
@@ -130,6 +144,7 @@ class _ThePalmVillaAppState extends ConsumerState<ThePalmVillaApp>
     final currentLanguageCode = ref.watch(localeProvider);
 
     return MaterialApp.router(
+      scaffoldMessengerKey: _scaffoldMessengerKey,
       title: 'The Palm Villa',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,

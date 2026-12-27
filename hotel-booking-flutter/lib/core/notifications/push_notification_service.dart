@@ -87,6 +87,7 @@ class PushNotificationService {
   bool _localNotificationsReady = false;
 
   String? _activeUserId;
+  bool _activeUserIsAdmin = false;
   String? _currentFcmToken;
   String? _lastSyncedUserId;
   String? _lastSyncedToken;
@@ -205,7 +206,11 @@ class PushNotificationService {
       final hostUserId = (convMap['hostUserId'] ?? '').toString().trim();
       final isRecipientHost =
           hostUserId.isNotEmpty && hostUserId == _activeUserId;
-      final baseRoute = isRecipientHost ? '/chu-nha/tin-nhan' : '/tin-nhan';
+      // Giải thuật định tuyến thông báo tin nhắn theo vai trò người nhận (`admin` -> `/admin/tin-nhan`,
+      // `host` -> `/host/tin-nhan`, `guest` -> `/tin-nhan`) tránh bị Route Guard chặn khi Admin nhận chat hỗ trợ.
+      final baseRoute = _activeUserIsAdmin
+          ? '/admin/tin-nhan'
+          : (isRecipientHost ? '/host/tin-nhan' : '/tin-nhan');
       final route =
           convId.isNotEmpty ? '$baseRoute?conversationId=$convId' : baseRoute;
       final encodedPayload = jsonEncode(<String, dynamic>{
@@ -466,14 +471,19 @@ class PushNotificationService {
   }
 
   /// Synchronizes the active authenticated user's FCM token with Backend.
-  Future<void> syncAuthenticatedUser(String? userId) async {
+  Future<void> syncAuthenticatedUser(
+    String? userId, {
+    bool isAdmin = false,
+  }) async {
     if (_isDisposed) return;
     final normalizedUser = userId?.trim();
     if (normalizedUser == null || normalizedUser.isEmpty) {
       _activeUserId = null;
+      _activeUserIsAdmin = false;
       return;
     }
     _activeUserId = normalizedUser;
+    _activeUserIsAdmin = isAdmin;
     await _registerTokenIfNeeded(normalizedUser);
   }
 

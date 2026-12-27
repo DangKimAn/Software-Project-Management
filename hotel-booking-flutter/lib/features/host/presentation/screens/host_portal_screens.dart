@@ -278,9 +278,11 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
   // Messenger input bar & features state
   String _chatQuickEmoji = 'like';
   bool _isRecordingVoice = false;
+  bool _isVoiceActionBusy = false;
   int _voiceRecordingSeconds = 0;
   Timer? _voiceTimer;
   final ChatVoiceRecorderService _voiceRecorder = ChatVoiceRecorderService();
+  static const int _maxHostChatUploadBytes = 25 * 1024 * 1024;
 
   // Bộ đếm tuần tự ngăn phản hồi lịch chậm ghi đè dữ liệu tháng/căn mới hơn.
   int _calendarRequestSeq = 0;
@@ -1165,8 +1167,9 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     String? contentOverride,
     String messageType = 'text',
     List<Map<String, dynamic>>? attachments,
+    String? conversationIdOverride,
   }) async {
-    final convId = _selectedConversationId;
+    final convId = conversationIdOverride ?? _selectedConversationId;
     final text = (contentOverride ?? _messageInputCtrl.text).trim();
     if (convId == null ||
         (text.isEmpty && (attachments == null || attachments.isEmpty)) ||
@@ -1252,33 +1255,47 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
     }
   }
 
+  // Giải thuật tải độc lập tài khoản ngân hàng và lịch sử chi trả Host:
+  // Không gộp chung một khối `Future.wait` để tránh trường hợp lỗi tải lịch sử chi trả làm ẩn nhầm tài khoản ngân hàng đã liên kết.
   Future<void> _fetchPayoutData() async {
     setState(() {
       _loadingPayouts = true;
       _payoutsError = null;
     });
     final repo = ref.read(hostPortalViewModelProvider);
-    try {
-      final results = await Future.wait([
-        repo.getPayoutAccounts(),
-        repo.getMyPayouts(limit: 50),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _payoutAccounts = results[0];
-        _payouts = results[1];
-        _loadingPayouts = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _loadingPayouts = false;
-        _payoutsError = repo.extractErrorMessage(
-          e,
-          'Không thể tải dữ liệu thanh toán & đối soát.',
-        );
-      });
-    }
+    List<Map<String, dynamic>>? accounts;
+    List<Map<String, dynamic>>? payouts;
+    Object? loadError;
+
+    await Future.wait<void>([
+      () async {
+        try {
+          accounts = await repo.getPayoutAccounts();
+        } catch (e) {
+          loadError ??= e;
+        }
+      }(),
+      () async {
+        try {
+          payouts = await repo.getMyPayouts(limit: 50);
+        } catch (e) {
+          loadError ??= e;
+        }
+      }(),
+    ]);
+
+    if (!mounted) return;
+    setState(() {
+      if (accounts != null) _payoutAccounts = accounts!;
+      if (payouts != null) _payouts = payouts!;
+      _loadingPayouts = false;
+      _payoutsError = loadError != null
+          ? repo.extractErrorMessage(
+              loadError!,
+              'Không thể tải dữ liệu thanh toán & đối soát.',
+            )
+          : null;
+    });
   }
 
   Future<void> _ensureReviewsLoaded() async {
@@ -12964,11 +12981,18 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
   }
 
   Future<void> _toggleVoiceRecording() async {
+    // Giải thuật bảo vệ ghi âm thoại Host (Concurrency Lock + Target Snapshot + MM:SS Format):
+    // 1. Chặn bấm đúp bằng cờ `_isVoiceActionBusy`.
+    // 2. Chụp cố định `targetConvId` trước khi tải lên R2 để đổi hội thoại giữa chừng không gửi nhầm người nhận.
+    // 3. Kiểm tra trần dung lượng 25 MB và định dạng chuẩn `MM:SS` cho thời lượng >= 60 giây.
+    if (_isVoiceActionBusy) return;
     if (_isRecordingVoice) {
+      final targetConvId = _selectedConversationId;
       final sec = _voiceRecordingSeconds;
       _voiceTimer?.cancel();
       setState(() {
         _isRecordingVoice = false;
+        _isVoiceActionBusy = true;
         _voiceRecordingSeconds = 0;
       });
       unawaited(() async {
@@ -12994,11 +13018,23 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
           }
 
           final Uint8List audioBytes = recordedResult.bytes;
+          if (audioBytes.length > _maxHostChatUploadBytes) {
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Tệp tin nhắn thoại vượt quá giới hạn 25 MB.'),
+              ),
+            );
+            return;
+          }
+
           final String filename = recordedResult.filename;
           final String contentType = recordedResult.contentType;
           final int recordedSeconds = recordedResult.durationSeconds > 0
               ? recordedResult.durationSeconds
               : (sec > 0 ? sec : 1);
+          final mins = (recordedSeconds ~/ 60).toString().padLeft(2, '0');
+          final secs = (recordedSeconds % 60).toString().padLeft(2, '0');
 
           final vm = ref.read(hostPortalViewModelProvider);
           final result = await vm.uploadChatMedia(
@@ -13006,7 +13042,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
             filename: filename,
             contentType: contentType,
           );
-          if (!mounted) return;
+          if (!mounted || targetConvId == null || targetConvId.isEmpty) return;
           final currentLocale = ref.read(localeProvider);
           final voiceLabel = currentLocale.startsWith('en')
               ? 'Voice message'
@@ -13014,8 +13050,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                   ? '음성 메시지'
                   : 'Tin nhắn thoại';
           await _sendHostMessage(
-            contentOverride:
-                '$voiceLabel (00:${recordedSeconds.toString().padLeft(2, '0')})',
+            conversationIdOverride: targetConvId,
+            contentOverride: '$voiceLabel ($mins:$secs)',
             messageType: 'file',
             attachments: [
               {
@@ -13030,12 +13066,23 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text('Tải âm thanh lên R2 thất bại: $e')),
           );
+        } finally {
+          if (mounted) {
+            setState(() => _isVoiceActionBusy = false);
+          } else {
+            _isVoiceActionBusy = false;
+          }
         }
       }());
     } else {
+      setState(() => _isVoiceActionBusy = true);
       final started = await _voiceRecorder.start();
+      if (!mounted) {
+        _isVoiceActionBusy = false;
+        return;
+      }
       if (!started) {
-        if (!mounted) return;
+        setState(() => _isVoiceActionBusy = false);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text(
@@ -13046,6 +13093,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
       }
 
       setState(() {
+        _isVoiceActionBusy = false;
         _isRecordingVoice = true;
         _voiceRecordingSeconds = 0;
       });
@@ -13557,14 +13605,18 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
 
   void _openWithdrawalModal(double availableBalance) {
     if (_payoutAccounts.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
         SnackBar(
+          duration: const Duration(seconds: 4),
           content: const Text(
             'Vui lòng liên kết tài khoản ngân hàng trước khi rút tiền.',
           ),
           action: SnackBarAction(
             label: 'Cài đặt',
             onPressed: () {
+              messenger.hideCurrentSnackBar();
               setState(() {
                 _settingsTab = 'bank';
                 _bentoSettingsTabIndex = 1;
@@ -13764,13 +13816,8 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                       runSpacing: 8,
                       children: [
                         _buildQuickAmountChip(
-                            '1.000.000 ₫', () => setQuickAmount(1000000)),
-                        _buildQuickAmountChip(
-                            '5.000.000 ₫', () => setQuickAmount(5000000)),
-                        _buildQuickAmountChip(
-                            '10.000.000 ₫', () => setQuickAmount(10000000)),
-                        _buildQuickAmountChip(
-                            'Rút hết', () => setQuickAmount(availableBalance),
+                            'Rút toàn bộ số dư khả dụng',
+                            () => setQuickAmount(availableBalance),
                             isMax: true),
                       ],
                     ),
@@ -13789,7 +13836,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                           SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              'Lệnh rút sẽ được Admin kiểm duyệt trước khi chuyển khoản tự động qua Napas 24/7.',
+                              'Số tiền rút phải khớp toàn bộ số dư khả dụng hoặc tổng giá trị chính xác của các đơn hoàn tất. Lệnh rút sẽ được Admin duyệt 2 bước (Maker-Checker) trước khi giải ngân.',
                               style: TextStyle(
                                 fontSize: 11,
                                 color: AppColors.textSecondary,
@@ -13808,6 +13855,13 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                           : () async {
                               final text = amountController.text.trim();
                               final amt = double.tryParse(text) ?? 0;
+                              if (availableBalance <= 0) {
+                                setModalState(() {
+                                  amountError =
+                                      'Hiện chưa có số dư khả dụng để tạo yêu cầu rút tiền';
+                                });
+                                return;
+                              }
                               if (amt < 200000) {
                                 setModalState(() {
                                   amountError =
@@ -13815,8 +13869,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                                 });
                                 return;
                               }
-                              if (amt > availableBalance &&
-                                  availableBalance > 0) {
+                              if (amt > availableBalance) {
                                 setModalState(() {
                                   amountError =
                                       'Số tiền vượt quá số dư khả dụng (${formatHostVnd(availableBalance)})';

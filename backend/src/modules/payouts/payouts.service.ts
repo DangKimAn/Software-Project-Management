@@ -333,18 +333,21 @@ const listPayouts = async (query: PayoutListQuery, hostId?: number) => {
     const { page, limit } = toPagination(query.page, query.limit);
     const offset = (page - 1) * limit;
     const { whereSql, replacements } = buildPayoutWhere(query, hostId);
+    // Giải thuật tương thích chuẩn `ONLY_FULL_GROUP_BY` của MySQL 8 / TiDB Cloud:
+    // Bọc `MAX(...)` cho các cột 1-1 từ `LEFT JOIN` (`users`, `payout_account`) và liệt kê đầy đủ
+    // các cột gốc của `host_payout_batch` trong mệnh đề `GROUP BY` để không bị lỗi SQL 500 trên TiDB.
     const rows = await sequelize.query<PayoutRow>(
         `
         SELECT
             p.payout_id AS payoutId,
             p.host_id AS hostId,
-            u.full_name AS hostName,
+            MAX(u.full_name) AS hostName,
             p.payout_account_id AS payoutAccountId,
-            pa.bank_name AS bankName,
-            pa.bank_code AS bankCode,
-            pa.account_name AS accountName,
-            pa.account_number AS accountNumber,
-            pa.account_number_last4 AS accountNumberLast4,
+            MAX(pa.bank_name) AS bankName,
+            MAX(pa.bank_code) AS bankCode,
+            MAX(pa.account_name) AS accountName,
+            MAX(pa.account_number) AS accountNumber,
+            MAX(pa.account_number_last4) AS accountNumberLast4,
             p.amount,
             p.currency,
             p.status,
@@ -361,12 +364,27 @@ const listPayouts = async (query: PayoutListQuery, hostId?: number) => {
             GROUP_CONCAT(DISTINCT l.title ORDER BY l.title SEPARATOR '||') AS listingTitles
         FROM host_payout_batch p
         LEFT JOIN users u ON u.user_id = p.host_id
-        LEFT JOIN payout_accounts pa ON pa.payout_account_id = p.payout_account_id
+        LEFT JOIN payout_account pa ON pa.payout_account_id = p.payout_account_id
         LEFT JOIN host_payout_booking_item i ON i.payout_id = p.payout_id
         LEFT JOIN bookings b ON b.booking_id = i.booking_order_id
         LEFT JOIN listings l ON l.listing_id = b.listing_id
         ${whereSql}
-        GROUP BY p.payout_id
+        GROUP BY
+            p.payout_id,
+            p.host_id,
+            p.payout_account_id,
+            p.amount,
+            p.currency,
+            p.status,
+            p.notes,
+            p.created_by_user_id,
+            p.approved_by_user_id,
+            p.rejected_by_user_id,
+            p.paid_by_user_id,
+            p.rejection_reason,
+            p.paid_at,
+            p.transfer_reference,
+            p.created_at
         ORDER BY p.created_at DESC, p.payout_id DESC
         LIMIT :limit OFFSET :offset
         `,

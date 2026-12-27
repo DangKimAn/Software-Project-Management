@@ -6,7 +6,6 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../shared/widgets/app_image.dart';
 import '../../../../shared/widgets/app_semantic_icons.dart';
-import '../../../../shared/widgets/vung_tau_map_picker.dart';
 import '../../domain/host_models.dart';
 import '../view_models/host_listing_form_view_model.dart';
 
@@ -87,7 +86,7 @@ class QueuedListingImage {
 /// Màn hình tạo mới và chỉnh sửa tin đăng chỗ nghỉ đa bước dành cho Chủ nhà.
 ///
 /// Giải thuật điều phối lưu nháp, tải ảnh presigned R2 và kiểm định tọa độ/giá:
-/// - Kiểm tra đầy đủ thông số sức chứa, phòng ngủ, giá ngày thường/cuối tuần, phụ thu khách vượt chuẩn và tọa độ bản đồ TP. Vũng Tàu trước khi gửi duyệt.
+/// - Kiểm tra đầy đủ thông số sức chứa, phòng ngủ, giá ngày thường/cuối tuần, phụ thu khách vượt chuẩn và khu vực TP. Vũng Tàu trước khi gửi duyệt.
 /// - Quản lý hàng đợi tải ảnh song song có kiểm soát tiến độ (`QueuedListingImage`), tự động gắn nhãn AI Vision và cho phép sắp xếp lại ảnh đại diện.
 class HostListingFormScreen extends ConsumerStatefulWidget {
   final String? listingId;
@@ -121,6 +120,7 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
     text: kDefaultVungTauLng.toStringAsFixed(6),
   );
   final _maxGuestsController = TextEditingController(text: '4');
+  final _includedGuestsController = TextEditingController(text: '4');
   final _bedroomsController = TextEditingController(text: '2');
   final _bedsController = TextEditingController(text: '2');
   final _bathroomsController = TextEditingController(text: '2');
@@ -144,7 +144,7 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
       subtitle: 'Loại hình & tên chỗ nghỉ',
       icon: AppSemanticIcons.home
     ),
-    (title: 'Vị trí', subtitle: 'Địa chỉ & bản đồ', icon: LucideIcons.mapPin),
+    (title: 'Vị trí', subtitle: 'Địa chỉ & khu vực', icon: LucideIcons.mapPin),
     (
       title: 'Giá & Phòng',
       subtitle: 'Sức chứa & giá lưu trú',
@@ -241,6 +241,7 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
     _latController.dispose();
     _lngController.dispose();
     _maxGuestsController.dispose();
+    _includedGuestsController.dispose();
     _bedroomsController.dispose();
     _bedsController.dispose();
     _bathroomsController.dispose();
@@ -349,6 +350,8 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
     _initialCreateStatus = HostListingStatus.fromListingMap(detail);
 
     _maxGuestsController.text = '${detail['maxGuests'] ?? 4}';
+    _includedGuestsController.text =
+        '${detail['includedGuests'] ?? detail['maxGuests'] ?? 4}';
     _bedroomsController.text = '${detail['bedrooms'] ?? 2}';
     _bedsController.text = '${detail['beds'] ?? 2}';
     _bathroomsController.text = '${detail['bathrooms'] ?? 1}';
@@ -1043,6 +1046,8 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
     }
 
     final maxGuests = int.tryParse(_maxGuestsController.text.trim());
+    final rawIncludedGuests =
+        int.tryParse(_includedGuestsController.text.trim());
     final bedrooms = int.tryParse(_bedroomsController.text.trim());
     final beds = int.tryParse(_bedsController.text.trim());
     final bathrooms = double.tryParse(_bathroomsController.text.trim());
@@ -1073,6 +1078,20 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
       return null;
     }
 
+    // Giải thuật kẹp biên số khách tiêu chuẩn (Included Guests Clamping):
+    // Bảo đảm `1 <= includedGuests <= maxGuests` để tránh cấu hình phụ thu vô hiệu
+    // khi chủ nhà nhập số khách tiêu chuẩn vượt quá sức chứa tối đa.
+    final includedGuests = rawIncludedGuests != null && rawIncludedGuests > 0
+        ? rawIncludedGuests.clamp(1, maxGuests)
+        : maxGuests;
+    if (surchargeAmount > 0 && includedGuests >= maxGuests) {
+      setState(() {
+        _errorMessage =
+            'Khi có phụ thu thêm khách, Số khách tiêu chuẩn phải nhỏ hơn Số khách tối đa ($maxGuests).';
+      });
+      return null;
+    }
+
     final dto = HostListingUpsertDto(
       title: _titleController.text,
       description: _descriptionController.text,
@@ -1086,6 +1105,7 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
       propertyType: _propertyType,
       roomType: _roomType,
       maxGuests: maxGuests,
+      includedGuests: includedGuests,
       bedrooms: bedrooms,
       beds: beds,
       bathrooms: bathrooms,
@@ -1899,59 +1919,37 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
             );
           },
         ),
-        const SizedBox(height: 14),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final isWide = constraints.maxWidth >= 540;
-            final latField = TextFormField(
-              key: const Key('listing_lat_input'),
-              controller: _latController,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration: _fieldDecoration('Vĩ độ (Latitude: 10.28 – 10.50) *'),
-            );
-            final lngField = TextFormField(
-              key: const Key('listing_lng_input'),
-              controller: _lngController,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration:
-                  _fieldDecoration('Kinh độ (Longitude: 107.00 – 107.26) *'),
-            );
-            if (isWide) {
-              return Row(
-                children: [
-                  Expanded(child: latField),
-                  const SizedBox(width: 14),
-                  Expanded(child: lngField),
-                ],
-              );
-            }
-            return Column(
-              children: [
-                latField,
-                const SizedBox(height: 14),
-                lngField,
-              ],
-            );
-          },
-        ),
-        const SizedBox(height: 16),
-        VungTauMapPicker(
-          key: const Key('host_listing_map_picker'),
-          initialLat:
-              double.tryParse(_latController.text.trim()) ?? kDefaultVungTauLat,
-          initialLng:
-              double.tryParse(_lngController.text.trim()) ?? kDefaultVungTauLng,
-          height: 220,
-          showRadiusCircle: false,
-          showPresetChips: false,
-          onLocationChanged: (lat, lng, _) {
-            setState(() {
-              _latController.text = lat.toStringAsFixed(6);
-              _lngController.text = lng.toStringAsFixed(6);
-            });
-          },
+        const SizedBox(height: 12),
+        // Giải thuật tự động định vị theo Phường/Xã không phụ thuộc API bản đồ ngoài:
+        // Tọa độ tâm phường hợp lệ trong biên Vũng Tàu được gán tự động qua `_handleWardChanged`
+        // để giao diện đăng bài tinh gọn đồng thời luôn thỏa điều kiện kiểm duyệt Backend.
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: AppColors.surfaceMuted,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: AppColors.borderSoft),
+          ),
+          child: Row(
+            children: [
+              const Icon(
+                LucideIcons.mapPin,
+                size: 16,
+                color: AppColors.primary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Khu vực áp dụng: $_selectedWard, $kVungTauCity (được tự động ánh xạ chuẩn theo phân khu Vũng Tàu).',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: AppColors.textSecondary,
+                    height: 1.35,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ],
     );
@@ -2292,10 +2290,16 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
                 decoration: _fieldDecoration('Phí dọn dẹp (VND)'),
               ),
               TextFormField(
+                key: const Key('listing_included_guests_input'),
+                controller: _includedGuestsController,
+                keyboardType: TextInputType.number,
+                decoration: _fieldDecoration('Khách tiêu chuẩn'),
+              ),
+              TextFormField(
                 key: const Key('listing_surcharge_input'),
                 controller: _surchargeController,
                 keyboardType: TextInputType.number,
-                decoration: _fieldDecoration('Phụ thu thêm khách (VND)'),
+                decoration: _fieldDecoration('Phụ thu vượt chuẩn (VND)'),
               ),
             ];
             if (isWide) {
@@ -3394,6 +3398,7 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
       _latController.text = kDefaultVungTauLat.toStringAsFixed(6);
       _lngController.text = kDefaultVungTauLng.toStringAsFixed(6);
       _maxGuestsController.text = '4';
+      _includedGuestsController.text = '4';
       _bedroomsController.text = '2';
       _bedsController.text = '2';
       _bathroomsController.text = '2';

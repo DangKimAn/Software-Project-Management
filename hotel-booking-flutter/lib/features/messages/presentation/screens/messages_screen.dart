@@ -210,14 +210,16 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
     final currentText = _inputCtrl.text;
     if (currentText.isEmpty) {
       _draftsByConversation.remove(convId);
+      _stopTypingIfNeeded(convId);
     } else {
       _draftsByConversation[convId] = currentText;
       _maybeEmitTyping(convId);
     }
   }
 
-  // Giải thuật tiết lưu tín hiệu đang gõ văn bản (`typing` throttling):
-  // Chỉ phát sự kiện `sendTyping` tối đa 1 lần mỗi 2 giây trên cùng một `conversationId` để tránh làm nghẽn kênh Socket.IO.
+  // Giải thuật tiết lưu tín hiệu đang gõ văn bản (`typing` throttling) và phát tín hiệu dừng gõ tường minh:
+  // Chỉ phát sự kiện `isTyping: true` tối đa 1 lần mỗi 2 giây trên cùng một `conversationId`;
+  // khi xóa trắng ô nhập, gửi tin hoặc chuyển hội thoại thì gọi `_stopTypingIfNeeded` để tắt ngay trạng thái đang gõ ở máy đối phương.
   void _maybeEmitTyping(String conversationId) {
     final now = DateTime.now();
     final lastSent = _lastTypingSentAt[conversationId];
@@ -229,6 +231,14 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
     ref
         .read(messagesViewModelProvider)
         .sendTyping(conversationId, isTyping: true);
+  }
+
+  void _stopTypingIfNeeded(String conversationId) {
+    if (_lastTypingSentAt.remove(conversationId) != null) {
+      ref
+          .read(messagesViewModelProvider)
+          .sendTyping(conversationId, isTyping: false);
+    }
   }
 
   void _onScrollChanged() {
@@ -678,6 +688,7 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
 
     final prevId = _selectedConversationId;
     if (prevId != null && prevId != trimmedId) {
+      _stopTypingIfNeeded(prevId);
       _saveDraftAndScrollBeforeLeaving(prevId);
       _cancelActiveVoiceRecordingQuietly();
       ref.read(messagesViewModelProvider).leaveConversation(prevId);
@@ -891,6 +902,7 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen>
     );
 
     if (clearInput && convId == _selectedConversationId) {
+      _stopTypingIfNeeded(convId);
       _isSwitchingConversation = true;
       _inputCtrl.clear();
       _isSwitchingConversation = false;

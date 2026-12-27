@@ -22,11 +22,12 @@ class HostVoiceRecordingBar extends StatelessWidget {
   /// Dựng thanh thu âm tin nhắn thoại với khả năng co giãn linh hoạt theo cỡ chữ hệ thống.
   @override
   Widget build(BuildContext context) {
-    // Giải thuật co giãn thanh thu âm khi phóng chữ 1.3x–2.0x:
+    // Giải thuật co giãn thanh thu âm khi phóng chữ 1.3x–2.0x và định dạng chuẩn MM:SS:
     // Đặt nhãn thời gian thu âm trong Expanded kèm TextOverflow.ellipsis và thu gọn khoảng đệm nút Hủy/Gửi để không tràn Row.
     final textScale = MediaQuery.textScalerOf(context).scale(1.0);
     final isScaled = textScale >= 1.3;
-    final formattedSec = recordingSeconds.toString().padLeft(2, '0');
+    final mins = (recordingSeconds ~/ 60).toString().padLeft(2, '0');
+    final secs = (recordingSeconds % 60).toString().padLeft(2, '0');
 
     return Container(
       key: const Key('host_voice_recording_bar'),
@@ -41,7 +42,7 @@ class HostVoiceRecordingBar extends StatelessWidget {
           const SizedBox(width: AppSpacing.s8),
           Expanded(
             child: Text(
-              'Đang ghi âm... 00:$formattedSec',
+              'Đang ghi âm... $mins:$secs',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: AppTypography.bodyMedium.copyWith(

@@ -3,7 +3,7 @@
  * tích hợp mã hóa AES-256-GCM tại chỗ, băm tra cứu HMAC-SHA256 và che mặt nạ dữ liệu định danh tài chính (PII).
  */
 // CONFLICT-RESOLVED: Hợp nhất quản lý tài khoản ngân hàng từ `modules/host-bank-account/` và `modules/payouts/payouts.service.ts`
-// về một dịch vụ đơn trách nhiệm `payout-accounts.service.ts`, dùng chung bảng `payout_accounts` và chính sách bảo mật PII.
+// về một dịch vụ đơn trách nhiệm `payout-accounts.service.ts`, dùng chung bảng `payout_account` và chính sách bảo mật PII.
 import { Op, type Transaction } from "sequelize";
 
 import { ApiError } from "../../common/api-error";

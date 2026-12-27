@@ -12,6 +12,27 @@ import { sanitizeAndModerateText, sanitizeUserText } from "../../common/text-mod
 import { assertActiveUserExists, userHasRole } from "../users/user-access.service";
 import type { AuthenticatedUser } from "../auth/auth.service";
 
+/**
+ * Giải thuật định tuyến đường dẫn thông báo tin nhắn theo vai trò người nhận (`admin` -> `/admin/tin-nhan`,
+ * `host` -> `/host/tin-nhan`, `guest` -> `/tin-nhan`):
+ * Ưu tiên kiểm tra vai trò `admin` trước để không chuyển quản trị viên vào cổng Host hoặc Guest
+ * trong các hội thoại hỗ trợ; luôn đính kèm `?conversationId=` để mở đúng phòng chat.
+ */
+const resolveMessageNotificationActionUrl = async (
+    receiverUserId: number,
+    hostUserId: number | null,
+    conversationId: number,
+): Promise<string> => {
+    const isAdminReceiver = await userHasRole(receiverUserId, "admin");
+    if (isAdminReceiver) {
+        return `/admin/tin-nhan?conversationId=${conversationId}`;
+    }
+    if (hostUserId != null && receiverUserId === hostUserId) {
+        return `/host/tin-nhan?conversationId=${conversationId}`;
+    }
+    return `/tin-nhan?conversationId=${conversationId}`;
+};
+
 export type ConversationQuery = {
     page?: number;
     limit?: number;
@@ -1070,13 +1091,15 @@ export const createConversation = async (user: AuthenticatedUser, input: CreateC
 
         const senderDisplayName = user.name?.trim() || "Tin nhắn mới";
         const listingSuffix = conversation.listing?.title ? ` • ${conversation.listing.title}` : "";
+        const actionUrl = await resolveMessageNotificationActionUrl(
+            result.receiverUserId,
+            result.hostUserId,
+            result.conversationId,
+        );
         void sendPushToUser(result.receiverUserId, {
             title: `${senderDisplayName}${listingSuffix}`,
             body: serializedFirstMessage.content,
-            actionUrl:
-                result.receiverUserId === result.hostUserId
-                    ? "/chu-nha/tin-nhan"
-                    : `/tin-nhan?conversationId=${result.conversationId}`,
+            actionUrl,
             eventType: "MESSAGE_NEW",
             targetType: "conversation",
             targetId: result.conversationId,
@@ -1325,13 +1348,15 @@ export const sendConversationMessage = async (
               ? "Đã gửi một tệp đính kèm"
               : message.content;
 
+    const actionUrl = await resolveMessageNotificationActionUrl(
+        result.receiverUserId,
+        result.hostUserId,
+        conversationId,
+    );
     void sendPushToUser(result.receiverUserId, {
         title: `${senderDisplayName}${listingSuffix}`,
         body: previewBody,
-        actionUrl:
-            result.receiverUserId === result.hostUserId
-                ? "/host/tin-nhan"
-                : `/tin-nhan?conversationId=${conversationId}`,
+        actionUrl,
         eventType: "MESSAGE_NEW",
         targetType: "conversation",
         targetId: conversationId,
