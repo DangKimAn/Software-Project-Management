@@ -33,6 +33,7 @@ jobs:
       # Bước kiểm tra nguồn PR
       - name: Check source branch
         if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        working-directory: .
         env:
           HEAD_REF: ${{ github.head_ref }}
         run: |
