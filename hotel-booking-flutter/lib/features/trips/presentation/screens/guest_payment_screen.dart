@@ -198,6 +198,41 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
     return '$m:$s';
   }
 
+  // Giải thuật áp dụng hạn mức số tiền theo từng cổng thanh toán (ví dụ MoMo 1.000 - 50.000.000 VND):
+  // Đánh dấu tạm không khả dụng cho đơn vượt hạn mức và tạo lý do rõ ràng để người dùng chuyển sang cổng phù hợp.
+  List<PaymentMethodAvailability> _resolveMethodsForBookingAmount(
+    List<PaymentMethodAvailability> rawMethods,
+    int bookingAmountVnd,
+  ) {
+    return rawMethods.map((methodMeta) {
+      if (!methodMeta.available || methodMeta.supportsAmount(bookingAmountVnd)) {
+        return methodMeta;
+      }
+
+      String limitMessage;
+      if (methodMeta.minAmount != null && methodMeta.maxAmount != null) {
+        limitMessage =
+            '${methodMeta.label} chỉ hỗ trợ đơn từ ${MoneyFormatter.formatVnd(methodMeta.minAmount!)} đến ${MoneyFormatter.formatVnd(methodMeta.maxAmount!)}. Vui lòng chọn phương thức khác.';
+      } else if (methodMeta.maxAmount != null) {
+        limitMessage =
+            '${methodMeta.label} chỉ hỗ trợ đơn tối đa ${MoneyFormatter.formatVnd(methodMeta.maxAmount!)}. Vui lòng chọn phương thức khác.';
+      } else {
+        limitMessage =
+            '${methodMeta.label} yêu cầu giá trị đơn tối thiểu ${MoneyFormatter.formatVnd(methodMeta.minAmount!)}. Vui lòng chọn phương thức khác.';
+      }
+
+      return PaymentMethodAvailability(
+        method: methodMeta.method,
+        label: methodMeta.label,
+        available: false,
+        missingConfigKeys: methodMeta.missingConfigKeys,
+        unavailableReason: limitMessage,
+        minAmount: methodMeta.minAmount,
+        maxAmount: methodMeta.maxAmount,
+      );
+    }).toList();
+  }
+
   String _formatDisplayDate(String raw) {
     final trimmed = raw.trim();
     final parts = trimmed.split('-');
@@ -442,6 +477,30 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
                       }
                     });
                   }
+                  final effectiveMethods = _resolveMethodsForBookingAmount(
+                    methods,
+                    booking.totalAmount,
+                  );
+                  final effectiveSelectedMeta = effectiveMethods.firstWhere(
+                    (m) => m.method == _selectedMethod,
+                    orElse: () => effectiveMethods.first,
+                  );
+                  if (!effectiveSelectedMeta.available) {
+                    final firstAvailable = effectiveMethods
+                        .where((m) => m.available)
+                        .firstOrNull;
+                    if (firstAvailable != null &&
+                        firstAvailable.method != _selectedMethod) {
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (mounted) {
+                          setState(
+                            () => _selectedMethod = firstAvailable.method,
+                          );
+                        }
+                      });
+                    }
+                  }
+
                   final effStatus = booking.effectiveStatus;
                   final isRefunded = effStatus == 'refunded';
                   final isRefundPending = effStatus == 'refund_pending';
@@ -455,7 +514,7 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
                       (liveRemaining <= 0 || booking.isExpired);
                   final canSubmit = booking.canPayNow &&
                       !isHoldExpired &&
-                      selectedMeta.available &&
+                      effectiveSelectedMeta.available &&
                       !_isProcessing &&
                       !_isVerifyingResume;
 
@@ -1075,7 +1134,7 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
                                     ),
                                   ),
                                   const SizedBox(height: 10),
-                                  for (final methodMeta in methods) ...[
+                                  for (final methodMeta in effectiveMethods) ...[
                                     _GatewayOptionTile(
                                       key: Key(
                                         'gateway_option_${methodMeta.method}',
@@ -1213,7 +1272,7 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
                                         onPressed: canSubmit
                                             ? () => _submitPayment(
                                                   booking,
-                                                  methods,
+                                                  effectiveMethods,
                                                 )
                                             : null,
                                         icon: const Icon(

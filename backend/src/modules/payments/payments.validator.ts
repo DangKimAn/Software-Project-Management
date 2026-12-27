@@ -64,7 +64,7 @@ export const vnpayCallbackPayloadSchema = z
         }
     });
 
-const momoValueSchema = z.union([z.string().trim().max(2048), z.number(), z.boolean(), z.null()]);
+const momoValueSchema = z.union([z.string().max(2048), z.number(), z.boolean(), z.null()]).optional();
 
 /**
  * Schema kiểm chứng cấu trúc dữ liệu và chữ ký trong callback Return/IPN của MoMo.

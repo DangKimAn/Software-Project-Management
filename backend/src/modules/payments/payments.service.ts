@@ -55,6 +55,8 @@ export type PaymentMethodAvailability = {
     available: boolean;
     unavailableReason?: string;
     missingConfigKeys?: string[];
+    minAmount?: number;
+    maxAmount?: number;
 };
 
 export type VnpayWebhookResult = {
@@ -88,6 +90,27 @@ const isAdmin = (user: AuthenticatedUser) => user.roles.includes("admin");
  * Kiểm tra người dùng hiện tại có vai trò chủ nhà (`host`) hay không.
  */
 const isHost = (user: AuthenticatedUser) => user.roles.includes("host");
+/**
+ * Giải thuật chuẩn hóa mã giao dịch đối tác (`providerTransactionNo`) từ callback cổng thanh toán:
+ * - Loại bỏ chuỗi rỗng hoặc giá trị giữ chỗ toàn số `0` (ví dụ `transId="0"` của MoMo hoặc
+ *   `vnp_TransactionNo="0"` của VNPay khi khách hủy/thất bại chưa phát sinh giao dịch thực),
+ *   quy về `null` để không xung đột chỉ mục duy nhất `uq_payment_transactions_provider_transaction_id`
+ *   giữa nhiều giao dịch bị hủy khác nhau.
+ */
+const normalizeProviderTransactionNo = (value?: string | null): string | null => {
+    if (value === undefined || value === null) {
+        return null;
+    }
+
+    const trimmed = String(value).trim();
+
+    if (!trimmed || /^0+$/.test(trimmed)) {
+        return null;
+    }
+
+    return trimmed;
+};
+
 /**
  * Ép kiểu giá trị số tiền/số lượng từ DB (DECIMAL/string/null) sang kiểu `number` mặc định `0`.
  */
@@ -233,6 +256,8 @@ export const getPaymentMethodAvailability = () => {
             available: momoAvailability.available,
             unavailableReason: momoAvailability.available ? undefined : "MoMo payment is not configured",
             missingConfigKeys: momoAvailability.missingKeys,
+            minAmount: momoAvailability.minAmount,
+            maxAmount: momoAvailability.maxAmount,
         },
     ];
 
@@ -1486,7 +1511,9 @@ const updatePaymentFromVnpayPayload = async (payload: VnpayPayload) => {
         const callbackSucceeded = isSuccessfulVnpayPayload(payload);
         const previousPaymentStatus = payment.status;
         const rawPayload = sanitizeVnpayPayloadForStorage(payload);
-        const providerTransactionNo = payload.vnp_TransactionNo ?? payment.providerTransactionNo;
+        const providerTransactionNo =
+            normalizeProviderTransactionNo(payload.vnp_TransactionNo) ??
+            normalizeProviderTransactionNo(payment.providerTransactionNo);
         const failedPaymentStatus = callbackSucceeded ? null : getFailedVnpayStatus(payload);
         const expectedTransactionStatus: PaymentTransactionStatus = callbackSucceeded
             ? "succeeded"
@@ -1953,7 +1980,9 @@ const updatePaymentFromMomoPayload = async (payload: MomoPayload) => {
         const callbackSucceeded = isSuccessfulMomoPayload(payload);
         const previousPaymentStatus = payment.status;
         const rawPayload = sanitizeMomoPayloadForStorage(payload);
-        const providerTransactionNo = payload.transId ?? payment.providerTransactionNo;
+        const providerTransactionNo =
+            normalizeProviderTransactionNo(payload.transId) ??
+            normalizeProviderTransactionNo(payment.providerTransactionNo);
         const failedPaymentStatus = callbackSucceeded ? null : getFailedMomoStatus(payload);
         const expectedTransactionStatus: PaymentTransactionStatus = callbackSucceeded
             ? "succeeded"

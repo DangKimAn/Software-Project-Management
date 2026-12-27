@@ -466,6 +466,12 @@ class PaymentMethodAvailability {
   /// Lý do giải thích vì sao phương thức thanh toán hiện không khả dụng.
   final String? unavailableReason;
 
+  /// Hạn mức giao dịch tối thiểu theo VND (nếu cổng thanh toán áp dụng giới hạn).
+  final int? minAmount;
+
+  /// Hạn mức giao dịch tối đa theo VND (nếu cổng thanh toán áp dụng giới hạn, ví dụ 50.000.000 VND với MoMo).
+  final int? maxAmount;
+
   /// Khởi tạo `PaymentMethodAvailability`.
   const PaymentMethodAvailability({
     required this.method,
@@ -473,10 +479,24 @@ class PaymentMethodAvailability {
     required this.available,
     this.missingConfigKeys = const [],
     this.unavailableReason,
+    this.minAmount,
+    this.maxAmount,
   });
 
   /// Bí danh truy cập nhanh lý do không khả dụng `unavailableReason`.
   String? get reason => unavailableReason;
+
+  /// Giải thuật đối chiếu số tiền đơn hàng (`amountVnd`) với cặp hạn mức tối thiểu/tối đa của cổng thanh toán:
+  /// - Trả về `true` nếu cổng không khai báo giới hạn hoặc `amountVnd` nằm trong khoảng `[minAmount, maxAmount]`.
+  bool supportsAmount(int amountVnd) {
+    if (minAmount != null && amountVnd < minAmount!) {
+      return false;
+    }
+    if (maxAmount != null && amountVnd > maxAmount!) {
+      return false;
+    }
+    return true;
+  }
 
   /// Giải mã đối tượng JSON từ `/api/payments/methods` thành `PaymentMethodAvailability`.
   factory PaymentMethodAvailability.fromJson(Map<String, dynamic> json) {
@@ -492,6 +512,8 @@ class PaymentMethodAvailability {
         }
       }
     }
+    final minAmount = (json['minAmount'] as num?)?.round();
+    final maxAmount = (json['maxAmount'] as num?)?.round();
     return PaymentMethodAvailability(
       method: method,
       label: label,
@@ -500,6 +522,8 @@ class PaymentMethodAvailability {
       unavailableReason:
           (json['unavailableReason'] ?? json['reason'])?.toString() ??
               (!available ? '$label chưa được cấu hình trên máy chủ.' : null),
+      minAmount: (minAmount != null && minAmount > 0) ? minAmount : null,
+      maxAmount: (maxAmount != null && maxAmount > 0) ? maxAmount : null,
     );
   }
 }
