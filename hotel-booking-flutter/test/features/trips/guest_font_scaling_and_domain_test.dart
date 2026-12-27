@@ -18,7 +18,6 @@ import 'package:hotel_booking_flutter/features/villas/domain/entities/villa.dart
 import 'package:hotel_booking_flutter/features/villas/domain/entities/villa_specs.dart';
 import 'package:hotel_booking_flutter/features/villas/presentation/widgets/property_specs_row.dart';
 import 'package:hotel_booking_flutter/shared/widgets/app_notification_models.dart';
-import 'package:hotel_booking_flutter/shared/widgets/vung_tau_map_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _MockAdapter implements HttpClientAdapter {
@@ -328,8 +327,6 @@ void main() {
                           ),
                           const SizedBox(height: 16),
                           const MobileSpecSummary(specs: specs),
-                          const SizedBox(height: 16),
-                          const VungTauMapPicker(showPresetChips: true),
                           const SizedBox(height: 16),
                           BookingDateRangePicker(
                             initialCheckIn: const BookingDate(

@@ -487,9 +487,6 @@ final bookingQueueProvider =
 class VillaFilterState {
   final String searchQuery;
   final String? locationGroup;
-  final double? lat;
-  final double? lng;
-  final int? radius;
   final String
       propertyType; // 'all' | 'villa' | 'apartment' | 'house' | 'resort' | 'homestay'
   final int? priceMin;
@@ -516,9 +513,6 @@ class VillaFilterState {
   const VillaFilterState({
     this.searchQuery = '',
     this.locationGroup,
-    this.lat,
-    this.lng,
-    this.radius,
     this.propertyType = 'all',
     this.priceMin,
     this.priceMax,
@@ -568,10 +562,6 @@ class VillaFilterState {
     String? searchQuery,
     String? locationGroup,
     bool clearLocationGroup = false,
-    double? lat,
-    double? lng,
-    int? radius,
-    bool clearGeo = false,
     String? propertyType,
     int? priceMin,
     int? priceMax,
@@ -609,9 +599,6 @@ class VillaFilterState {
       searchQuery: searchQuery ?? this.searchQuery,
       locationGroup:
           clearLocationGroup ? null : (locationGroup ?? this.locationGroup),
-      lat: clearGeo ? null : (lat ?? this.lat),
-      lng: clearGeo ? null : (lng ?? this.lng),
-      radius: clearGeo ? null : (radius ?? this.radius),
       propertyType: propertyType ?? this.propertyType,
       priceMin:
           (clearPrice || clearPriceMin) ? null : (priceMin ?? this.priceMin),
@@ -642,7 +629,7 @@ class VillaFilterState {
   }
 
   /// Giải thuật khôi phục trạng thái bộ lọc tìm kiếm từ tham số truy vấn URL (`URL Query Hydration`):
-  /// Chuyển đổi an toàn từng khóa `q`, `locationGroup`, `lat`/`lng`/`radius`, `propertyType`, `priceMin`/`priceMax`,
+  /// Chuyển đổi an toàn từng khóa `q`, `locationGroup`, `propertyType`, `priceMin`/`priceMax`,
   /// `guests`, `bedrooms`/`beds`/`bathrooms`, `amenities`, `checkIn`/`checkOut`, `sort`, `page`, `limit` sang kiểu miền chuẩn.
   factory VillaFilterState.fromQueryParameters(
     Map<String, String> params, {
@@ -653,9 +640,6 @@ class VillaFilterState {
 
     final q = (params['q'] ?? params['searchQuery'] ?? '').trim();
     final locationGroup = params['locationGroup']?.trim();
-    final lat = double.tryParse(params['lat'] ?? '');
-    final lng = double.tryParse(params['lng'] ?? '');
-    final radius = int.tryParse(params['radius'] ?? '');
     final propertyType = params['propertyType']?.trim();
     final priceMin = int.tryParse(params['priceMin'] ?? '');
     final priceMax = int.tryParse(params['priceMax'] ?? '');
@@ -686,9 +670,6 @@ class VillaFilterState {
       locationGroup: (locationGroup != null && locationGroup.isNotEmpty)
           ? locationGroup
           : initial.locationGroup,
-      lat: lat ?? initial.lat,
-      lng: lng ?? initial.lng,
-      radius: radius ?? initial.radius,
       propertyType: (propertyType != null && propertyType.isNotEmpty)
           ? propertyType
           : initial.propertyType,
@@ -717,9 +698,6 @@ class VillaFilterState {
     if (locationGroup != null && locationGroup!.trim().isNotEmpty) {
       out['locationGroup'] = locationGroup!.trim();
     }
-    if (lat != null) out['lat'] = lat!.toStringAsFixed(4);
-    if (lng != null) out['lng'] = lng!.toStringAsFixed(4);
-    if (radius != null && radius! > 0) out['radius'] = radius.toString();
     if (propertyType.trim().isNotEmpty && propertyType != 'all') {
       out['propertyType'] = propertyType.trim();
     }
@@ -755,9 +733,6 @@ class VillaFilterState {
     return other is VillaFilterState &&
         other.searchQuery == searchQuery &&
         other.locationGroup == locationGroup &&
-        other.lat == lat &&
-        other.lng == lng &&
-        other.radius == radius &&
         other.propertyType == propertyType &&
         other.priceMin == priceMin &&
         other.priceMax == priceMax &&
@@ -785,9 +760,6 @@ class VillaFilterState {
   int get hashCode => Object.hashAll([
         searchQuery,
         locationGroup,
-        lat,
-        lng,
-        radius,
         propertyType,
         priceMin,
         priceMax,
@@ -840,9 +812,6 @@ final villaListProvider = FutureProvider.autoDispose<List<Villa>>((ref) async {
     return await repository.getVillas(
       searchQuery: filter.searchQuery,
       locationGroup: filter.locationGroup,
-      lat: filter.lat,
-      lng: filter.lng,
-      radius: filter.radius,
       propertyType: filter.propertyType,
       priceMin: filter.priceMin,
       priceMax: filter.priceMax,
@@ -884,9 +853,6 @@ final villaPaginatedProvider =
     return await repository.getVillasPaginated(
       searchQuery: filter.searchQuery,
       locationGroup: filter.locationGroup,
-      lat: filter.lat,
-      lng: filter.lng,
-      radius: filter.radius,
       propertyType: filter.propertyType,
       priceMin: filter.priceMin,
       priceMax: filter.priceMax,

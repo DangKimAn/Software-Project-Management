@@ -2347,7 +2347,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get supportExploreVtPrimaryAction => '여행 가이드 읽기';
 
   @override
-  String get supportExploreVtSecondaryAction => '검색 지도 열기';
+  String get supportExploreVtSecondaryAction => '숙소 찾아보기';
 
   @override
   String get supportAddonEyebrow => '편의시설 및 숙박 경험';
@@ -2572,12 +2572,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String searchFilterActiveBtn(int count) {
     return '필터 ($count)';
   }
-
-  @override
-  String get searchShowMapBtn => '지도 보기';
-
-  @override
-  String get searchHideMapBtn => '지도 숨기기';
 
   @override
   String get searchClearAllBtn => '모두 지우기';

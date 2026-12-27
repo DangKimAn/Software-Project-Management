@@ -3,7 +3,7 @@ import '../../../../core/date/booking_date.dart';
 import '../../../../core/media/app_media_helper.dart';
 import '../../../../core/network/dio_client.dart';
 import '../../../../core/network/response_memory_cache.dart';
-import '../../../../shared/widgets/vung_tau_map_picker.dart';
+import '../../../../shared/constants/vung_tau_location_groups.dart';
 import '../../domain/entities/nightly_price.dart';
 import '../../domain/entities/villa.dart';
 import '../../domain/entities/villa_specs.dart';
@@ -119,9 +119,6 @@ class VillaRepositoryImpl implements VillaRepository {
   Map<String, dynamic> _buildSearchQueryParams({
     String? searchQuery,
     String? locationGroup,
-    double? lat,
-    double? lng,
-    int? radius,
     String? propertyType,
     int? priceMin,
     int? priceMax,
@@ -138,7 +135,7 @@ class VillaRepositoryImpl implements VillaRepository {
     required int limit,
   }) {
     final canonicalLocationGroup =
-        VungTauMapConstants.resolveLocationGroupName(locationGroup) ??
+        VungTauLocationGroups.resolveLocationGroupName(locationGroup) ??
             (locationGroup != null && locationGroup.trim().isNotEmpty
                 ? locationGroup.trim()
                 : null);
@@ -146,7 +143,7 @@ class VillaRepositoryImpl implements VillaRepository {
     final trimmedQuery = searchQuery?.trim() ?? '';
     final queryMatchesLocationGroup = canonicalLocationGroup != null &&
         (trimmedQuery.toLowerCase() == canonicalLocationGroup.toLowerCase() ||
-            VungTauMapConstants.resolveLocationGroupName(trimmedQuery) ==
+            VungTauLocationGroups.resolveLocationGroupName(trimmedQuery) ==
                 canonicalLocationGroup);
 
     final normalizedAmenities = amenities
@@ -183,9 +180,6 @@ class VillaRepositoryImpl implements VillaRepository {
         'q': trimmedQuery,
       if (canonicalLocationGroup != null)
         'locationGroup': canonicalLocationGroup,
-      if (lat != null) 'lat': lat,
-      if (lng != null) 'lng': lng,
-      if (radius != null && radius > 0) 'radius': radius,
       if (validPropertyType != null) 'propertyType': validPropertyType,
       if (priceMin != null && priceMin > 0) 'priceMin': priceMin,
       if (priceMax != null && priceMax > 0) 'priceMax': priceMax,
@@ -209,9 +203,6 @@ class VillaRepositoryImpl implements VillaRepository {
   Future<List<Villa>> getVillas({
     String? searchQuery,
     String? locationGroup,
-    double? lat,
-    double? lng,
-    int? radius,
     String? propertyType,
     int? priceMin,
     int? priceMax,
@@ -231,9 +222,6 @@ class VillaRepositoryImpl implements VillaRepository {
     final result = await getVillasPaginated(
       searchQuery: searchQuery,
       locationGroup: locationGroup,
-      lat: lat,
-      lng: lng,
-      radius: radius,
       propertyType: propertyType,
       priceMin: priceMin,
       priceMax: priceMax,
@@ -258,9 +246,6 @@ class VillaRepositoryImpl implements VillaRepository {
   Future<PaginatedResult<Villa>> getVillasPaginated({
     String? searchQuery,
     String? locationGroup,
-    double? lat,
-    double? lng,
-    int? radius,
     String? propertyType,
     int? priceMin,
     int? priceMax,
@@ -280,9 +265,6 @@ class VillaRepositoryImpl implements VillaRepository {
     final queryParams = _buildSearchQueryParams(
       searchQuery: searchQuery,
       locationGroup: locationGroup,
-      lat: lat,
-      lng: lng,
-      radius: radius,
       propertyType: propertyType,
       priceMin: priceMin,
       priceMax: priceMax,

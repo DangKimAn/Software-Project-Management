@@ -964,7 +964,7 @@
   "supportExploreVtCtaTitle": "현지 맛집 코스와 해변 여행 팁 함께 보기",
   "supportExploreVtCtaDesc": "붕따우 현지 여행 가이드 아티클을 참고하여 더욱 알찬 휴가 일정을 계획해 보세요.",
   "supportExploreVtPrimaryAction": "여행 가이드 읽기",
-  "supportExploreVtSecondaryAction": "검색 지도 열기",
+  "supportExploreVtSecondaryAction": "숙소 찾아보기",
   "supportAddonEyebrow": "편의시설 및 숙박 경험",
   "supportAddonTitle": "빌라 주요 편의시설 및 부대 서비스",
   "supportAddonSubtitle": "독채 빌라의 핵심 편의시설 구성과 바비큐 파티 준비, 단체 차량 주차 등을 호스트와 사전 조율하는 방법을 안내합니다.",
@@ -1073,8 +1073,6 @@
       }
     }
   },
-  "searchShowMapBtn": "지도 보기",
-  "searchHideMapBtn": "지도 숨기기",
   "searchClearAllBtn": "모두 지우기",
   "searchFoundStaysCount": "붕따우 숙소 {count}개 검색됨",
   "@searchFoundStaysCount": {

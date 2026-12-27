@@ -964,7 +964,7 @@
   "supportExploreVtCtaTitle": "Pair your villa stay with local dining & tips",
   "supportExploreVtCtaDesc": "Read our local travel guide articles to plan a complete coastal getaway in Vung Tau.",
   "supportExploreVtPrimaryAction": "Read Travel Guide",
-  "supportExploreVtSecondaryAction": "Open search map",
+  "supportExploreVtSecondaryAction": "Browse stays",
   "supportAddonEyebrow": "Amenities & Experiences",
   "supportAddonTitle": "Villa Amenities & Stay Services",
   "supportAddonSubtitle": "Overview of signature whole-villa amenities and how to coordinate BBQ setup or group vehicle parking with Hosts.",
@@ -1073,8 +1073,6 @@
       }
     }
   },
-  "searchShowMapBtn": "Show map",
-  "searchHideMapBtn": "Hide map",
   "searchClearAllBtn": "Clear all",
   "searchFoundStaysCount": "Found {count} stays in Vung Tau",
   "@searchFoundStaysCount": {

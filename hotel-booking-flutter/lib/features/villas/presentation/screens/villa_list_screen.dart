@@ -14,11 +14,10 @@ import '../../../../shared/animations/source_animations.dart';
 import '../../../../shared/widgets/app_empty_view.dart';
 import '../../../../shared/widgets/app_error_view.dart';
 import '../../../../shared/widgets/app_header.dart';
-import '../../../../shared/widgets/vung_tau_map_picker.dart';
 import '../../../search/presentation/widgets/source_search_bar.dart';
 import '../widgets/property_card.dart';
 
-/// Màn hình danh sách tìm kiếm và khám phá biệt thự tích hợp thanh lọc, bản đồ Vũng Tàu trực tiếp và phân trang.
+/// Màn hình danh sách tìm kiếm và khám phá biệt thự tích hợp thanh lọc theo khu vực Vũng Tàu và phân trang.
 ///
 /// Complete port of `Source goc/frontend/src/views/pages/Search/SearchPage.tsx`.
 class VillaListScreen extends ConsumerStatefulWidget {
@@ -41,7 +40,6 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
   // Giải thuật cô lập ẩn/hiện Header bằng `ValueNotifier` để không rebuild cả trang khi cuộn:
   final ValueNotifier<bool> _isHeaderVisibleNotifier =
       ValueNotifier<bool>(true);
-  bool _showInlineMap = false;
   bool _hydratedFromUrl = false;
 
   @override
@@ -65,9 +63,6 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
           base: const VillaFilterState(),
         );
         ref.read(villaFilterProvider.notifier).state = next;
-        if (next.lat != null && next.lng != null) {
-          setState(() => _showInlineMap = true);
-        }
       } else {
         _syncFilterToUrl(ref.read(villaFilterProvider));
       }
@@ -193,24 +188,8 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
                                           : activeL10n.searchFilterBtn,
                                     ),
                                   ),
-                                  OutlinedButton.icon(
-                                    onPressed: () => setState(
-                                      () => _showInlineMap = !_showInlineMap,
-                                    ),
-                                    icon: const Icon(
-                                      LucideIcons.map,
-                                      size: 16,
-                                      color: AppColors.iconStrong,
-                                    ),
-                                    label: Text(
-                                      _showInlineMap
-                                          ? activeL10n.searchHideMapBtn
-                                          : activeL10n.searchShowMapBtn,
-                                    ),
-                                  ),
                                   if (filter.searchQuery.isNotEmpty ||
                                       filter.locationGroup != null ||
-                                      filter.lat != null ||
                                       filter.activeFilterCount > 0 ||
                                       filter.effectiveGuests > 0 ||
                                       filter.checkIn != null ||
@@ -233,50 +212,6 @@ class _VillaListScreenState extends ConsumerState<VillaListScreen> {
                                     ),
                                 ],
                               ),
-                              if (_showInlineMap) ...[
-                                const SizedBox(height: 14),
-                                VungTauMapPicker(
-                                  initialLat: filter.lat ??
-                                      VungTauMapConstants.defaultLat,
-                                  initialLng: filter.lng ??
-                                      VungTauMapConstants.defaultLng,
-                                  radiusMeters: filter.radius ??
-                                      VungTauMapConstants.defaultRadiusMeters,
-                                  height: 280,
-                                  onLocationChanged: (lat, lng, label) {
-                                    ref
-                                        .read(villaFilterProvider.notifier)
-                                        .update(
-                                          (s) => s.copyWith(
-                                            searchQuery: '',
-                                            lat: lat,
-                                            lng: lng,
-                                            radius: s.radius ??
-                                                VungTauMapConstants
-                                                    .defaultRadiusMeters,
-                                            clearLocationGroup: true,
-                                            page: 1,
-                                          ),
-                                        );
-                                  },
-                                  onRadiusChanged: (radius) {
-                                    ref
-                                        .read(villaFilterProvider.notifier)
-                                        .update(
-                                          (s) => s.copyWith(
-                                            searchQuery: '',
-                                            lat: s.lat ??
-                                                VungTauMapConstants.defaultLat,
-                                            lng: s.lng ??
-                                                VungTauMapConstants.defaultLng,
-                                            radius: radius,
-                                            clearLocationGroup: true,
-                                            page: 1,
-                                          ),
-                                        );
-                                  },
-                                ),
-                              ],
                             ],
                           ),
                         ),

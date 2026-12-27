@@ -232,42 +232,6 @@ class MonthInSwitcher extends StatelessWidget {
   }
 }
 
-/// Hộp giữ chỗ ghim vị trí trên bản đồ với kích thước chạm chuẩn `48x48dp` (tĩnh, không phát vầng sáng).
-///
-/// `@keyframes map-marker-pulse` (2000ms cubic-bezier(0.215, 0.61, 0.355, 1) infinite):
-/// scale(0.5) opacity 1 -> scale(1.5) opacity 0
-class MapMarkerPulse extends StatefulWidget {
-  /// Biểu tượng ghim tùy chỉnh đặt ở tâm vùng đánh dấu.
-  final Widget? child;
-
-  /// Kích thước cạnh của hộp đánh dấu tính bằng dp.
-  final double pulseSize;
-
-  /// Màu sắc tham chiếu của điểm đánh dấu.
-  final Color pulseColor;
-
-  /// Khởi tạo điểm ghim bản đồ kích thước tối thiểu chuẩn trợ năng.
-  const MapMarkerPulse({
-    super.key,
-    this.child,
-    double? size,
-    double pulseSize = 48.0,
-    this.pulseColor = const Color(0x4D222222),
-  }) : pulseSize = size ?? pulseSize;
-
-  @override
-  State<MapMarkerPulse> createState() => _MapMarkerPulseState();
-}
-
-class _MapMarkerPulseState extends State<MapMarkerPulse> {
-  @override
-  Widget build(BuildContext context) => SizedBox(
-        width: widget.pulseSize,
-        height: widget.pulseSize,
-        child: Center(child: widget.child ?? const Icon(LucideIcons.mapPin)),
-      );
-}
-
 /// Bộ theo dõi trạng thái ẩn/hiện và ghim thanh điều hướng theo hướng cuộn có độ trễ chống rung (hysteresis).
 ///
 /// Exact scroll visibility logic from `Source goc/frontend/src/hooks/useScrollVisibility.ts`

@@ -2439,7 +2439,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get supportAboutSecondaryAction => 'Trở thành Host';
 
   @override
-  String get supportExploreVtEyebrow => 'Bản đồ phân khu nghỉ dưỡng';
+  String get supportExploreVtEyebrow => 'Phân khu nghỉ dưỡng';
 
   @override
   String get supportExploreVtTitle =>
@@ -2461,7 +2461,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get supportExploreVtPrimaryAction => 'Đọc Cẩm nang du lịch';
 
   @override
-  String get supportExploreVtSecondaryAction => 'Mở bản đồ tìm kiếm';
+  String get supportExploreVtSecondaryAction => 'Tìm chỗ nghỉ ngay';
 
   @override
   String get supportAddonEyebrow => 'Tiện nghi & Trải nghiệm';
@@ -2697,12 +2697,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String searchFilterActiveBtn(int count) {
     return 'Bộ lọc ($count)';
   }
-
-  @override
-  String get searchShowMapBtn => 'Hiện bản đồ';
-
-  @override
-  String get searchHideMapBtn => 'Ẩn bản đồ';
 
   @override
   String get searchClearAllBtn => 'Xóa tất cả';

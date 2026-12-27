@@ -500,8 +500,7 @@ void main() {
   });
 
   group('Source Animations Widget Rendering', () {
-    testWidgets(
-        'CalFadeIn, SearchPopIn, MonthInSwitcher, and MapMarkerPulse render cleanly',
+    testWidgets('CalFadeIn, SearchPopIn, and MonthInSwitcher render cleanly',
         (tester) async {
       await tester.pumpWidget(
         const MaterialApp(
@@ -514,10 +513,6 @@ void main() {
                   monthKey: '2026-10',
                   child: Text('October 2026'),
                 ),
-                MapMarkerPulse(
-                  size: 32,
-                  child: Text('4.5M'),
-                ),
               ],
             ),
           ),
@@ -528,7 +523,6 @@ void main() {
       expect(find.text('Calendar Content'), findsOneWidget);
       expect(find.text('Popover Content'), findsOneWidget);
       expect(find.text('October 2026'), findsOneWidget);
-      expect(find.text('4.5M'), findsOneWidget);
     });
   });
 

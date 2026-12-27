@@ -223,9 +223,6 @@ class _FakeVillaRepository implements VillaRepository {
   Future<List<Villa>> getVillas({
     String? searchQuery,
     String? locationGroup,
-    double? lat,
-    double? lng,
-    int? radius,
     String? propertyType,
     int? priceMin,
     int? priceMax,
@@ -250,9 +247,6 @@ class _FakeVillaRepository implements VillaRepository {
   Future<PaginatedResult<Villa>> getVillasPaginated({
     String? searchQuery,
     String? locationGroup,
-    double? lat,
-    double? lng,
-    int? radius,
     String? propertyType,
     int? priceMin,
     int? priceMax,

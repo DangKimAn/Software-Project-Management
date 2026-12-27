@@ -29,7 +29,6 @@ import 'package:hotel_booking_flutter/features/villas/data/repositories/villa_re
 import 'package:hotel_booking_flutter/features/villas/domain/entities/villa.dart';
 import 'package:hotel_booking_flutter/features/villas/domain/entities/villa_specs.dart';
 import 'package:hotel_booking_flutter/features/villas/presentation/widgets/property_card.dart';
-import 'package:hotel_booking_flutter/shared/widgets/vung_tau_map_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _MockHttpClientAdapter implements HttpClientAdapter {
@@ -881,37 +880,6 @@ void main() {
       expect(find.byType(Wrap), findsWidgets);
       expect(find.text('16 khách'), findsOneWidget);
       expect(find.text('Phòng ngủ'), findsOneWidget);
-    });
-
-    testWidgets(
-        'Cluster 3: VungTauMapPicker preset filter chips expand vertically at 2.0x without clipping Vietnamese diacritics',
-        (tester) async {
-      await tester.binding.setSurfaceSize(const Size(390, 844));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
-
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.lightTheme,
-          home: const MediaQuery(
-            data: MediaQueryData(
-              size: Size(390, 844),
-              textScaler: TextScaler.linear(2.0),
-            ),
-            child: Scaffold(
-              body: SingleChildScrollView(
-                padding: EdgeInsets.all(16),
-                child: VungTauMapPicker(showPresetChips: true),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
-
-      expect(tester.takeException(), isNull);
-      expect(find.text('Bãi Sau'), findsOneWidget);
-      expect(find.text('Bãi Trước'), findsOneWidget);
     });
 
     testWidgets(
