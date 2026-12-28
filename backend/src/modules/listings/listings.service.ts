@@ -16,13 +16,15 @@ import { getCoverImage, getDefaultDailyPrice, serializeListingImage } from "./li
 import { sanitizeSingleLineText, sanitizeText } from "../../common/sanitization";
 import { isValidIsoDate } from "../../common/validation";
 import {
-    detectLocationGroupsFromQuery,
+    containsNormalizedPhrase,
+    detectExactLocationGroupAlias,
     getDistanceMeters,
-    isCoordinateInVungTauBounds,
     isAddressInLocationGroup,
+    isCoordinateInVungTauBounds,
+    isTitleInLocationGroup,
     isValidLatitude,
-    isValidLocationGroup,
     isValidLongitude,
+    resolveCanonicalLocationGroup,
     VUNG_TAU_LOCATION_GROUP_NAMES,
     type LocationGroupName,
 } from "./vung-tau-location-groups";
@@ -132,7 +134,10 @@ type AmenityLookup = {
 };
 
 type ResolvedAmenityFilters = {
-    amenityIdGroups: number[][];
+    amenityIdGroups: Array<{
+        token: string;
+        candidateIds: number[];
+    }>;
     textTokens: string[];
 };
 
@@ -205,13 +210,19 @@ const buildSearchableListingAddress = (listing: ListingDocument) =>
         .join(" ");
 
 /**
- * Giải thuật xác định danh sách các phân khu địa lý Vũng Tàu mà chỗ nghỉ thuộc về dựa trên đối sánh địa chỉ qua `isAddressInLocationGroup`.
+ * Giải thuật xác định một chỗ nghỉ có thuộc phân khu địa lý Vũng Tàu chỉ định hay không:
+ * Kết hợp kiểm tra địa chỉ hành chính (`isAddressInLocationGroup`) và tên phân khu/bí danh tường minh trong tiêu đề (`isTitleInLocationGroup`),
+ * bảo đảm một nguồn chân lý duy nhất giữa bộ lọc `locationGroup` và tìm kiếm từ khóa `q`.
  */
-const getListingLocationGroupNames = (listing: ListingDocument) => {
-    const address = buildSearchableListingAddress(listing);
+const isListingInLocationGroup = (listing: ListingDocument, groupName: LocationGroupName) =>
+    isAddressInLocationGroup(buildSearchableListingAddress(listing), groupName) ||
+    isTitleInLocationGroup(listing.title, groupName);
 
-    return VUNG_TAU_LOCATION_GROUP_NAMES.filter((groupName) => isAddressInLocationGroup(address, groupName));
-};
+/**
+ * Giải thuật xác định danh sách các phân khu địa lý Vũng Tàu mà chỗ nghỉ thuộc về dựa trên `isListingInLocationGroup`.
+ */
+const getListingLocationGroupNames = (listing: ListingDocument) =>
+    VUNG_TAU_LOCATION_GROUP_NAMES.filter((groupName) => isListingInLocationGroup(listing, groupName));
 
 /**
  * Giải thuật mở rộng từ khóa ngữ nghĩa vị trí cho chỗ nghỉ:
@@ -275,11 +286,15 @@ const buildListingKeywordSearchText = (
         .join(" ");
 
 /**
- * Giải thuật đối sánh từ khóa tìm kiếm đa trường không dấu kết hợp khớp tiện ích và suy luận phân khu địa lý:
- * - Tầng 1 (Exact Normalized Phrase): Khớp trực tiếp cụm truy vấn đã chuẩn hóa trên văn bản chỉ mục tổng hợp của chỗ nghỉ.
- * - Tầng 2 (Conjunctive Token Match - AND): Khớp khi mọi token từ đơn trong truy vấn đều xuất hiện trong văn bản chỉ mục (bao gồm tên và bí danh tiện ích).
- * - Tầng 3 (Geographic Group Fallback): Nhận diện phân khu Vũng Tàu từ truy vấn qua `detectLocationGroupsFromQuery` và kiểm tra địa chỉ chỗ nghỉ có thuộc phân khu đó không.
- * - Độ phức tạp: O(|S| + |Q| * K) với |S| là độ dài văn bản chỉ mục và K là số lượng token truy vấn.
+ * Giải thuật đối sánh từ khóa tìm kiếm đa trường không dấu có ranh giới từ và đồng bộ phân khu địa lý:
+ * - Tầng 0 (Canonical Location Alias): Nếu toàn bộ truy vấn khớp chính xác tên phân khu hoặc bí danh phân khu Vũng Tàu
+ *   (ví dụ `"Long Cung"`, `"Bãi Sau"`, `"Trần Phú"`, `"Bãi Dâu"`), đối sánh trực tiếp qua `isListingInLocationGroup`
+ *   nhằm đảm bảo đồng nhất 100% với bộ lọc `locationGroup` và tránh tách từ đơn gây dương tính giả (`"Hạ Long"` + `"cung đường"`).
+ * - Tầng 1 (Word-Boundary Phrase / Single-Token Prefix): Khớp cụm từ nguyên vẹn theo ranh giới từ (`containsNormalizedPhrase`),
+ *   hỗ trợ khớp tiền tố chuỗi con cho từ khóa đơn chữ cái độ dài >= 4 ký tự khi người dùng đang gõ dở.
+ * - Tầng 2 (Conjunctive Whole-Word Match - AND): Mọi token trong truy vấn đều phải xuất hiện dưới dạng từ độc lập
+ *   trong tập từ `searchWordSet` (tránh `"tran"` khớp `"trang"`, `"phu"` khớp `"phuong"`, `"1"` khớp `"10"`).
+ * - Độ phức tạp: O(|S| + |Q|) với |S| là độ dài văn bản chỉ mục và |Q| là độ dài truy vấn.
  */
 const matchesKeywordQuery = (
     listing: ListingDocument,
@@ -293,31 +308,47 @@ const matchesKeywordQuery = (
         return true;
     }
 
+    const canonicalGroup = resolveCanonicalLocationGroup(rawQuery);
+    if (canonicalGroup) {
+        return isListingInLocationGroup(listing, canonicalGroup);
+    }
+
+    const exactLocationAliases = detectExactLocationGroupAlias(rawQuery ?? "");
+    if (exactLocationAliases.length > 0) {
+        return exactLocationAliases.some((groupName) => isListingInLocationGroup(listing, groupName));
+    }
+
     const searchableText = buildListingKeywordSearchText(listing, listingAmenityIds, amenityLookup);
     const normalizedSearchText = normalizeComparableText(searchableText);
     const queryTokens = getQueryTokens(rawQuery ?? "");
 
-    if (normalizedSearchText.includes(normalizedQuery)) {
+    if (containsNormalizedPhrase(normalizedSearchText, normalizedQuery)) {
         return true;
     }
 
-    if (queryTokens.length > 0 && queryTokens.every((token) => normalizedSearchText.includes(token))) {
+    if (
+        queryTokens.length === 1 &&
+        queryTokens[0].length >= 4 &&
+        /^[a-z]+$/.test(queryTokens[0]) &&
+        normalizedSearchText.includes(queryTokens[0])
+    ) {
         return true;
     }
 
-    const detectedLocationGroups = detectLocationGroupsFromQuery(rawQuery ?? "");
-    if (detectedLocationGroups.length === 0) {
-        return false;
+    if (queryTokens.length > 0) {
+        const searchWordSet = new Set(normalizedSearchText.split(" ").filter(Boolean));
+        if (queryTokens.every((token) => searchWordSet.has(token))) {
+            return true;
+        }
     }
 
-    const address = buildSearchableListingAddress(listing);
-    return detectedLocationGroups.some((groupName) => isAddressInLocationGroup(address, groupName));
+    return false;
 };
 
 /**
- * Giải thuật đối sánh mềm nhãn tiện ích văn bản tự do trên chỉ mục tìm kiếm của chỗ nghỉ:
- * Áp dụng tập luật từ đồng nghĩa chuyên biệt cho các tiêu chí phổ biến (`nearbeach`/`ganbien`, `bbq`, `niceview`/`viewdep`)
- * hoặc kiểm tra bao hàm chuỗi con trên cả văn bản chuẩn hóa có khoảng trắng và dạng token viết liền `compactText`.
+ * Giải thuật đối sánh mềm nhãn tiện ích văn bản tự do theo ranh giới từ trên chỉ mục tìm kiếm của chỗ nghỉ:
+ * Áp dụng tập luật từ đồng nghĩa chuyên biệt cho các tiêu chí phổ biến (`petfriendly`, `nearbeach`, `bbq`, `niceview`, `billiards`, `karaoke`, `elevator`)
+ * kết hợp đối sánh ranh giới từ `containsNormalizedPhrase` để tránh khớp nhầm chuỗi con (ví dụ `"nấu nướng"` không khớp nhầm `"BBQ"`).
  */
 const matchesAmenityTextToken = (
     listing: ListingDocument,
@@ -325,7 +356,8 @@ const matchesAmenityTextToken = (
     textToken: string,
     amenityLookup?: AmenityLookup,
 ) => {
-    if (!textToken) {
+    const compactRequestedToken = normalizeAmenityToken(textToken);
+    if (!compactRequestedToken) {
         return true;
     }
 
@@ -333,32 +365,75 @@ const matchesAmenityTextToken = (
     const normalizedText = normalizeComparableText(searchableText);
     const compactText = normalizeAmenityToken(searchableText);
 
-    if (textToken === "petfriendly" || textToken === "petsallowed" || textToken === "thucung") {
+    if (
+        compactRequestedToken === "petfriendly" ||
+        compactRequestedToken === "petsallowed" ||
+        compactRequestedToken === "thucung"
+    ) {
         return (
             Boolean(listing.petsAllowed) ||
-            normalizedText.includes("thu cung") ||
-            normalizedText.includes("pet")
+            containsNormalizedPhrase(normalizedText, "thu cung") ||
+            containsNormalizedPhrase(normalizedText, "pet") ||
+            containsNormalizedPhrase(normalizedText, "pets")
         );
     }
 
-    if (textToken === "nearbeach" || textToken === "ganbien") {
-        return normalizedText.includes("bien") || 
-               normalizedText.includes("beach") || 
-               normalizedText.includes("bai sau") || 
-               normalizedText.includes("thuy van") || 
-               normalizedText.includes("long cung") || 
-               normalizedText.includes("tran phu");
+    if (compactRequestedToken === "nearbeach" || compactRequestedToken === "ganbien") {
+        return (
+            containsNormalizedPhrase(normalizedText, "bien") ||
+            containsNormalizedPhrase(normalizedText, "beach") ||
+            containsNormalizedPhrase(normalizedText, "beachfront") ||
+            containsNormalizedPhrase(normalizedText, "bai tam") ||
+            containsNormalizedPhrase(normalizedText, "bai sau") ||
+            containsNormalizedPhrase(normalizedText, "thuy van") ||
+            containsNormalizedPhrase(normalizedText, "long cung") ||
+            containsNormalizedPhrase(normalizedText, "tran phu")
+        );
     }
 
-    if (textToken === "bbq") {
-        return normalizedText.includes("bbq") || normalizedText.includes("nuong");
+    if (compactRequestedToken === "bbq") {
+        return (
+            containsNormalizedPhrase(normalizedText, "bbq") ||
+            containsNormalizedPhrase(normalizedText, "bep nuong") ||
+            containsNormalizedPhrase(normalizedText, "tiec nuong") ||
+            containsNormalizedPhrase(normalizedText, "do nuong") ||
+            containsNormalizedPhrase(normalizedText, "grill")
+        );
     }
 
-    if (textToken === "niceview" || textToken === "viewdep") {
-        return normalizedText.includes("view dep") || normalizedText.includes("view bien") || normalizedText.includes("sea view") || normalizedText.includes("ocean view");
+    if (compactRequestedToken === "niceview" || compactRequestedToken === "viewdep") {
+        return (
+            containsNormalizedPhrase(normalizedText, "view dep") ||
+            containsNormalizedPhrase(normalizedText, "view bien") ||
+            containsNormalizedPhrase(normalizedText, "sea view") ||
+            containsNormalizedPhrase(normalizedText, "ocean view") ||
+            containsNormalizedPhrase(normalizedText, "huong bien")
+        );
     }
 
-    return normalizedText.includes(normalizeComparableText(textToken)) || compactText.includes(textToken);
+    if (compactRequestedToken === "billiards" || compactRequestedToken === "bida") {
+        return (
+            containsNormalizedPhrase(normalizedText, "billiards") ||
+            containsNormalizedPhrase(normalizedText, "bida") ||
+            containsNormalizedPhrase(normalizedText, "bi a")
+        );
+    }
+
+    if (compactRequestedToken === "karaoke") {
+        return containsNormalizedPhrase(normalizedText, "karaoke");
+    }
+
+    if (compactRequestedToken === "elevator" || compactRequestedToken === "thangmay") {
+        return (
+            containsNormalizedPhrase(normalizedText, "elevator") ||
+            containsNormalizedPhrase(normalizedText, "thang may")
+        );
+    }
+
+    return (
+        containsNormalizedPhrase(normalizedText, normalizeComparableText(textToken)) ||
+        compactText.includes(compactRequestedToken)
+    );
 };
 
 /**
@@ -539,6 +614,11 @@ const amenitySynonymGroups: string[][] = [
     ["balcony", "patio", "ban công", "ban cong", "sân thượng"],
     ["bbq", "bếp nướng", "bep nuong", "nướng bbq", "nuong bbq", "grill"],
     ["jacuzzi", "hot tub", "bồn tắm sục", "bon tam suc", "bồn sục"],
+    ["near_beach", "near beach", "gần biển", "gan bien", "gần bãi tắm", "gan bai tam", "sát biển", "sat bien"],
+    ["nice_view", "nice view", "view đẹp", "view dep", "view biển", "view bien", "sea view", "ocean view"],
+    ["karaoke", "dàn karaoke", "dan karaoke"],
+    ["billiards", "bàn bida", "ban bida", "bida", "bi-a"],
+    ["elevator", "thang máy", "thang may"],
     ["fireplace", "lò sưởi", "lo suoi"],
     ["fridge", "refrigerator", "tủ lạnh", "tu lanh"],
     ["hair dryer", "hairdryer", "máy sấy tóc", "may say toc"],
@@ -590,8 +670,17 @@ const buildAmenityLookup = async (): Promise<AmenityLookup> => {
     for (const amenity of amenities) {
         addAlias(amenity.name, amenity.amenityId);
         const normalizedAmenityName = normalizeAmenityToken(amenity.name);
+        // Giải thuật chống nhiễm chéo nhóm bếp và BBQ:
+        // Không gán tiện ích `"Bếp nướng BBQ"` vào nhóm `"kitchen"` dù tên chứa chuỗi con `"bep"`.
+        const isBbqAmenity =
+            normalizedAmenityName.includes("bbq") ||
+            normalizedAmenityName.includes("bepnuong") ||
+            normalizedAmenityName.includes("grill");
 
         for (const group of amenitySynonymGroups) {
+            if (isBbqAmenity && group[0] === "kitchen") {
+                continue;
+            }
             const normalizedGroupTokens = group.map(normalizeAmenityToken).filter(Boolean);
             const isMatch = normalizedGroupTokens.some(
                 (groupToken) =>
@@ -652,7 +741,7 @@ const resolveAmenityFilters = async (
     }
 
     const { aliasMap } = amenityLookup ?? (await buildAmenityLookup());
-    const amenityIdGroups: number[][] = [];
+    const amenityIdGroups: Array<{ token: string; candidateIds: number[] }> = [];
     const textTokens: string[] = [];
 
     for (const token of requestedTokens) {
@@ -668,7 +757,10 @@ const resolveAmenityFilters = async (
             continue;
         }
 
-        amenityIdGroups.push(candidateIds);
+        amenityIdGroups.push({
+            token,
+            candidateIds,
+        });
     }
 
     return {
@@ -869,7 +961,12 @@ export const getPublicListings = async (query: PublicListingsQuery) => {
         ]);
     }
 
-    if (query.locationGroup && !isValidLocationGroup(query.locationGroup)) {
+    const resolvedLocationGroup =
+        query.locationGroup !== undefined
+            ? resolveCanonicalLocationGroup(query.locationGroup)
+            : undefined;
+
+    if (query.locationGroup && !resolvedLocationGroup) {
         throw new ApiError(422, "Validation error", [
             {
                 path: "locationGroup",
@@ -976,8 +1073,8 @@ export const getPublicListings = async (query: PublicListingsQuery) => {
         }
 
         if (
-            query.locationGroup &&
-            !isAddressInLocationGroup(buildSearchableListingAddress(listing), query.locationGroup)
+            resolvedLocationGroup &&
+            !isListingInLocationGroup(listing, resolvedLocationGroup)
         ) {
             return false;
         }
@@ -1004,16 +1101,13 @@ export const getPublicListings = async (query: PublicListingsQuery) => {
         const listingAmenityIds = amenityIdsMap.get(listing.listingId) ?? [];
 
         if (amenityFilters) {
-            const hasAllAmenityIds = amenityFilters.amenityIdGroups.every((candidateIds) => {
+            const hasAllAmenityIds = amenityFilters.amenityIdGroups.every(({ token, candidateIds }) => {
                 if (candidateIds.some((amenityId) => listingAmenityIds.includes(amenityId))) {
                     return true;
                 }
 
-                // Fallback to text match if relation is missing
-                const terms = candidateIds.flatMap(
-                    (amenityId) => amenityLookup?.searchTermsById.get(amenityId) ?? [],
-                );
-                return terms.some((term) => matchesAmenityTextToken(listing, listingAmenityIds, term, amenityLookup));
+                // Fallback to text match using only the requested canonical token (avoids cross-group alias bleed).
+                return matchesAmenityTextToken(listing, listingAmenityIds, token, amenityLookup);
             });
 
             if (!hasAllAmenityIds) return false;

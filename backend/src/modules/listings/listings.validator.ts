@@ -1,6 +1,9 @@
 import { z } from "zod";
 
-import { isValidLocationGroup } from "./vung-tau-location-groups";
+import {
+    isValidLocationGroup,
+    resolveCanonicalLocationGroup,
+} from "./vung-tau-location-groups";
 
 /**
  * Giải thuật xác thực tham số đường dẫn `listingId`:
@@ -42,7 +45,12 @@ export const publicListingsQuerySchema = z.object({
     minPrice: z.coerce.number().min(0).optional(),
     maxPrice: z.coerce.number().min(0).optional(),
     amenities: z.string().trim().min(1).optional(),
-    locationGroup: z.string().trim().refine(isValidLocationGroup, "locationGroup is invalid").optional(),
+    locationGroup: z
+        .preprocess(
+            (value) => (typeof value === "string" ? resolveCanonicalLocationGroup(value) ?? value.trim() : value),
+            z.string().trim().refine(isValidLocationGroup, "locationGroup is invalid"),
+        )
+        .optional(),
     lat: z.coerce.number().min(-90).max(90).optional(),
     lng: z.coerce.number().min(-180).max(180).optional(),
     radius: z.coerce.number().min(1).max(10000).optional(),

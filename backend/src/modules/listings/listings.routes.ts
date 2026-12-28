@@ -7,7 +7,10 @@ import express from "express";
 import { param, query } from "express-validator";
 
 import { isValidIsoDate } from "../../common/validation";
-import { isValidLocationGroup } from "./vung-tau-location-groups";
+import {
+    isValidLocationGroup,
+    resolveCanonicalLocationGroup,
+} from "./vung-tau-location-groups";
 import {
     getPublicListingAvailabilityById,
     getPublicListingDetailById,
@@ -117,6 +120,7 @@ router.get(
             .optional()
             .isString()
             .trim()
+            .customSanitizer((value) => resolveCanonicalLocationGroup(value) ?? value)
             .custom((value) => isValidLocationGroup(String(value)))
             .withMessage("locationGroup is invalid"),
         query("lat")

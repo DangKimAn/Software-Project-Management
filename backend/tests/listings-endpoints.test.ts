@@ -770,6 +770,222 @@ describe("Vung Tau location group helpers", () => {
             locationGroups.detectLocationGroupFromQuery("villa Thuy Tien yên tĩnh"),
             "Thủy Tiên",
         );
+        assert.equal(
+            locationGroups.isAddressInLocationGroup("Đường D5, Phường 10, Vũng Tàu", "Long Cung"),
+            true,
+        );
+        assert.equal(
+            locationGroups.isAddressInLocationGroup("45 Thùy Vân, Phường Thắng Tam, Vũng Tàu", "Bãi Sau"),
+            true,
+        );
+        assert.equal(
+            locationGroups.isAddressInLocationGroup("Đường D5, Phường 10, Vũng Tàu", "Trung tâm"),
+            false,
+        );
+        assert.deepEqual(locationGroups.detectLocationGroupsFromQuery("chỗ đậu xe"), []);
+        assert.deepEqual(locationGroups.detectLocationGroupsFromQuery("ăn hải sản"), []);
+        assert.deepEqual(locationGroups.detectLocationGroupsFromQuery("Phường 10"), []);
+        assert.equal(locationGroups.resolveCanonicalLocationGroup("long_cung"), "Long Cung");
+        assert.equal(locationGroups.resolveCanonicalLocationGroup("bai-sau"), "Bãi Sau");
+        assert.equal(locationGroups.resolveCanonicalLocationGroup("bai sau"), "Bãi Sau");
+        assert.equal(locationGroups.resolveCanonicalLocationGroup("Vung Tau"), null);
+    });
+
+    it("aligns locationGroup, keyword q, and amenity filters without false positives or misses", async () => {
+        const originals = {
+            listingFind: Listing.find,
+            reviewFind: Review.find,
+            listingAmenityFindAll: ListingAmenity.findAll,
+            listingImageFindAll: ListingImage.findAll,
+            availabilityCalendarFindAll: AvailabilityCalendar.findAll,
+            bookingFindAll: Booking.findAll,
+            amenityFind: Amenity.find,
+        };
+
+        try {
+            Listing.find = async () => [
+                {
+                    listingId: 901,
+                    title: "The Palm Luxury Sea View Villa Bãi Dâu",
+                    description: "Biệt thự trực diện biển Bãi Dâu, đầy đủ BBQ và karaoke.",
+                    basePrice: 3500000,
+                    addressLine: "120 Trần Phú",
+                    ward: "Phường 5",
+                    city: "Vũng Tàu",
+                    district: "Thành phố Vũng Tàu",
+                    stateRegion: "Bà Rịa - Vũng Tàu",
+                    propertyType: "villa",
+                    roomType: "entire_place",
+                    maxGuests: 12,
+                    bedrooms: 4,
+                    beds: 5,
+                    bathrooms: 4,
+                    currency: "VND",
+                    amenityIds: [4, 5, 8],
+                    images: [],
+                    availabilityCalendar: [],
+                    petsAllowed: true,
+                    instantBookEnabled: true,
+                    searchText: null,
+                    aiImageTags: null,
+                    aiImageSummary: null,
+                },
+                {
+                    listingId: 902,
+                    title: "Aria Resort Beachfront Villa Bãi Sau",
+                    description: "Nằm sát biển, sân vườn cho tiệc nướng hải sản ngoài trời.",
+                    basePrice: 2800000,
+                    addressLine: "Đường D5, Phường 10",
+                    ward: "Phường 10",
+                    city: "Vũng Tàu",
+                    district: "Thành phố Vũng Tàu",
+                    stateRegion: "Bà Rịa - Vũng Tàu",
+                    propertyType: "villa",
+                    roomType: "entire_place",
+                    maxGuests: 8,
+                    bedrooms: 3,
+                    beds: 4,
+                    bathrooms: 3,
+                    currency: "VND",
+                    amenityIds: [4, 5, 8],
+                    images: [],
+                    availabilityCalendar: [],
+                    petsAllowed: true,
+                    instantBookEnabled: true,
+                    searchText: null,
+                    aiImageTags: null,
+                    aiImageSummary: null,
+                },
+                {
+                    listingId: 903,
+                    title: "White Lotus Pool Villa Phan Chu Trinh",
+                    description: "Tông màu trắng sang trọng, trung tâm Bãi Sau.",
+                    basePrice: 4200000,
+                    addressLine: "24/6 Phan Chu Trinh",
+                    ward: "Phường 2",
+                    city: "Vũng Tàu",
+                    district: "Thành phố Vũng Tàu",
+                    stateRegion: "Bà Rịa - Vũng Tàu",
+                    propertyType: "villa",
+                    roomType: "entire_place",
+                    maxGuests: 15,
+                    bedrooms: 5,
+                    beds: 7,
+                    bathrooms: 5,
+                    currency: "VND",
+                    amenityIds: [4, 5, 8],
+                    images: [],
+                    availabilityCalendar: [],
+                    petsAllowed: true,
+                    instantBookEnabled: true,
+                    searchText: null,
+                    aiImageTags: null,
+                    aiImageSummary: null,
+                },
+                {
+                    listingId: 904,
+                    title: "Seaside Sunset Homestay & Studio Hạ Long",
+                    description: "View cung đường biển Hạ Long lãng mạn, đi dạo ngọn Hải Đăng.",
+                    basePrice: 1300000,
+                    addressLine: "84 Hạ Long",
+                    ward: "Phường 2",
+                    city: "Vũng Tàu",
+                    district: "Thành phố Vũng Tàu",
+                    stateRegion: "Bà Rịa - Vũng Tàu",
+                    propertyType: "homestay",
+                    roomType: "entire_place",
+                    maxGuests: 4,
+                    bedrooms: 2,
+                    beds: 2,
+                    bathrooms: 2,
+                    currency: "VND",
+                    amenityIds: [4, 5],
+                    images: [],
+                    availabilityCalendar: [],
+                    petsAllowed: true,
+                    instantBookEnabled: true,
+                    searchText: null,
+                    aiImageTags: null,
+                    aiImageSummary: null,
+                },
+                {
+                    listingId: 905,
+                    title: "Ocean Pearl Garden Villa Bãi Trước",
+                    description: "Biệt thự sân vườn view Bãi Trước có phòng giải trí bi-a và bếp mở nấu nướng.",
+                    basePrice: 3800000,
+                    addressLine: "15 Quang Trung",
+                    ward: "Phường 1",
+                    city: "Vũng Tàu",
+                    district: "Thành phố Vũng Tàu",
+                    stateRegion: "Bà Rịa - Vũng Tàu",
+                    propertyType: "villa",
+                    roomType: "entire_place",
+                    maxGuests: 14,
+                    bedrooms: 4,
+                    beds: 6,
+                    bathrooms: 4,
+                    currency: "VND",
+                    amenityIds: [4, 5],
+                    images: [],
+                    availabilityCalendar: [],
+                    petsAllowed: true,
+                    instantBookEnabled: true,
+                    searchText: null,
+                    aiImageTags: null,
+                    aiImageSummary: null,
+                },
+            ];
+            Review.find = () => ({ lean: async () => [] });
+            ListingAmenity.findAll = async () => [];
+            ListingImage.findAll = async () => [];
+            AvailabilityCalendar.findAll = async () => [];
+            Booking.findAll = async () => [];
+            Amenity.find = () => ({
+                lean: async () => [
+                    { amenityId: 4, name: "Bếp đầy đủ dụng cụ", active: true, isActive: true },
+                    { amenityId: 5, name: "Bãi đỗ xe ô tô", active: true, isActive: true },
+                    { amenityId: 8, name: "Bếp nướng BBQ sân vườn", active: true, isActive: true },
+                ],
+            });
+
+            const longCungGroup = await originalGetPublicListings({
+                locationGroup: "Long Cung",
+                checkIn: "2027-07-20",
+                checkOut: "2027-07-21",
+                limit: 20,
+            });
+            const longCungKey = await originalGetPublicListings({
+                locationGroup: "long_cung" as never,
+                limit: 20,
+            });
+            const longCungQuery = await originalGetPublicListings({ q: "Long Cung", limit: 20 });
+            const baiSauGroup = await originalGetPublicListings({ locationGroup: "Bãi Sau", limit: 20 });
+            const trungTamGroup = await originalGetPublicListings({ locationGroup: "Trung tâm", limit: 20 });
+            const tranPhuQuery = await originalGetPublicListings({ q: "Trần Phú", limit: 20 });
+            const baiDauQuery = await originalGetPublicListings({ q: "Bãi Dâu", limit: 20 });
+            const phuong10Query = await originalGetPublicListings({ q: "Phường 10", limit: 20 });
+            const bbqFilter = await originalGetPublicListings({ amenities: "bbq", limit: 20 });
+            const billiardsFilter = await originalGetPublicListings({ amenities: "billiards", limit: 20 });
+
+            assert.deepEqual(longCungGroup.items.map((x: { listingId: number }) => x.listingId), [902]);
+            assert.deepEqual(longCungKey.items.map((x: { listingId: number }) => x.listingId), [902]);
+            assert.deepEqual(longCungQuery.items.map((x: { listingId: number }) => x.listingId), [902]);
+            assert.deepEqual(baiSauGroup.items.map((x: { listingId: number }) => x.listingId), [903, 902]);
+            assert.deepEqual(trungTamGroup.items.map((x: { listingId: number }) => x.listingId), [905, 904, 903]);
+            assert.deepEqual(tranPhuQuery.items.map((x: { listingId: number }) => x.listingId), [901]);
+            assert.deepEqual(baiDauQuery.items.map((x: { listingId: number }) => x.listingId), [901]);
+            assert.deepEqual(phuong10Query.items.map((x: { listingId: number }) => x.listingId), [902]);
+            assert.deepEqual(bbqFilter.items.map((x: { listingId: number }) => x.listingId), [903, 902, 901]);
+            assert.deepEqual(billiardsFilter.items.map((x: { listingId: number }) => x.listingId), [905]);
+        } finally {
+            Listing.find = originals.listingFind;
+            Review.find = originals.reviewFind;
+            ListingAmenity.findAll = originals.listingAmenityFindAll;
+            ListingImage.findAll = originals.listingImageFindAll;
+            AvailabilityCalendar.findAll = originals.availabilityCalendarFindAll;
+            Booking.findAll = originals.bookingFindAll;
+            Amenity.find = originals.amenityFind;
+        }
     });
 
     after(async () => {

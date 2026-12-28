@@ -174,9 +174,7 @@ class VillaRepositoryImpl implements VillaRepository {
     }
 
     return {
-      if (trimmedQuery.isNotEmpty &&
-          canonicalLocationGroup == null &&
-          !queryMatchesLocationGroup)
+      if (trimmedQuery.isNotEmpty && !queryMatchesLocationGroup)
         'q': trimmedQuery,
       if (canonicalLocationGroup != null)
         'locationGroup': canonicalLocationGroup,

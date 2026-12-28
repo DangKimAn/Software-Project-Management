@@ -76,6 +76,38 @@ void main() {
         );
       }
       expect(VungTauLocationGroups.resolveLocationGroupName('unknown'), isNull);
+      expect(
+          VungTauLocationGroups.resolveLocationGroupName('bai sau'), 'Bãi Sau');
+      expect(VungTauLocationGroups.resolveLocationGroupName('bai truoc'),
+          'Bãi Trước');
+      expect(VungTauLocationGroups.resolveLocationGroupName('long cung'),
+          'Long Cung');
+      expect(VungTauLocationGroups.resolveLocationGroupName('chi linh'),
+          'Chí Linh');
+      expect(VungTauLocationGroups.resolveLocationGroupName('thuy tien'),
+          'Thủy Tiên');
+      expect(VungTauLocationGroups.resolveLocationGroupName('trung tam'),
+          'Trung tâm');
+      expect(VungTauLocationGroups.resolveLocationGroupName('tran phu'),
+          'Trần Phú');
+      expect(VungTauLocationGroups.resolveLocationGroupName('thuy van'),
+          'Thùy Vân');
+      expect(
+          VungTauLocationGroups.resolveLocationGroupName('bai sau'), 'Bãi Sau');
+      expect(VungTauLocationGroups.resolveLocationGroupName('bai truoc'),
+          'Bãi Trước');
+      expect(VungTauLocationGroups.resolveLocationGroupName('long cung'),
+          'Long Cung');
+      expect(VungTauLocationGroups.resolveLocationGroupName('chi linh'),
+          'Chí Linh');
+      expect(VungTauLocationGroups.resolveLocationGroupName('thuy tien'),
+          'Thủy Tiên');
+      expect(VungTauLocationGroups.resolveLocationGroupName('trung tam'),
+          'Trung tâm');
+      expect(VungTauLocationGroups.resolveLocationGroupName('tran phu'),
+          'Trần Phú');
+      expect(VungTauLocationGroups.resolveLocationGroupName('thuy van'),
+          'Thùy Vân');
     });
   });
 
