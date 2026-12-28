@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -117,7 +119,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     });
 
     try {
-      await ref.read(secureStorageProvider).setEphemeralOnly(!_rememberMe);
+      if (kIsWeb) {
+        unawaited(
+          ref.read(secureStorageProvider).setEphemeralOnly(!_rememberMe),
+        );
+      } else {
+        await ref.read(secureStorageProvider).setEphemeralOnly(!_rememberMe);
+      }
       final user =
           await ref.read(authNotifierProvider.notifier).signInWithGoogle();
       if (mounted) {

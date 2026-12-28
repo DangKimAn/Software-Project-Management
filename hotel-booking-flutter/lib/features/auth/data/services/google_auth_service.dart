@@ -132,11 +132,16 @@ class GoogleAuthService {
     final googleSignIn = _resolveClient();
 
     try {
-      // Clear previous cached selection so user can choose an account cleanly.
-      try {
-        await googleSignIn.signOut();
-      } catch (_) {
-        // Ignore sign-out errors before interactive sign-in.
+      // Clear previous cached selection on native platforms so user can choose
+      // an account cleanly. On Web, avoid awaiting `signOut()` before `signIn()`
+      // because breaking the synchronous user-gesture chain causes browsers to
+      // block the Google OAuth popup.
+      if (!kIsWeb) {
+        try {
+          await googleSignIn.signOut();
+        } catch (_) {
+          // Ignore sign-out errors before interactive sign-in.
+        }
       }
 
       final account = await googleSignIn.signIn();
@@ -171,6 +176,15 @@ class GoogleAuthService {
       AppLogger.w('Google Sign-In platform failure');
       final normalizedCode = e.code.toLowerCase();
       final rawMsgLower = (e.message ?? '').toLowerCase();
+      if (normalizedCode.contains('popup_failed_to_open') ||
+          rawMsgLower.contains('popup_failed_to_open') ||
+          rawMsgLower.contains('popup blocked')) {
+        throw const AuthFailure(
+          'Trình duyệt đang chặn cửa sổ đăng nhập Google (popup). '
+              'Vui lòng cho phép popup cho trang này rồi thử lại.',
+          'GOOGLE_POPUP_BLOCKED',
+        );
+      }
       if (normalizedCode.contains('canceled') ||
           normalizedCode.contains('cancelled') ||
           normalizedCode.contains('popup_closed') ||
@@ -207,6 +221,14 @@ class GoogleAuthService {
       );
     } catch (err) {
       final rawErr = err.toString().toLowerCase();
+      if (rawErr.contains('popup_failed_to_open') ||
+          rawErr.contains('popup blocked')) {
+        throw const AuthFailure(
+          'Trình duyệt đang chặn cửa sổ đăng nhập Google (popup). '
+              'Vui lòng cho phép popup cho trang này rồi thử lại.',
+          'GOOGLE_POPUP_BLOCKED',
+        );
+      }
       if (rawErr.contains('popup_closed') ||
           rawErr.contains('access_denied') ||
           rawErr.contains('canceled') ||
