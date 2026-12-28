@@ -1,12 +1,13 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../../../../app/di/providers.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../core/security/url_security_validator.dart';
+import '../../../../core/utils/web_external_url.dart';
 import '../../../../shared/widgets/app_error_view.dart';
 import '../../../../shared/widgets/app_header.dart';
 import '../../../../shared/widgets/app_image.dart';
@@ -349,9 +350,9 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
         return;
       }
 
-      final launcher = widget.externalUrlLauncher ??
-          ((Uri target) =>
-              launchUrl(target, mode: LaunchMode.externalApplication));
+      final isWebDirectRedirect = kIsWeb && widget.externalUrlLauncher == null;
+      final launcher =
+          widget.externalUrlLauncher ?? launchExternalUrlInCurrentTab;
       final launched = await launcher(uri).catchError((_) => false);
 
       if (!mounted) return;
@@ -362,6 +363,10 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
           _errorMessage =
               'Không thể mở cổng thanh toán ngoài trình duyệt. Vui lòng thử lại.';
         });
+        return;
+      }
+
+      if (isWebDirectRedirect) {
         return;
       }
 

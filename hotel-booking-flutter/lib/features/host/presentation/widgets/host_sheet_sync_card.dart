@@ -1,14 +1,16 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:url_launcher/link.dart';
 
 import '../../../../app/theme/app_colors.dart';
 import '../../../../core/security/url_security_validator.dart';
+import '../../../../core/utils/web_external_url.dart';
 import '../../domain/host_models.dart';
 import '../view_models/host_sheet_sync_notifier.dart';
 
@@ -16,7 +18,7 @@ import '../view_models/host_sheet_sync_notifier.dart';
 typedef ExternalSpreadsheetLauncher = Future<bool> Function(Uri uri);
 
 Future<bool> _defaultExternalSpreadsheetLauncher(Uri uri) {
-  return launchUrl(uri, mode: LaunchMode.externalApplication);
+  return launchExternalUrlInNewTab(uri);
 }
 
 /// Thẻ quản trị kết nối và điều phối đồng bộ lịch hai chiều Google Sheets dành cho Chủ nhà.
@@ -1490,29 +1492,50 @@ class HostSheetSyncCard extends ConsumerWidget {
       ),
     );
 
-    final openSheetButton = OutlinedButton.icon(
-      key: const Key('sheet_sync_open_url_btn'),
-      style: OutlinedButton.styleFrom(
-        foregroundColor: AppColors.textPrimary,
-        backgroundColor: AppColors.surfaceBase,
-        side: const BorderSide(color: Color(0xFFD5D9E2)),
-        minimumSize: const Size(0, 48),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        shape: const StadiumBorder(),
-      ),
-      onPressed: () => _handleOpenSpreadsheet(context, integration),
-      icon: const Icon(
-        LucideIcons.externalLink,
-        size: 16,
-        color: AppColors.iconStrong,
-      ),
-      label: const Text(
-        'Mở trang tính',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-      ),
-    );
+    Widget buildOpenSheetButton(VoidCallback? onPressed) {
+      return OutlinedButton.icon(
+        key: const Key('sheet_sync_open_url_btn'),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: AppColors.textPrimary,
+          backgroundColor: AppColors.surfaceBase,
+          side: const BorderSide(color: Color(0xFFD5D9E2)),
+          minimumSize: const Size(0, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          shape: const StadiumBorder(),
+        ),
+        onPressed: onPressed,
+        icon: const Icon(
+          LucideIcons.externalLink,
+          size: 16,
+          color: AppColors.iconStrong,
+        ),
+        label: const Text(
+          'Mở trang tính',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+        ),
+      );
+    }
+
+    final safeUrl = integration.safeSpreadsheetUrl;
+    final hasValidWebSheetUrl = kIsWeb &&
+        externalLauncher == _defaultExternalSpreadsheetLauncher &&
+        safeUrl != null &&
+        UrlSecurityValidator.isValidGoogleSpreadsheetUrl(
+          safeUrl,
+          expectedSpreadsheetId: integration.spreadsheetId,
+        );
+
+    final Widget openSheetButton = hasValidWebSheetUrl
+        ? Link(
+            uri: Uri.parse(safeUrl),
+            target: LinkTarget.blank,
+            builder: (context, followLink) => buildOpenSheetButton(followLink),
+          )
+        : buildOpenSheetButton(
+            () => _handleOpenSpreadsheet(context, integration),
+          );
 
     return LayoutBuilder(
       builder: (context, constraints) {

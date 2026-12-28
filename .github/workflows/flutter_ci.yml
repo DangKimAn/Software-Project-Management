@@ -10,11 +10,6 @@ on:
       - ".github/workflows/flutter_ci.yml"
   pull_request:
     branches: [main, develop]
-    paths:
-      - "hotel-booking-flutter/**"
-      - "tools/quality/**"
-      - "backend/tests/fixtures/identity/**"
-      - ".github/workflows/flutter_ci.yml"
 
 permissions:
   contents: read
