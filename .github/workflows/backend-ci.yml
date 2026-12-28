@@ -9,10 +9,6 @@ name: Backend CI (TypeCheck, Tests & Docker Build)
       - ".github/workflows/**"
   pull_request:
     branches: [main, develop, test, "feature/**", "features/**"]
-    paths:
-      - "backend/**"
-      - "docker-compose.yml"
-      - ".github/workflows/**"
 
 permissions:
   contents: read
