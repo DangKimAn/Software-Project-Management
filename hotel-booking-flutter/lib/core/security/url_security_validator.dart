@@ -8,6 +8,7 @@ final class UrlSecurityValidator {
 
   static const List<String> _trustedPaymentDomains = <String>[
     'vnpayment.vn',
+    'vnpaytest.vn',
     'momo.vn',
   ];
 
