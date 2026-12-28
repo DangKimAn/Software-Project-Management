@@ -660,6 +660,7 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
     ref.read(villaFilterProvider.notifier).update(
           (s) => s.copyWith(
             searchQuery: q,
+            clearLocationGroup: q.isNotEmpty,
             page: 1,
           ),
         );
@@ -776,6 +777,7 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
   }
 
   void _clearLocationOnly() {
+    _searchDebounce?.cancel();
     setState(() {
       _queryCtrl.clear();
     });
@@ -1067,6 +1069,7 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
                                 shape: const StadiumBorder(),
                               ),
                               onPressed: () {
+                                _searchDebounce?.cancel();
                                 setState(() {
                                   _queryCtrl.clear();
                                   _selectingCheckOut = false;
@@ -1296,9 +1299,10 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
                       minHeight: 48,
                     ),
                     onPressed: () {
+                      _searchDebounce?.cancel();
                       setState(() => _queryCtrl.clear());
                       ref.read(villaFilterProvider.notifier).update(
-                            (s) => s.copyWith(searchQuery: ''),
+                            (s) => s.copyWith(searchQuery: '', page: 1),
                           );
                     },
                     icon: const Icon(
@@ -1332,7 +1336,15 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
             color: Colors.transparent,
             child: InkWell(
               onTap: () {
+                _searchDebounce?.cancel();
                 ref.read(searchHistoryProvider.notifier).addTerm(trimmedQuery);
+                ref.read(villaFilterProvider.notifier).update(
+                      (s) => s.copyWith(
+                        searchQuery: trimmedQuery,
+                        clearLocationGroup: true,
+                        page: 1,
+                      ),
+                    );
                 setState(() => _activeTab = 1);
               },
               borderRadius: BorderRadius.circular(14),
@@ -1433,6 +1445,7 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
                   children: [
                     InkWell(
                       onTap: () {
+                        _searchDebounce?.cancel();
                         setState(() {
                           _queryCtrl.text = term;
                         });
@@ -1623,6 +1636,7 @@ class _SearchPopoverSheetState extends ConsumerState<_SearchPopoverSheet> {
         color: Colors.transparent,
         child: InkWell(
           onTap: () {
+            _searchDebounce?.cancel();
             if (isSelected) {
               ref.read(villaFilterProvider.notifier).update(
                     (s) => s.copyWith(clearLocationGroup: true, page: 1),

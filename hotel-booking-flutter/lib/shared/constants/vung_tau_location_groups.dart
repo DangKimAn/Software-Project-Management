@@ -61,7 +61,7 @@ abstract final class VungTauLocationGroups {
       key: 'thuy_tien',
       id: 'thuy-tien',
       label: 'Thủy Tiên',
-      subtitle: 'Thủy Tiên, Đường 3/2 ven biển, Khu du lịch Thủy Tiên',
+      subtitle: 'Thủy Tiên, D5, Đường 3/2 ven biển, Khu du lịch Thủy Tiên',
     ),
     VungTauLocationGroup(
       key: 'trung_tam',
@@ -84,15 +84,38 @@ abstract final class VungTauLocationGroups {
     ),
   ];
 
-  /// Tìm [VungTauLocationGroup] tương ứng theo `key` (`bai_sau`), `id` (`bai-sau`) hoặc `label` (`Bãi Sau`).
+  /// Giải thuật khử dấu tiếng Việt về chữ thường ASCII để đối sánh định danh khu vực bất biến dấu thanh:
+  /// Duyệt bảng ánh xạ nguyên âm có dấu và phụ âm `đ`, nén khoảng trắng liên tiếp về một khoảng trắng đơn.
+  static String _foldVietnamese(String input) {
+    var result = input.toLowerCase().trim();
+    const diacritics = <String, String>{
+      'a': 'àáạảãâầấậẩẫăằắặẳẵ',
+      'e': 'èéẹẻẽêềếệểễ',
+      'i': 'ìíịỉĩ',
+      'o': 'òóọỏõôồốộổỗơờớợởỡ',
+      'u': 'ùúụủũưừứựửữ',
+      'y': 'ỳýỵỷỹ',
+      'd': 'đ',
+    };
+    diacritics.forEach((ascii, chars) {
+      for (final rune in chars.runes) {
+        result = result.replaceAll(String.fromCharCode(rune), ascii);
+      }
+    });
+    return result.replaceAll(RegExp(r'\s+'), ' ');
+  }
+
+  /// Tìm [VungTauLocationGroup] tương ứng theo `key` (`bai_sau`), `id` (`bai-sau`), `label` có dấu (`Bãi Sau`) hoặc không dấu (`bai sau`).
   static VungTauLocationGroup? findLocationGroup(String? raw) {
-    // Giải thuật dò tuyến tính O(n) (n = 8) trên danh mục cố định sau khi cắt khoảng trắng và hạ chữ thường:
+    // Giải thuật dò tuyến tính O(n) (n = 8) trên danh mục cố định sau khi cắt khoảng trắng, hạ chữ thường và khử dấu tiếng Việt:
     if (raw == null || raw.trim().isEmpty) return null;
     final trimmed = raw.trim().toLowerCase();
+    final folded = _foldVietnamese(raw);
     for (final group in locationGroups) {
       if (group.key.toLowerCase() == trimmed ||
           group.id.toLowerCase() == trimmed ||
-          group.label.toLowerCase() == trimmed) {
+          group.label.toLowerCase() == trimmed ||
+          _foldVietnamese(group.label) == folded) {
         return group;
       }
     }
