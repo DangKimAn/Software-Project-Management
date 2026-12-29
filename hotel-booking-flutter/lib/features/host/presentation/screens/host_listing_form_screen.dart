@@ -93,6 +93,7 @@ class HostListingFormScreen extends ConsumerStatefulWidget {
   final VoidCallback? onSaved;
   final VoidCallback? onCancel;
   final bool embedded;
+  final bool scrollable;
   final bool? stepMode;
 
   const HostListingFormScreen({
@@ -101,6 +102,7 @@ class HostListingFormScreen extends ConsumerStatefulWidget {
     this.onSaved,
     this.onCancel,
     this.embedded = false,
+    this.scrollable = true,
     this.stepMode,
   });
 
@@ -110,6 +112,7 @@ class HostListingFormScreen extends ConsumerStatefulWidget {
 }
 
 class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
+  final _scrollController = ScrollController();
   final _titleController = TextEditingController();
   final _descriptionController = TextEditingController();
   final _addressController = TextEditingController();
@@ -235,6 +238,7 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
 
   @override
   void dispose() {
+    _scrollController.dispose();
     _titleController.dispose();
     _descriptionController.dispose();
     _addressController.dispose();
@@ -1366,9 +1370,11 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
             ),
           )
         : SingleChildScrollView(
+            controller: widget.scrollable ? _scrollController : null,
             primary: false,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             physics:
-                widget.embedded ? const NeverScrollableScrollPhysics() : null,
+                widget.scrollable ? null : const NeverScrollableScrollPhysics(),
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
             child: Center(
               child: ConstrainedBox(
@@ -3367,13 +3373,27 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
     return true;
   }
 
+  void _scrollFormToTop() {
+    if (!widget.scrollable || !_scrollController.hasClients) return;
+    if (_scrollController.offset <= 0) return;
+    _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
+    );
+  }
+
   void _goToNextStep() {
-    if (!_validateCurrentStep()) return;
+    if (!_validateCurrentStep()) {
+      _scrollFormToTop();
+      return;
+    }
     if (_currentStep < _steps.length - 1) {
       setState(() {
         _currentStep++;
         _errorMessage = null;
       });
+      _scrollFormToTop();
     }
   }
 
@@ -3383,6 +3403,7 @@ class _HostListingFormScreenState extends ConsumerState<HostListingFormScreen> {
         _currentStep--;
         _errorMessage = null;
       });
+      _scrollFormToTop();
     } else {
       widget.onCancel?.call();
     }

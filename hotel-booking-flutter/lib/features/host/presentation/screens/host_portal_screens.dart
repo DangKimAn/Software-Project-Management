@@ -13815,8 +13815,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        _buildQuickAmountChip(
-                            'Rút toàn bộ số dư khả dụng',
+                        _buildQuickAmountChip('Rút toàn bộ số dư khả dụng',
                             () => setQuickAmount(availableBalance),
                             isMax: true),
                       ],
@@ -22750,6 +22749,7 @@ class _HostPortalScreenState extends ConsumerState<HostPortalScreen>
             key: ValueKey('host_listing_form_${_editingListingId ?? 'new'}'),
             listingId: _editingListingId,
             embedded: true,
+            scrollable: false,
             onSaved: () {
               _fetchListings();
               _switchSection(HostPortalSection.properties);

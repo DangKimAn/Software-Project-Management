@@ -195,4 +195,62 @@ void main() {
     expect(find.text('Quản lý danh sách chỗ nghỉ'), findsOneWidget);
     expect(find.text('Thêm tiếp chỗ nghỉ khác'), findsOneWidget);
   });
+
+  testWidgets(
+      'HostListingFormScreen embedded on compact mobile viewport scrolls via drag to reveal Tiếp tục button',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 680));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final apiAdapter = FakeRecordingHttpClientAdapter(
+      responder: (options) {
+        if (options.path == '/api/amenities') {
+          return jsonResponse({'items': const <Map<String, dynamic>>[]});
+        }
+        return jsonResponse(<String, dynamic>{});
+      },
+    );
+
+    final client = DioClient()..dio.httpClientAdapter = apiAdapter;
+    final repo = HostRepository(client);
+    final fakePicker = FakeTestFilePickerService();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          hostRepositoryProvider.overrideWithValue(repo),
+          hostFilePickerProvider.overrideWithValue(fakePicker),
+          hostCurrentUserRoleProvider.overrideWithValue('host'),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                SizedBox(height: 64),
+                Expanded(
+                  child: HostListingFormScreen(
+                    embedded: true,
+                  ),
+                ),
+                SizedBox(height: 74),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final nextButton = find.text('Tiếp tục');
+    final initialBottom = tester.getBottomLeft(nextButton).dy;
+    const viewportBottom = 680 - 74;
+    expect(initialBottom, greaterThan(viewportBottom));
+
+    await tester.drag(
+        find.byType(SingleChildScrollView), const Offset(0, -300));
+    await tester.pumpAndSettle();
+
+    final afterDragBottom = tester.getBottomLeft(nextButton).dy;
+    expect(afterDragBottom, lessThanOrEqualTo(viewportBottom));
+  });
 }
