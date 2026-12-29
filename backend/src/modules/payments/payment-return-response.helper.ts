@@ -151,11 +151,31 @@ const renderMobileReturnHtml = (result: PaymentReturnResult, deepLinkUrl: string
 };
 
 /**
+ * Kiểm tra địa chỉ `CLIENT_ORIGIN` có trỏ về loopback máy cục bộ (`localhost` / `127.0.0.1` / `::1`) hay không.
+ */
+const isLoopbackOrigin = (origin: string) => {
+    try {
+        const host = new URL(origin).hostname.toLowerCase();
+        return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+    } catch {
+        return false;
+    }
+};
+
+/**
+ * Nhận diện trình duyệt di động qua chuỗi `User-Agent` để ưu tiên trang HTML kèm Deep Link quay về app
+ * thay vì chuyển hướng tới `CLIENT_ORIGIN` cục bộ không truy cập được trên điện thoại.
+ */
+const isMobileBrowserUserAgent = (userAgent: string) =>
+    /\b(android|iphone|ipad|ipod|mobile)\b/i.test(userAgent);
+
+/**
  * Giải thuật phân luồng phản hồi Return URL theo ngữ cảnh máy khách (Web Redirect / Mobile HTML Deep Link / API JSON):
- * 1. Nếu `CLIENT_ORIGIN` được cấu hình, thực hiện 302 Redirect sang tuyến Hash URL Flutter Web (`/#/thanh-toan/ket-qua?...`).
- * 2. Nếu `CLIENT_ORIGIN` trống và yêu cầu chấp nhận ưu tiên `text/html` (trình duyệt từ cổng thanh toán),
- *    trả trang HTML hiển thị trạng thái cùng liên kết Deep Link `<scheme>://thanh-toan/ket-qua?...`.
- * 3. Các yêu cầu API thuần (`Accept: application/json`) giữ nguyên định dạng JSON `sendSuccess`.
+ * 1. Nếu yêu cầu đến từ trình duyệt di động và `CLIENT_ORIGIN` trống hoặc là loopback cục bộ (`localhost`),
+ *    trả trang HTML hiển thị trạng thái cùng liên kết Deep Link `<scheme>://thanh-toan/ket-qua?...` để quay lại ứng dụng.
+ * 2. Ngược lại, nếu `CLIENT_ORIGIN` được cấu hình, thực hiện 302 Redirect sang tuyến Hash URL Flutter Web (`/#/thanh-toan/ket-qua?...`).
+ * 3. Nếu `CLIENT_ORIGIN` trống và yêu cầu chấp nhận ưu tiên `text/html`, trả trang HTML Deep Link.
+ * 4. Các yêu cầu API thuần (`Accept: application/json`) giữ nguyên định dạng JSON `sendSuccess`.
  */
 export const sendPaymentReturnResponse = (
     req: Request,
@@ -165,16 +185,22 @@ export const sendPaymentReturnResponse = (
     const env = getEnv();
     const params = buildPaymentReturnQueryParams(result);
 
-    if (env.clientOrigin) {
-        const cleanOrigin = env.clientOrigin.replace(/\/+$/, "");
-        return res.redirect(`${cleanOrigin}/#/thanh-toan/ket-qua?${params.toString()}`);
-    }
-
     const preferredFormat = req.accepts(["json", "html"]);
     const acceptHeader = req.get("accept") ?? "";
+    const userAgent = req.get("user-agent") ?? "";
     const isBrowserHtmlRequest =
         preferredFormat === "html" ||
         (acceptHeader.includes("text/html") && !acceptHeader.trim().startsWith("application/json"));
+
+    const shouldRenderMobileDeepLink =
+        isBrowserHtmlRequest &&
+        isMobileBrowserUserAgent(userAgent) &&
+        (!env.clientOrigin || isLoopbackOrigin(env.clientOrigin));
+
+    if (env.clientOrigin && !shouldRenderMobileDeepLink) {
+        const cleanOrigin = env.clientOrigin.replace(/\/+$/, "");
+        return res.redirect(`${cleanOrigin}/#/thanh-toan/ket-qua?${params.toString()}`);
+    }
 
     if (isBrowserHtmlRequest) {
         const deepLinkUrl = `${env.clientDeepLinkScheme}://thanh-toan/ket-qua?${params.toString()}`;

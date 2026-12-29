@@ -598,6 +598,34 @@ describe("MoMo Sandbox payment integration, callbacks, and safety invariants", (
                 "http://localhost:5173/#/thanh-toan/ket-qua?paymentId=9901&bookingId=9101&method=momo&status=paid&amount=2300000",
             );
 
+            let mobileHtmlStatus = 0;
+            let mobileHtmlBody = "";
+            sendPaymentReturnResponse(
+                {
+                    accepts: () => "html",
+                    get: (header: string) =>
+                        header.toLowerCase() === "user-agent"
+                            ? "Mozilla/5.0 (Linux; Android 14; SM-A556E) AppleWebKit/537.36 Mobile Safari/537.36"
+                            : "text/html,application/xhtml+xml",
+                } as never,
+                {
+                    status(code: number) {
+                        mobileHtmlStatus = code;
+                        return this;
+                    },
+                    type() {
+                        return this;
+                    },
+                    send(body: string) {
+                        mobileHtmlBody = body;
+                        return this;
+                    },
+                } as never,
+                sampleResult,
+            );
+            assert.equal(mobileHtmlStatus, 200);
+            assert.match(mobileHtmlBody, /minhthanhvilla:\/\/thanh-toan\/ket-qua\?/);
+
             delete process.env.CLIENT_ORIGIN;
             let htmlStatus = 0;
             let htmlType = "";
