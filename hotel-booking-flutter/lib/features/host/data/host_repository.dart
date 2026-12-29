@@ -1845,6 +1845,12 @@ class HostRepository {
     return _normalizeListingMap(listing);
   }
 
+  static const Duration sheetSyncReceiveTimeout = Duration(seconds: 90);
+
+  static Options _sheetSyncOptions() => Options(
+        receiveTimeout: sheetSyncReceiveTimeout,
+      );
+
   /// `GET /api/host/sheet-sync/status`
   Future<HostSheetSyncStatusPayload> getHostSheetSyncStatus({
     String? userRole,
@@ -1886,6 +1892,7 @@ class HostRepository {
         'strictBookingPrecheck': strictBookingPrecheck,
         'initializeImmediately': initializeImmediately,
       },
+      options: _sheetSyncOptions(),
     );
     return HostSheetSyncStatusPayload.fromJson(_unwrapMap(response.data));
   }
@@ -1897,6 +1904,7 @@ class HostRepository {
     assertStrictHostOnlyRoleAuthorized(userRole);
     final response = await _client.dio.post<dynamic>(
       '/api/host/sheet-sync/verify-permissions',
+      options: _sheetSyncOptions(),
     );
     return HostSheetSyncStatusPayload.fromJson(_unwrapMap(response.data));
   }
@@ -1908,6 +1916,7 @@ class HostRepository {
     assertStrictHostOnlyRoleAuthorized(userRole);
     final response = await _client.dio.post<dynamic>(
       '/api/host/sheet-sync/init-calendar',
+      options: _sheetSyncOptions(),
     );
     return HostSheetSyncStatusPayload.fromJson(_unwrapMap(response.data));
   }
@@ -1919,6 +1928,7 @@ class HostRepository {
     assertStrictHostOnlyRoleAuthorized(userRole);
     final response = await _client.dio.post<dynamic>(
       '/api/host/sheet-sync/sync-now',
+      options: _sheetSyncOptions(),
     );
     return HostSheetSyncStatusPayload.fromJson(_unwrapMap(response.data));
   }
@@ -2007,6 +2017,7 @@ class HostRepository {
     final response = await _client.dio.post<dynamic>(
       '/api/host/sheet-sync/conflicts/$conflictId/resolve',
       data: <String, dynamic>{'action': action},
+      options: _sheetSyncOptions(),
     );
     return HostSheetSyncStatusPayload.fromJson(_unwrapMap(response.data));
   }

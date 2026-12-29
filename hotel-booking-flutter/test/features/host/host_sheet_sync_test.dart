@@ -20,12 +20,14 @@ class _RecordedRequest {
   final String path;
   final Map<String, dynamic> queryParameters;
   final dynamic data;
+  final Duration? receiveTimeout;
 
   const _RecordedRequest({
     required this.method,
     required this.path,
     required this.queryParameters,
     required this.data,
+    this.receiveTimeout,
   });
 }
 
@@ -47,6 +49,7 @@ class _FakeAdapter implements HttpClientAdapter {
         path: options.path,
         queryParameters: Map<String, dynamic>.from(options.queryParameters),
         data: options.data,
+        receiveTimeout: options.receiveTimeout,
       ),
     );
     return await responder(options);
@@ -274,6 +277,7 @@ void main() {
 
       await repo.syncHostSheetNow();
       await repo.initializeHostSheetCalendar();
+      await repo.verifyHostSheetPermissions();
       await repo.updateHostSheetSettings(autoSyncEnabled: false);
       await repo.resolveHostSheetConflict(
         conflictId: 501,
@@ -295,6 +299,7 @@ void main() {
           'POST /api/host/sheet-sync/connect',
           'POST /api/host/sheet-sync/sync-now',
           'POST /api/host/sheet-sync/init-calendar',
+          'POST /api/host/sheet-sync/verify-permissions',
           'PATCH /api/host/sheet-sync/settings',
           'POST /api/host/sheet-sync/conflicts/501/resolve',
           'GET /api/host/sheet-sync/logs',
@@ -302,6 +307,64 @@ void main() {
           'DELETE /api/host/sheet-sync/disconnect',
         ]),
       );
+
+      final heavyPaths = <String>{
+        '/api/host/sheet-sync/connect',
+        '/api/host/sheet-sync/sync-now',
+        '/api/host/sheet-sync/init-calendar',
+        '/api/host/sheet-sync/verify-permissions',
+        '/api/host/sheet-sync/conflicts/501/resolve',
+      };
+      for (final req
+          in adapter.requests.where((r) => heavyPaths.contains(r.path))) {
+        expect(
+          req.receiveTimeout,
+          HostRepository.sheetSyncReceiveTimeout,
+          reason: 'Expected extended receiveTimeout on ${req.path}',
+        );
+      }
+    });
+
+    test(
+        'classifyHostError distinguishes receive/send timeout from offline connection errors',
+        () {
+      final requestOptions =
+          RequestOptions(path: '/api/host/sheet-sync/sync-now');
+
+      for (final timeoutType in [
+        DioExceptionType.receiveTimeout,
+        DioExceptionType.sendTimeout,
+      ]) {
+        final info = classifyHostError(
+          DioException(
+            requestOptions: requestOptions,
+            type: timeoutType,
+          ),
+        );
+        expect(info.type, HostErrorType.timeout);
+        expect(info.isTimeout, isTrue);
+        expect(info.isOffline, isFalse);
+        expect(info.isRetryable, isTrue);
+        expect(info.message, contains('hết thời gian chờ'));
+        expect(info.message, isNot(contains('kiểm tra kết nối mạng')));
+      }
+
+      for (final offlineType in [
+        DioExceptionType.connectionError,
+        DioExceptionType.connectionTimeout,
+      ]) {
+        final info = classifyHostError(
+          DioException(
+            requestOptions: requestOptions,
+            type: offlineType,
+          ),
+        );
+        expect(info.type, HostErrorType.offline);
+        expect(info.isOffline, isTrue);
+        expect(info.isTimeout, isFalse);
+        expect(info.isRetryable, isTrue);
+        expect(info.message, contains('Không thể kết nối máy chủ'));
+      }
     });
   });
 

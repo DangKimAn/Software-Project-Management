@@ -1804,6 +1804,7 @@ class HostAuthorizationException extends StateError {
 /// Phân loại nhóm lỗi chuẩn hóa trong toàn bộ phân hệ Chủ nhà.
 enum HostErrorType {
   offline,
+  timeout,
   authExpired,
   forbidden,
   validation,
@@ -1828,8 +1829,11 @@ class HostErrorInfo {
     this.fieldErrors = const {},
   });
 
-  /// Cho biết lỗi bắt nguồn từ mất kết nối mạng hoặc hết thời gian chờ (timeout).
+  /// Cho biết lỗi bắt nguồn từ mất kết nối mạng hoặc không thiết lập được kết nối tới máy chủ.
   bool get isOffline => type == HostErrorType.offline;
+
+  /// Cho biết máy chủ xử lý lâu hơn giới hạn thời gian chờ (`receiveTimeout` / `sendTimeout`).
+  bool get isTimeout => type == HostErrorType.timeout;
 
   /// Cho biết phiên xác thực của người dùng đã hết hạn (`401`).
   bool get isAuthExpired => type == HostErrorType.authExpired;
@@ -1843,6 +1847,7 @@ class HostErrorInfo {
   /// Cho biết lỗi mang tính tạm thời và người dùng có thể nhấn nút thử lại ngay.
   bool get isRetryable =>
       type == HostErrorType.offline ||
+      type == HostErrorType.timeout ||
       type == HostErrorType.server ||
       type == HostErrorType.unknown;
 }
@@ -1853,8 +1858,9 @@ class HostErrorInfo {
 // Bước 2 (Giải mã cấu trúc lỗi từ `DioException`): Trích xuất `message`/`error` từ body JSON và duyệt `data['errors']`
 //   (tương thích cả mảng `{ path/field, msg/message }` của `express-validator` lẫn bản đồ khóa-giá trị) để điền
 //   vào `fieldErrors` và ghép nối chuỗi giải thích lỗi cụ thể cho người dùng.
-// Bước 3 (Nhận diện đứt kết nối & Timeout mạng): Khi `statusCode == null` và kiểu lỗi thuộc `connectionError`,
-//   `connectionTimeout`, `receiveTimeout` hoặc `sendTimeout`, gán nhãn `HostErrorType.offline` để bật giao diện thử lại.
+// Bước 3 (Nhận diện Timeout & Đứt kết nối mạng): Khi `statusCode == null`, tách riêng `receiveTimeout`/`sendTimeout`
+//   sang `HostErrorType.timeout` (tránh báo nhầm mất mạng khi máy chủ đang xử lý đồng bộ nặng) và gán
+//   `connectionError`/`connectionTimeout` về `HostErrorType.offline` để bật giao diện thử lại.
 // Bước 4 (Ánh xạ mã trạng thái HTTP `401/403/404/409/400/422/429/5xx`):
 //   - `401` -> `HostErrorType.authExpired`: yêu cầu đăng nhập lại phiên làm việc.
 //   - `403` -> `HostErrorType.forbidden`: thông báo thiếu quyền Chủ nhà.
@@ -1932,10 +1938,16 @@ HostErrorInfo classifyHostError(Object error, [String? fallback]) {
     }
 
     if (statusCode == null) {
-      if (error.type == DioExceptionType.connectionError ||
-          error.type == DioExceptionType.connectionTimeout ||
-          error.type == DioExceptionType.receiveTimeout ||
+      if (error.type == DioExceptionType.receiveTimeout ||
           error.type == DioExceptionType.sendTimeout) {
+        return const HostErrorInfo(
+          type: HostErrorType.timeout,
+          message:
+              'Máy chủ đang xử lý lâu hơn dự kiến (hết thời gian chờ). Vui lòng tải lại sau vài giây để kiểm tra kết quả.',
+        );
+      }
+      if (error.type == DioExceptionType.connectionError ||
+          error.type == DioExceptionType.connectionTimeout) {
         return const HostErrorInfo(
           type: HostErrorType.offline,
           message:
