@@ -70,6 +70,15 @@ void main() {
         );
         expect(
           UrlSecurityValidator.isValidPaymentGatewayUrl(
+            'https://sandbox.vnpaytest.vn/paymentv2/vpcpay.html?vnp_TxnRef=123',
+            apiBaseUrl: 'https://api.thepalmvilla.vn',
+            isDev: false,
+            isRelease: true,
+          ),
+          isTrue,
+        );
+        expect(
+          UrlSecurityValidator.isValidPaymentGatewayUrl(
             'https://test-payment.momo.vn/v2/gateway/pay?t=abc',
             apiBaseUrl: 'https://api.thepalmvilla.vn',
             isDev: false,
@@ -81,6 +90,15 @@ void main() {
         expect(
           UrlSecurityValidator.isValidPaymentGatewayUrl(
             'https://vnpayment.vn.attacker.evil/pay',
+            apiBaseUrl: 'https://api.thepalmvilla.vn',
+            isDev: false,
+            isRelease: true,
+          ),
+          isFalse,
+        );
+        expect(
+          UrlSecurityValidator.isValidPaymentGatewayUrl(
+            'https://vnpaytest.vn.attacker.evil/pay',
             apiBaseUrl: 'https://api.thepalmvilla.vn',
             isDev: false,
             isRelease: true,
