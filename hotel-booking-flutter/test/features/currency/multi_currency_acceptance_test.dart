@@ -954,6 +954,8 @@ void main() {
           findsOneWidget,
         );
         expect(find.textContaining('Visa / Master'), findsNothing);
+        expect(find.byKey(const Key('gateway_option_momo')), findsNothing);
+        expect(find.textContaining('MoMo'), findsNothing);
 
         // CTA strictly displays VND, NEVER "Pay $140"
         expect(find.text('Pay 3.500.000 ₫ via VNPAY'), findsOneWidget);

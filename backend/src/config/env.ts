@@ -22,6 +22,7 @@ export type AppEnv = {
     vnpayPaymentUrl: string;
     vnpayReturnUrl?: string;
     vnpayLocale: string;
+    momoPaymentEnabled: boolean;
     momoPartnerCode?: string;
     momoAccessKey?: string;
     momoSecretKey?: string;
@@ -634,6 +635,11 @@ export const getEnv = (): AppEnv => {
             "R2_PRIVATE_SIGNED_URL_EXPIRES_SECONDS",
             process.env.R2_PRIVATE_SIGNED_URL_EXPIRES_SECONDS,
             300,
+        ),
+        momoPaymentEnabled: parseBoolean(
+            "MOMO_PAYMENT_ENABLED",
+            process.env.MOMO_PAYMENT_ENABLED,
+            false,
         ),
         momoPartnerCode: assertProductionValue("MOMO_PARTNER_CODE", process.env.MOMO_PARTNER_CODE, nodeEnv),
         momoAccessKey: assertProductionValue("MOMO_ACCESS_KEY", process.env.MOMO_ACCESS_KEY, nodeEnv),

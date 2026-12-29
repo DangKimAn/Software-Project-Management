@@ -3499,7 +3499,7 @@ abstract class AppLocalizations {
   /// No description provided for @supportGuideStep4Desc.
   ///
   /// In vi, this message translates to:
-  /// **'Hoàn tất thanh toán qua cổng thanh toán được hỗ trợ (VNPay, MoMo hoặc VietQR) trong thời gian giữ chỗ. Theo dõi trạng thái đơn và nhắn tin trực tiếp với Chủ nhà ngay tại mục Chuyến đi.'**
+  /// **'Hoàn tất thanh toán qua cổng thanh toán được hỗ trợ (VNPay) trong thời gian giữ chỗ. Theo dõi trạng thái đơn và nhắn tin trực tiếp với Chủ nhà ngay tại mục Chuyến đi.'**
   String get supportGuideStep4Desc;
 
   /// No description provided for @supportCancelFlexName.
@@ -3691,7 +3691,7 @@ abstract class AppLocalizations {
   /// No description provided for @supportFaq4A.
   ///
   /// In vi, this message translates to:
-  /// **'Hệ thống hỗ trợ thanh toán trực tuyến qua cổng VNPay, ví MoMo và chuyển khoản mã VietQR. Mọi giao dịch đều được đối soát tự động và cập nhật tức thời vào mục Chuyến đi.'**
+  /// **'Hệ thống hỗ trợ thanh toán trực tuyến qua cổng VNPay (QR Pay / thẻ ATM nội địa). Mọi giao dịch đều được đối soát tự động và cập nhật tức thời vào mục Chuyến đi.'**
   String get supportFaq4A;
 
   /// No description provided for @supportFaq5Q.

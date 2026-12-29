@@ -1926,7 +1926,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get supportGuideStep4Desc =>
-      '임시 홀드 시간 내에 지원 결제 수단(VNPay, MoMo 또는 VietQR)으로 결제를 완료하세요. 여행 탭에서 예약 상태를 확인하고 호스트와 직접 대화할 수 있습니다.';
+      '임시 홀드 시간 내에 지원 결제 수단(VNPay)으로 결제를 완료하세요. 여행 탭에서 예약 상태를 확인하고 호스트와 직접 대화할 수 있습니다.';
 
   @override
   String get supportCancelFlexName => '유연 정책 (Flexible)';
@@ -2032,7 +2032,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get supportFaq4A =>
-      'VNPay 결제창, MoMo 전자지갑 및 VietQR 계좌이체를 지원합니다. 모든 결제는 자동 대사 처리되어 여행 탭에 실시간 반영됩니다.';
+      'VNPay 결제창(QR 결제 및 베트남 국내 카드)을 지원합니다. 모든 결제는 자동 대사 처리되어 여행 탭에 실시간 반영됩니다.';
 
   @override
   String get supportFaq5Q => '정책 내 취소 또는 호스트 거절 시 환불은 어떻게 진행되나요?';

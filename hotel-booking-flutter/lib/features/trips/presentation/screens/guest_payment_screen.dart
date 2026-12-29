@@ -42,7 +42,7 @@ class GuestPaymentScreen extends ConsumerStatefulWidget {
 
 class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
     with WidgetsBindingObserver {
-  String _selectedMethod = 'vnpay'; // 'vnpay' | 'momo'
+  String _selectedMethod = 'vnpay'; // 'vnpay'
   // Giải thuật cô lập đồng hồ đếm ngược thanh toán (`ValueNotifier<int>`):
   // Mỗi nhịp 1 giây chỉ cập nhật ô `MM:SS` trong `RepaintBoundary` mà không rebuild toàn màn hình thanh toán;
   // chỉ gọi `setState` đúng 1 lần khi đồng hồ chạm `0` để khóa nút thanh toán.
@@ -64,13 +64,6 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
       method: 'vnpay',
       label: 'VNPay',
       available: true,
-    ),
-    PaymentMethodAvailability(
-      method: 'momo',
-      label: 'MoMo',
-      available: false,
-      unavailableReason:
-          'MoMo chưa được cấu hình trên máy chủ. Vui lòng chọn VNPay.',
     ),
   ];
 
@@ -421,10 +414,18 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
     final l10n = checkoutFormatter.l10n;
     final showForeignSection = checkoutFormatter.featureEnabled &&
         checkoutFormatter.effectiveCurrency.isForeign;
-    final methods =
+    // Giải thuật lọc bỏ cổng thanh toán MoMo đang tạm ẩn khỏi danh sách hiển thị trên màn hình thanh toán:
+    // Loại bỏ mọi phương thức có `method == 'momo'` kể cả khi nhận từ cache hoặc API cũ, và dự phòng về VNPay nếu danh sách sau lọc rỗng.
+    final rawMethods =
         methodsAsync.valueOrNull != null && methodsAsync.valueOrNull!.isNotEmpty
             ? methodsAsync.valueOrNull!
             : _defaultMethodAvailability;
+    final visibleMethods = rawMethods
+        .where((m) => m.method.trim().toLowerCase() != 'momo')
+        .toList();
+    final methods = visibleMethods.isNotEmpty
+        ? visibleMethods
+        : _defaultMethodAvailability;
 
     // Ensure _selectedMethod points to an available gateway if current selection is unavailable
     final selectedMeta = methods.firstWhere(
@@ -1109,7 +1110,7 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
                                                       booking.discountAmount >
                                                           0)
                                                   ? 'Đơn đặt phòng đã áp dụng ưu đãi${(booking.couponCode ?? pb?.couponCode)?.trim().isNotEmpty == true ? " (${(booking.couponCode ?? pb?.couponCode)!.trim()})" : ""} giảm ${MoneyFormatter.formatVnd(pb != null && pb.discountAmount > 0 ? pb.discountAmount : booking.discountAmount)}. Tổng thanh toán ${MoneyFormatter.formatVnd(booking.totalAmount)} đã được cố định cho cổng thanh toán.'
-                                                  : 'Mã giảm giá được áp dụng tại bước tạo đặt phòng. Tổng thanh toán gửi sang cổng VNPay/MoMo được cố định theo đơn đã tạo (${MoneyFormatter.formatVnd(booking.totalAmount)}).',
+                                                  : 'Mã giảm giá được áp dụng tại bước tạo đặt phòng. Tổng thanh toán gửi sang cổng VNPay được cố định theo đơn đã tạo (${MoneyFormatter.formatVnd(booking.totalAmount)}).',
                                               style: const TextStyle(
                                                 fontSize: 13,
                                                 height: 1.4,
@@ -1124,7 +1125,7 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
                                     const SizedBox(height: 20),
                                   ],
 
-                                  // Payment Gateway Selector (`vnpay` | `momo`)
+                                  // Payment Gateway Selector (`vnpay`)
                                   const Text(
                                     'Chọn phương thức thanh toán',
                                     style: TextStyle(
@@ -1144,11 +1145,11 @@ class _GuestPaymentScreenState extends ConsumerState<GuestPaymentScreen>
                                       available: methodMeta.available,
                                       title: methodMeta.method == 'vnpay'
                                           ? l10n.vnpayGatewayTitle
-                                          : l10n.momoGatewayTitle,
+                                          : methodMeta.label,
                                       subtitle: methodMeta.available
                                           ? (methodMeta.method == 'vnpay'
                                               ? l10n.vnpayGatewaySubtitle
-                                              : l10n.momoGatewaySubtitle)
+                                              : methodMeta.label)
                                           : (methodMeta.unavailableReason ??
                                               l10n.fxPaymentMethodUnsupported),
                                       onSelected: methodMeta.available

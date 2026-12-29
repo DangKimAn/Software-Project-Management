@@ -237,12 +237,14 @@ const getTrustedBookingPaymentAmount = (booking: BookingDocument) => {
 };
 
 /**
- * Tổng hợp trạng thái sẵn sàng của các cổng thanh toán tích hợp (`vnpay`, `momo`) dựa trên cấu hình môi trường hiện hành.
+ * Tổng hợp trạng thái sẵn sàng của các cổng thanh toán tích hợp dựa trên cấu hình môi trường hiện hành.
+ * Giải thuật bật/tắt cổng MoMo theo cờ cấu hình `MOMO_PAYMENT_ENABLED` (mặc định `false`):
+ * - Khi cờ tắt, loại bỏ hoàn toàn mục `momo` khỏi danh sách phương thức thanh toán trả về cho client
+ *   để ẩn tùy chọn Ví điện tử MoMo khỏi giao diện mà vẫn giữ nguyên khả năng đối soát các giao dịch cũ.
  */
 export const getPaymentMethodAvailability = () => {
     const env = getEnv();
     const isVnpayAvailable = Boolean(env.vnpayTmnCode && env.vnpayHashSecret && env.vnpayReturnUrl);
-    const momoAvailability = getMomoAvailability();
     const methods: PaymentMethodAvailability[] = [
         {
             method: "vnpay",
@@ -250,7 +252,11 @@ export const getPaymentMethodAvailability = () => {
             available: isVnpayAvailable,
             unavailableReason: isVnpayAvailable ? undefined : "VNPay payment is not configured",
         },
-        {
+    ];
+
+    if (env.momoPaymentEnabled) {
+        const momoAvailability = getMomoAvailability();
+        methods.push({
             method: "momo",
             label: "MoMo",
             available: momoAvailability.available,
@@ -258,8 +264,8 @@ export const getPaymentMethodAvailability = () => {
             missingConfigKeys: momoAvailability.missingKeys,
             minAmount: momoAvailability.minAmount,
             maxAmount: momoAvailability.maxAmount,
-        },
-    ];
+        });
+    }
 
     return {
         items: methods,
@@ -1120,6 +1126,15 @@ export const createPayment = async (
     input: CreatePaymentInput,
     ipAddress?: string | null,
 ) => {
+    // Giải thuật chặn khởi tạo giao dịch MoMo khi cổng đang bị ẩn (`MOMO_PAYMENT_ENABLED=false`):
+    // Từ chối sớm bằng lỗi `400 Bad Request` trước khi mở giao dịch DB để ngăn gọi API trực tiếp bỏ qua giao diện.
+    if (input.method === "momo" && !getEnv().momoPaymentEnabled) {
+        throw new ApiError(
+            400,
+            "Phương thức thanh toán MoMo hiện đang tạm ẩn. Vui lòng chọn VNPay.",
+        );
+    }
+
     const clientIp = getClientIp(ipAddress);
 
     const result = await sequelize.transaction(async (transaction) => {

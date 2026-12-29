@@ -2014,7 +2014,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get supportGuideStep4Desc =>
-      'Complete payment via supported gateways (VNPay, MoMo, or VietQR) within the hold window. Track booking status and message the Host directly in Trips.';
+      'Complete payment via the supported gateway (VNPay) within the hold window. Track booking status and message the Host directly in Trips.';
 
   @override
   String get supportCancelFlexName => 'Flexible Policy';
@@ -2128,7 +2128,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get supportFaq4A =>
-      'We support online payments via VNPay, MoMo e-wallet, and VietQR bank transfer. Transactions are reconciled automatically and updated in real time under Trips.';
+      'We support online payments via VNPay (QR Pay / domestic bank cards). Transactions are reconciled automatically and updated in real time under Trips.';
 
   @override
   String get supportFaq5Q =>

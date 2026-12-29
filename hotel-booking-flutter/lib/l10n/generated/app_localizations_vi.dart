@@ -2006,7 +2006,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get supportGuideStep4Desc =>
-      'Hoàn tất thanh toán qua cổng thanh toán được hỗ trợ (VNPay, MoMo hoặc VietQR) trong thời gian giữ chỗ. Theo dõi trạng thái đơn và nhắn tin trực tiếp với Chủ nhà ngay tại mục Chuyến đi.';
+      'Hoàn tất thanh toán qua cổng thanh toán được hỗ trợ (VNPay) trong thời gian giữ chỗ. Theo dõi trạng thái đơn và nhắn tin trực tiếp với Chủ nhà ngay tại mục Chuyến đi.';
 
   @override
   String get supportCancelFlexName => 'Chính sách Linh hoạt (Flexible)';
@@ -2122,7 +2122,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get supportFaq4A =>
-      'Hệ thống hỗ trợ thanh toán trực tuyến qua cổng VNPay, ví MoMo và chuyển khoản mã VietQR. Mọi giao dịch đều được đối soát tự động và cập nhật tức thời vào mục Chuyến đi.';
+      'Hệ thống hỗ trợ thanh toán trực tuyến qua cổng VNPay (QR Pay / thẻ ATM nội địa). Mọi giao dịch đều được đối soát tự động và cập nhật tức thời vào mục Chuyến đi.';
 
   @override
   String get supportFaq5Q =>

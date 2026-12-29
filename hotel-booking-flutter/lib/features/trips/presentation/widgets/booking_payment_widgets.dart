@@ -301,7 +301,7 @@ class _PaymentVerificationCardState extends State<PaymentVerificationCard>
           icon: LucideIcons.triangleAlert,
           title: 'Thanh toán không thành công',
           subtitle:
-              'Giao dịch chưa thể hoàn tất. Bạn có thể thử thanh toán lại bằng VNPay hoặc MoMo.',
+              'Giao dịch chưa thể hoàn tất. Bạn có thể thử thanh toán lại bằng VNPay.',
         );
     }
   }

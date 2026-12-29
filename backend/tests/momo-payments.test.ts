@@ -250,14 +250,40 @@ describe("MoMo Sandbox payment integration, callbacks, and safety invariants", (
         assert.equal(capturedRequestBody?.amount, 2300000);
     });
 
-    it("exposes MoMo availability with minAmount and maxAmount in payment methods", () => {
-        const availability = paymentsService.getPaymentMethodAvailability();
-        const momoItem = availability.items.find((item: { method: string }) => item.method === "momo");
+    it("hides MoMo from payment methods and blocks creating MoMo payments by default, and exposes it when MOMO_PAYMENT_ENABLED=true", async () => {
+        const previousFlag = process.env.MOMO_PAYMENT_ENABLED;
+        try {
+            delete process.env.MOMO_PAYMENT_ENABLED;
+            const hiddenAvailability = paymentsService.getPaymentMethodAvailability();
+            assert.equal(
+                hiddenAvailability.items.find((item: { method: string }) => item.method === "momo"),
+                undefined,
+            );
 
-        assert.ok(momoItem);
-        assert.equal(momoItem.available, true);
-        assert.equal(momoItem.minAmount, 1000);
-        assert.equal(momoItem.maxAmount, 50_000_000);
+            await assertRejectsApiError(
+                () =>
+                    paymentsService.createPayment(
+                        { id: "201", roles: ["guest"] },
+                        { bookingId: 9101, method: "momo" },
+                    ),
+                400,
+            );
+
+            process.env.MOMO_PAYMENT_ENABLED = "true";
+            const enabledAvailability = paymentsService.getPaymentMethodAvailability();
+            const momoItem = enabledAvailability.items.find((item: { method: string }) => item.method === "momo");
+
+            assert.ok(momoItem);
+            assert.equal(momoItem.available, true);
+            assert.equal(momoItem.minAmount, 1000);
+            assert.equal(momoItem.maxAmount, 50_000_000);
+        } finally {
+            if (previousFlag === undefined) {
+                delete process.env.MOMO_PAYMENT_ENABLED;
+            } else {
+                process.env.MOMO_PAYMENT_ENABLED = previousFlag;
+            }
+        }
     });
 
     it("returns MoMo webhook protocol error codes for invalid signature, unknown order, and amount mismatch", async () => {
