@@ -13,6 +13,7 @@ import {
     sanitizeLlmStringList,
 } from "./ai-vision-guardrails";
 import { getEnv } from "../../config/env";
+import { logger } from "../../config/logger";
 import sequelize from "../../config/database";
 import ImageAnalysisResult, { type ImageAnalysisResultDocument } from "../../models/image-analysis-result";
 import ImageTag, { type ImageTagDocument, type ImageTagSource } from "../../models/image-tag";
@@ -529,6 +530,57 @@ const getImageForActor = async (imageId: number, actor: HostActor) => {
     return image;
 };
 
+const sanitizeAiErrorMessage = (
+    rawMessage: string | null | undefined,
+    error?: unknown,
+): string | null => {
+    if (!rawMessage || !rawMessage.trim()) {
+        return null;
+    }
+
+    const trimmed = rawMessage.trim();
+    if (/OPENAI_API_KEY is not configured/i.test(trimmed)) {
+        return truncate(trimmed, 5000);
+    }
+
+    const upstreamStatus =
+        typeof (error as { status?: unknown })?.status === "number"
+            ? Number((error as { status: number }).status)
+            : 0;
+    const upstreamName = String((error as { name?: unknown })?.name ?? "");
+    const upstreamCode = String((error as { code?: unknown })?.code ?? "");
+
+    if (
+        upstreamStatus === 401 ||
+        upstreamStatus === 403 ||
+        /AuthenticationError|PermissionDeniedError/i.test(upstreamName) ||
+        /invalid_api_key/i.test(upstreamCode) ||
+        /incorrect api key|invalid api key|platform\.openai\.com|sk-(?:proj-)?[a-z0-9*_]{6,}/i.test(trimmed)
+    ) {
+        return "Dịch vụ AI phân tích ảnh tạm thời lỗi xác thực API. Bạn vẫn có thể chọn tag thủ công bên dưới.";
+    }
+
+    if (
+        upstreamStatus === 429 ||
+        /RateLimitError/i.test(upstreamName) ||
+        /insufficient_quota|rate_limit|credit_balance_exhausted/i.test(upstreamCode) ||
+        /rate limit|quota|no credits remaining|credit_balance_exhausted/i.test(trimmed)
+    ) {
+        return "Dịch vụ AI tạm thời quá tải hoặc hết hạn mức. Bạn vẫn có thể chọn tag thủ công hoặc thử lại sau.";
+    }
+
+    if (
+        upstreamStatus === 408 ||
+        upstreamStatus >= 500 ||
+        /APIConnection|APITimeout|InternalServerError/i.test(upstreamName) ||
+        /ECONN|ETIMEDOUT|ENOTFOUND/i.test(upstreamCode)
+    ) {
+        return "Kết nối tới dịch vụ AI bị gián đoạn. Vui lòng thử lại sau hoặc chọn tag thủ công.";
+    }
+
+    return truncate(trimmed, 5000);
+};
+
 /**
  * Ánh xạ bản ghi `ListingImage` sang cấu trúc ảnh rút gọn lưu trữ trong cột JSON snapshot `listing.images`.
  */
@@ -548,7 +600,7 @@ const toListingImageRecord = (row: ListingImageDocument): ListingImageRecord => 
     aiConfidence: row.aiConfidence,
     aiQualityWarnings: row.aiQualityWarnings,
     aiAnalysisStatus: row.aiAnalysisStatus,
-    aiErrorMessage: row.aiErrorMessage,
+    aiErrorMessage: sanitizeAiErrorMessage(row.aiErrorMessage),
     aiAnalyzedAt: row.aiAnalyzedAt,
     sortOrder: row.sortOrder,
     isCover: row.isCover,
@@ -640,7 +692,7 @@ const serializeAnalysis = (analysis: ImageAnalysisResultDocument | null) =>
               styleTags: safeJsonArray(analysis.styleTags),
               qualityTags: safeJsonArray(analysis.qualityTags),
               confidence: analysis.confidence === null ? null : Number(analysis.confidence),
-              errorMessage: analysis.errorMessage,
+              errorMessage: sanitizeAiErrorMessage(analysis.errorMessage),
               analyzedAt: analysis.analyzedAt,
               createdAt: analysis.createdAt,
               updatedAt: analysis.updatedAt,
@@ -768,7 +820,7 @@ const serializeAnalyzedImage = (
     aiConfidence: image.aiConfidence === null ? null : Number(image.aiConfidence),
     aiQualityWarnings: safeJsonArray(image.aiQualityWarnings),
     aiAnalysisStatus: image.aiAnalysisStatus,
-    aiErrorMessage: image.aiErrorMessage ?? null,
+    aiErrorMessage: sanitizeAiErrorMessage(image.aiErrorMessage),
     aiAnalyzedAt: image.aiAnalyzedAt ?? null,
     sortOrder: image.sortOrder,
     isCover: image.isCover,
@@ -800,19 +852,29 @@ const markImageFailed = async (
     error: unknown,
     analysis: ImageAnalysisResultDocument | null,
 ) => {
-    const message = error instanceof Error ? error.message : "Unknown AI image analysis error";
+    const rawMessage = error instanceof Error ? error.message : "Unknown AI image analysis error";
+    const safeMessage =
+        sanitizeAiErrorMessage(rawMessage, error) ?? "Phân tích ảnh bằng AI thất bại. Bạn có thể chọn tag thủ công.";
     const analyzedAt = new Date();
+
+    logger.error("Listing image AI vision analysis failed", {
+        imageId: Number(image.id),
+        listingId: image.listingId,
+        errorName: error instanceof Error ? error.name : typeof error,
+        status: typeof (error as { status?: unknown })?.status === "number" ? (error as { status: number }).status : undefined,
+        code: (error as { code?: unknown })?.code,
+    });
 
     await image.update({
         aiAnalysisStatus: "failed",
-        aiErrorMessage: truncate(message, 5000),
+        aiErrorMessage: truncate(safeMessage, 5000),
         aiAnalyzedAt: analyzedAt,
     });
 
     if (analysis) {
         await analysis.update({
             status: "failed",
-            errorMessage: truncate(message, 5000),
+            errorMessage: truncate(safeMessage, 5000),
             analyzedAt,
         });
     }

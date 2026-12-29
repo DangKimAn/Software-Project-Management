@@ -226,6 +226,72 @@ describe("listing image vision multi-label taxonomy", () => {
             }
         }
     });
+
+    it("sanitizes stored OpenAI 401 API key error messages when serializing listing images", async () => {
+        const service = require("../dist/modules/ai/listing-image-vision.service");
+        const Listing = require("../dist/models/listing").default;
+        const ListingImage = require("../dist/models/listing-image").default;
+        const ImageAnalysisResult = require("../dist/models/image-analysis-result").default;
+        const ImageTag = require("../dist/models/image-tag").default;
+
+        const rawLeakedMessage =
+            "401 Incorrect API key provided: sk-proj-**************************9HQA. You can find your API key at https://platform.openai.com/account/api-keys.";
+
+        patch(Listing, "findOne", async () => ({ listingId: 701, hostId: 101, deletedAt: null }));
+        patch(ListingImage, "findAll", async () => [
+            {
+                id: 502,
+                listingId: 701,
+                url: "https://example.com/listing.jpg",
+                objectKey: null,
+                displayTitle: null,
+                altText: null,
+                caption: null,
+                aiImageType: null,
+                aiSceneTags: null,
+                aiAmenityTags: null,
+                aiDescription: null,
+                aiConfidence: null,
+                aiQualityWarnings: null,
+                aiAnalysisStatus: "failed",
+                aiErrorMessage: rawLeakedMessage,
+                aiAnalyzedAt: new Date("2026-06-10T00:00:00.000Z"),
+                sortOrder: 0,
+                isCover: true,
+            },
+        ]);
+        patch(ImageTag, "findAll", async () => []);
+        patch(ImageAnalysisResult, "findAll", async () => [
+            {
+                id: 602,
+                imageId: 502,
+                provider: "openai",
+                model: "gpt-4.1-mini",
+                status: "failed",
+                caption: null,
+                roomType: null,
+                detectedObjects: null,
+                amenities: null,
+                styleTags: null,
+                qualityTags: null,
+                confidence: null,
+                errorMessage: rawLeakedMessage,
+                analyzedAt: new Date("2026-06-10T00:00:00.000Z"),
+                createdAt: new Date("2026-06-10T00:00:00.000Z"),
+                updatedAt: new Date("2026-06-10T00:00:00.000Z"),
+            },
+        ]);
+
+        const payload = await service.getListingImageAnalysis(701, {
+            userId: "101",
+            isAdmin: false,
+        });
+
+        assert.equal(payload.images.length, 1);
+        assert.doesNotMatch(String(payload.images[0].aiErrorMessage), /sk-proj|platform\.openai\.com|9HQA/i);
+        assert.match(String(payload.images[0].aiErrorMessage), /xác thực API/i);
+        assert.doesNotMatch(String(payload.images[0].analysis.errorMessage), /sk-proj|platform\.openai\.com|9HQA/i);
+    });
 });
 
 export {};
