@@ -67,12 +67,12 @@ final class AppConfig {
   static const googleClientId = String.fromEnvironment(
     'GOOGLE_CLIENT_ID',
     defaultValue:
-        '1066515688940-7a3979894bs52fuvt95ggkvc8u63lfuq.apps.googleusercontent.com',
+        '151726924010-tuk3m1bl56n6pgri9aclm4faft4s1t75.apps.googleusercontent.com',
   );
   static const googleServerClientId = String.fromEnvironment(
     'GOOGLE_SERVER_CLIENT_ID',
     defaultValue:
-        '1066515688940-7a3979894bs52fuvt95ggkvc8u63lfuq.apps.googleusercontent.com',
+        '151726924010-tuk3m1bl56n6pgri9aclm4faft4s1t75.apps.googleusercontent.com',
   );
   static const googleIosClientId =
       String.fromEnvironment('GOOGLE_IOS_CLIENT_ID', defaultValue: '');
